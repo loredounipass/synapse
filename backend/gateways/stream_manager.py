@@ -14,6 +14,7 @@ from common.sockets import subscriber_rooms
 from common import market_store
 from gateways.binance_stream import init_binance_stream
 from gateways.coinbase_stream import init_coinbase_stream
+from gateways.kraken_stream import init_kraken_stream
 from gateways.yahoo_stream import init_yahoo_stream
 from gateways.alpaca_stream import init_alpaca_stream
 from services.data_fetchers import (
@@ -136,6 +137,27 @@ def init_market_streams(socketio):
             'update_ticker': lambda s, v: update_ticker_cache(s, v, 'coinbase'),
             'record_trade': lambda s, trade: record_order_flow_trade(
                 s, trade, 'coinbase'
+            ),
+            'store_payload': store_hook,
+            'has_subscribers': subscribers_hook,
+        },
+        sorted(CRYPTO_SYMBOLS),
+        STREAM_TIMEFRAMES,
+    )
+
+    init_kraken_stream(
+        socketio,
+        {
+            'fetch_klines_vol': lambda s, iv, m: fetch_klines_and_volume(
+                s, iv, m, 'kraken'
+            ),
+            'build_payload': lambda s, iv, m, k, v, p: build_payload(
+                s, iv, m, k, v, p
+            ),
+            'get_vol_24h': lambda s: fetch_quote_volume_24h(s, 'kraken'),
+            'update_ticker': lambda s, v: update_ticker_cache(s, v, 'kraken'),
+            'record_trade': lambda s, trade: record_order_flow_trade(
+                s, trade, 'kraken'
             ),
             'store_payload': store_hook,
             'has_subscribers': subscribers_hook,

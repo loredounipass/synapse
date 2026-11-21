@@ -1,6 +1,7 @@
 """PostgreSQL persistence for anonymous chat sessions."""
 
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -8,6 +9,8 @@ from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -20,6 +23,11 @@ def normalize_owner_id(value):
 
 
 def get_connection():
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+        return psycopg.connect(database_url, row_factory=dict_row)
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         port=int(os.getenv("POSTGRES_PORT", "5432")),
@@ -31,11 +39,18 @@ def get_connection():
 
 
 def initialize_database():
-    with get_connection() as connection:
-        schema = SCHEMA_PATH.read_text(encoding="utf-8")
-        for statement in schema.split(";"):
-            if statement.strip():
-                connection.execute(statement)
+    try:
+        with get_connection() as connection:
+            schema = SCHEMA_PATH.read_text(encoding="utf-8")
+            for statement in schema.split(";"):
+                if statement.strip():
+                    connection.execute(statement)
+    except Exception as exc:
+        logger.warning(
+            "[Database] Could not initialize database schema on startup: %s. "
+            "Ensure PostgreSQL is accessible via DATABASE_URL or POSTGRES_* env vars.",
+            exc,
+        )
 
 
 def _ensure_preferences(cursor, owner_id):

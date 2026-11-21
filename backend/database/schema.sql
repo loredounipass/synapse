@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS chat_preferences (
 CREATE TABLE IF NOT EXISTS market_data_preferences (
     owner_id UUID PRIMARY KEY,
     crypto_provider TEXT NOT NULL DEFAULT 'coinbase'
-        CHECK (crypto_provider IN ('binance', 'coinbase')),
+        CHECK (crypto_provider IN ('binance', 'coinbase', 'kraken')),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     owner_id UUID NOT NULL,
     symbol TEXT NOT NULL,
     market TEXT NOT NULL DEFAULT 'crypto' CHECK (market IN ('crypto', 'stock')),
-    provider TEXT NOT NULL DEFAULT 'coinbase' CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo')),
+    provider TEXT NOT NULL DEFAULT 'coinbase' CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo', 'kraken')),
     timeframe TEXT NOT NULL DEFAULT '15m',
     direction TEXT NOT NULL CHECK (direction IN ('LONG', 'SHORT')),
     entry_price DOUBLE PRECISION NOT NULL,

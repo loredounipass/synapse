@@ -1,7 +1,7 @@
-# Render Blueprint (opcional)
-# Despliegue alternativo: "New Blueprint" desde el repo.
+# Render Blueprint
+# Despliegue: "New Blueprint" desde el repo.
 # NOTA: despues de crear los servicios, edita las env vars de cada uno
-# con las URLs reales asignadas por Render (se generan automaticamente).
+# con las URLs y secretos reales asignados por Render.
 services:
   # ============ BACKEND ============
   - type: web
@@ -9,18 +9,44 @@ services:
     runtime: docker
     rootDir: backend
     plan: free
-    healthCheckPath: /api/models
+    healthCheckPath: /api/health
     envVars:
       - key: ALLOWED_ORIGINS
-        sync: false # la llenas tu: https://<TU-FRONTEND>.onrender.com
+        sync: false # https://<TU-FRONTEND>.onrender.com
       - key: NVIDIA_API_KEY
-        sync: false # opcional, para el chat IA
+        sync: false
       - key: CRYPTOCOMPARE_API_KEY
-        sync: false # opcional
+        sync: false
       - key: SERPAPI_API_KEY
-        sync: false # web search: private key de https://serpapi.com/manage-api-key
+        sync: false
       - key: WEB_SEARCH_PROVIDER
-        value: duckduckgo # flujo pedido: DDG primero, SerpApi solo si DDG falla. El fail-fast (_DDG_BUDGET_S) acota el intento DDG a ~6s en Render, asi que no cuelga. Poné 'serpapi' si preferís saltear el intento DDG (ahorra esos ~6s cuando DDG esta siempre bloqueado).
+        value: duckduckgo
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: JWT_ACCESS_TTL
+        value: "900"
+      - key: JWT_REFRESH_TTL
+        value: "604800"
+      - key: REDIS_URL
+        sync: false # redis://:<PASSWORD>@<HOST>:6379
+      - key: DATABASE_URL
+        sync: false # postgresql://<USER>:<PASSWORD>@<HOST>:5432/<DB> (o conexión directa de Render Postgres)
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_PORT
+        value: "5432"
+      - key: POSTGRES_USER
+        sync: false
+      - key: POSTGRES_PASSWORD
+        sync: false
+      - key: POSTGRES_DB
+        sync: false
+      - key: ALPACA_PAPER_API_URL
+        value: "https://paper-api.alpaca.markets/v2"
+      - key: APCA_API_KEY_ID
+        sync: false
+      - key: APCA_API_SECRET_KEY
+        sync: false
 
   # ============ FRONTEND ============
   - type: web

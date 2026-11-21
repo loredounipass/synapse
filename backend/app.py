@@ -34,6 +34,7 @@ from common.sockets import init_sockets
 from gateways.stream_manager import init_market_streams
 from services.chat.tools import set_market_data_source
 from controllers.routes_auth import auth_bp
+from controllers.routes_health import health_bp
 from auth.guards import is_public_route
 from auth.strategies.jwt_strategy import decode_token, is_blacklisted
 from auth.constants import TOKEN_TYPE_ACCESS
@@ -193,6 +194,7 @@ set_market_data_source(_get_trading_cached)
 # Registrar blueprints (auth + trading + news + chat/AI)
 # ─────────────────────────────────────────────────────────────────────
 app.register_blueprint(auth_bp)
+app.register_blueprint(health_bp)
 
 init_trading_routes(_get_trading_cached)
 app.register_blueprint(trading_bp)

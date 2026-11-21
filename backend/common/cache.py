@@ -216,7 +216,7 @@ def get_trading_cached(symbol, interval_str='15m', market='crypto', force=False,
     """
     if market == 'stock':
         provider = get_stock_provider(symbol)
-    elif provider not in ('binance', 'coinbase'):
+    elif provider not in ('binance', 'coinbase', 'kraken'):
         raise ValueError(f"Proveedor no soportado: {provider}")
 
     # Validar simbolo ANTES de tocar las fuentes de datos: un par invalido

@@ -230,7 +230,7 @@ CHAT_TOOLS = [
                     },
                     "provider": {
                         "type": "string",
-                        "enum": ["binance", "coinbase", "alpaca", "yahoo"],
+                        "enum": ["binance", "coinbase", "kraken", "alpaca", "yahoo"],
                         "description": "Proveedor de datos de mercado"
                     },
                     "timeframe": {

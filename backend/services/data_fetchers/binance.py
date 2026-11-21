@@ -65,6 +65,20 @@ def fetch_quote_volume_24h(symbol, provider='coinbase'):
         )
         resp.raise_for_status()
         quote_volume = float(resp.json()['quoteVolume'])
+    elif provider == 'kraken':
+        from services.data_fetchers.kraken import kraken_pair, KRAKEN_BASE
+        pair = kraken_pair(symbol)
+        resp = requests.get(
+            f'{KRAKEN_BASE}/Ticker',
+            params={'pair': pair},
+            timeout=8,
+        )
+        resp.raise_for_status()
+        data = resp.json().get('result', {})
+        first_key = list(data.keys())[0]
+        ticker = data[first_key]
+        # v[1] es volumen base en 24h, p[1] es VWAP en 24h
+        quote_volume = float(ticker['v'][1]) * float(ticker['p'][1])
     else:
         raise ValueError(f"Proveedor no soportado para volumen crypto: {provider}")
     with _ticker_lock:

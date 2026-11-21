@@ -19,6 +19,7 @@ from services.data_fetchers.alpaca import (
 )
 from services.data_fetchers.coinbase_klines import fetch_coinbase_klines
 from services.data_fetchers.binance import fetch_klines, fetch_quote_volume_24h
+from services.data_fetchers.kraken import fetch_kraken_klines, fetch_kraken_ticker_price
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ def fetch_last_price(symbol, market, provider='coinbase'):
         resp = requests.get(url, params={'symbol': symbol}, timeout=8)
         resp.raise_for_status()
         return float(resp.json()['price'])
+    if provider == 'kraken':
+        return fetch_kraken_ticker_price(symbol)
     raise ValueError(f"Proveedor no soportado para precio crypto: {provider}")
 
 
@@ -116,6 +119,8 @@ def fetch_klines_and_volume(symbol, interval_str, market, provider='coinbase'):
                     klines = older + klines
             except Exception as e:
                 logger.warning(f"[TradingData] pagina extra Binance fallo para {symbol}: {e}")
+    elif provider == 'kraken':
+        klines = fetch_kraken_klines(symbol, interval_str)
     else:
         raise ValueError(f"Proveedor no soportado: {provider}")
 

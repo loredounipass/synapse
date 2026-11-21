@@ -171,6 +171,7 @@ export default function Header({
                 >
                   <option className="bg-[#0c1420]" value="coinbase">Coinbase</option>
                   <option className="bg-[#0c1420]" value="binance">Binance</option>
+                  <option className="bg-[#0c1420]" value="kraken">Kraken</option>
                 </select>
               </label>
             )}

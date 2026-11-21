@@ -6,3 +6,7 @@ venv
 .env*.local
 *.md
 Dockerfile
+.dockerignore
+tests/
+.git/
+.gitignore

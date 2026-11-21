@@ -121,7 +121,7 @@ def chat_endpoint():
         market = 'crypto'
     if market == 'stock':
         provider = get_stock_provider(symbol.upper())
-    elif provider not in ('binance', 'coinbase'):
+    elif provider not in ('binance', 'coinbase', 'kraken'):
         return jsonify({'error': 'Unsupported market data provider.'}), 400
     history = []
     for index, message in enumerate(current_session['messages']):

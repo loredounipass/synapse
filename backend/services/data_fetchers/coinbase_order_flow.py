@@ -74,6 +74,36 @@ def _normalize_binance_trade(trade):
     return normalized
 
 
+def _normalize_kraken_trade(trade):
+    try:
+        if isinstance(trade, (list, tuple)):
+            price = float(trade[0])
+            size = float(trade[1])
+            time_ms = int(float(trade[2]) * 1000)
+            side = 'buy' if str(trade[3]).lower() == 'b' else 'sell'
+            trade_id = str(trade[6]) if len(trade) > 6 else f"{time_ms}-{price}-{size}"
+        elif isinstance(trade, dict):
+            price = float(trade.get('price', trade.get('p', 0)))
+            size = float(trade.get('size', trade.get('q', 0)))
+            raw_time = trade.get('time', trade.get('t', time.time()))
+            time_ms = int(float(raw_time) * 1000 if float(raw_time) < 1e12 else float(raw_time))
+            raw_side = str(trade.get('side', 'b')).lower()
+            side = 'buy' if raw_side in ('b', 'buy') else 'sell'
+            trade_id = str(trade.get('trade_id', trade.get('id', f"{time_ms}-{price}-{size}")))
+        else:
+            return None
+        return {
+            'id': trade_id,
+            'time': time_ms,
+            'side': side,
+            'makerSide': 'sell' if side == 'buy' else 'buy',
+            'price': price,
+            'size': size,
+        }
+    except Exception:
+        return None
+
+
 def record_order_flow_trade(symbol, trade, provider='coinbase'):
     """Agrega un trade real del WebSocket sin duplicar `last_match`.
 
@@ -85,6 +115,8 @@ def record_order_flow_trade(symbol, trade, provider='coinbase'):
         normalized = _normalize_order_flow_trade(trade)
     elif provider == 'binance':
         normalized = _normalize_binance_trade(trade)
+    elif provider == 'kraken':
+        normalized = _normalize_kraken_trade(trade)
     else:
         raise ValueError(f"Proveedor no soportado para order flow: {provider}")
     if normalized is None:
@@ -118,19 +150,22 @@ def _fetch_recent_trades_rest(symbol, provider):
                 headers=COINBASE_HEADERS,
                 timeout=10,
             )
+            resp.raise_for_status()
+            rows = resp.json()
+            normalizer = _normalize_order_flow_trade
+        elif provider == 'kraken':
+            from services.data_fetchers.kraken import fetch_kraken_trades
+            return fetch_kraken_trades(symbol, limit=200)
         else:
             resp = requests.get(
                 'https://data-api.binance.vision/api/v3/trades',
                 params={'symbol': symbol, 'limit': 500},
                 timeout=10,
             )
-        resp.raise_for_status()
-        rows = resp.json()
-        normalizer = (
-            _normalize_order_flow_trade
-            if provider == 'coinbase'
-            else _normalize_binance_trade
-        )
+            resp.raise_for_status()
+            rows = resp.json()
+            normalizer = _normalize_binance_trade
+
         if not isinstance(rows, list):
             return []
         return [trade for trade in map(normalizer, rows) if trade is not None]
@@ -146,7 +181,7 @@ def get_order_flow_trades(symbol, limit=200, provider='coinbase'):
     seed REST solo se dispara cuando esta vacio o vencido, deduplicando por id
     para no sesgar el delta con trades repetidos.
     """
-    if provider not in ('coinbase', 'binance'):
+    if provider not in ('coinbase', 'binance', 'kraken'):
         raise ValueError(f"Proveedor no soportado para order flow: {provider}")
     now = time.time()
 

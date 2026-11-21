@@ -28,8 +28,8 @@ def get_crypto_provider(owner_id):
 
 def update_crypto_provider(owner_id, provider):
     owner_id = normalize_owner_id(owner_id)
-    if provider not in ("binance", "coinbase"):
-        raise ValueError("crypto_provider must be binance or coinbase.")
+    if provider not in ("binance", "coinbase", "kraken"):
+        raise ValueError("crypto_provider must be binance, coinbase, or kraken.")
     with get_connection() as connection, connection.cursor() as cursor:
         cursor.execute(
             """

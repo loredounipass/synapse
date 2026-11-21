@@ -43,7 +43,7 @@ def _resolve_feed_snapshot(data):
         else data.get("provider")
     )
     available = (
-        provider in ("binance", "coinbase", "alpaca", "yahoo")
+        provider in ("binance", "coinbase", "kraken", "alpaca", "yahoo")
         and data.get("provider") == provider
         and data.get("precio") is not None
     )
@@ -55,7 +55,7 @@ def _resolve_feed_snapshot(data):
             data["symbol"],
             data.get("timeframe") or "15m",
             market,
-            provider=provider if provider in ("binance", "coinbase", "alpaca", "yahoo") else (
+            provider=provider if provider in ("binance", "coinbase", "kraken", "alpaca", "yahoo") else (
                 get_stock_provider(data["symbol"]) if market == "stock" else "coinbase"
             ),
         )
@@ -79,7 +79,7 @@ def _resolve_feed_snapshot(data):
     )
     if provider:
         data["provider"] = provider
-    return data, provider, provider in ("binance", "coinbase", "alpaca", "yahoo")
+    return data, provider, provider in ("binance", "coinbase", "kraken", "alpaca", "yahoo")
 
 
 def run_tool_call(
