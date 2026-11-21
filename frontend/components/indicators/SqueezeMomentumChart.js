@@ -169,9 +169,9 @@ const SqueezeMomentumChart = ({ title, datos = {} }) => {
         <span className="flex items-center gap-1.5">
           <span className="text-slate-400">Squeeze:</span>
           <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: DOT_ON }} />
-          <span className="text-slate-400 text-[9px]">on</span>
+          <span className="text-slate-300 text-[9px] font-medium">On</span>
           <span className="inline-block w-2 h-2 rounded-full ml-1" style={{ backgroundColor: DOT_OFF }} />
-          <span className="text-slate-400 text-[9px]">off</span>
+          <span className="text-slate-300 text-[9px] font-medium">Off</span>
         </span>
       </div>
     </div>

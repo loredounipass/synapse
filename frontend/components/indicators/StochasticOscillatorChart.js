@@ -75,8 +75,8 @@ const StochasticOscillatorChart = ({ title, datos = {} }) => {
                 contentStyle={TOOLTIP_STYLE}
                 formatter={(value, name) => {
                   const val = safeToFixed(value, 2)
-                  if (name === "k") return [val, "%K \u00b7 Principal"]
-                  if (name === "d") return [val, "%D \u00b7 Se\u00f1al"]
+                  if (name === "k") return [val, "%K"]
+                  if (name === "d") return [val, "%D"]
                   return [val, name]
                 }}
               />
@@ -114,11 +114,13 @@ const StochasticOscillatorChart = ({ title, datos = {} }) => {
 
       {renderNavControls()}
 
-      {/* Footer: lineas %K/%D con nombre y zonas 20=rojo (venta) / 80=verde (compra) */}
+      {/* Footer: %K, %D y niveles canonicos 20 (sobreventa) / 80 (sobrecompra) */}
       <div className="flex items-center justify-between pt-2 border-t border-[#142335] text-[10px] font-mono tracking-wider">
-        <span className="text-[#00f5c4]">%K · Principal: <span className="text-[#00f5c4] font-medium">{hasK ? safeToFixed(kVal, 2) : "\u2014"}</span></span>
-        <span className="text-[#ff3b69]">%D · Señal: <span className="text-[#ff3b69] font-medium">{hasD ? safeToFixed(dVal, 2) : "\u2014"}</span></span>
-        <span>Zona: <span className="text-[#ff3b69] font-medium">Venta 20</span> / <span className="text-[#00f5c4] font-medium">Compra 80</span></span>
+        <span className="text-[#00f5c4]">%K: <span className="text-white font-medium">{hasK ? safeToFixed(kVal, 2) : "\u2014"}</span></span>
+        <span className="text-[#ff3b69]">%D: <span className="text-white font-medium">{hasD ? safeToFixed(dVal, 2) : "\u2014"}</span></span>
+        <span>
+          <span className="text-[#ff3b69]">Oversold: 20</span> / <span className="text-[#00f5c4]">Overbought: 80</span>
+        </span>
       </div>
     </div>
   )
