@@ -623,24 +623,24 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
             swp_cnt = sum(1 for s in lswings if s.get('status') == 'swept')
             data_block += f"| Liquidity Swings | Active: {act_cnt} | Swept: {swp_cnt} | 2L/2R confirmed structural swing high/lows |\n"
         data_block += f"| Last Candle OHLC | O: {_fmt(opens[-1] if opens else None)} H: {_fmt(highs[-1] if highs else None)} L: {_fmt(lows[-1] if lows else None)} C: {_fmt(closes[-1] if closes else None)} | Forming candle |\n"
-        data_block += f"| RSI (14) | {_fmt(indicator_data.get('rsi'))} | Momentum Oscillator (OS <30, OB >70) |\n"
-        data_block += f"| Stoch RSI (14, 3, 3) | {_fmt(indicator_data.get('rsiStoch'))} | Stochastic RSI (OS <20, OB >80) |\n"
-        data_block += f"| Stochastic (14, 3, 3) | %K: {_fmt(indicator_data.get('stochK'))} / %D: {_fmt(indicator_data.get('stochD'))} | Stochastic Oscillator: %K main line / %D signal line (SMA of %K) |\n"
-        data_block += f"| CCI (20) | {_fmt(indicator_data.get('cci'))} | Commodity Channel Index (OS <-100, OB >100) |\n"
-        data_block += f"| MFI (14) Money Flow | {_fmt(indicator_data.get('mfi'))} | Money Flow Index (Accumulation/Inflow >80, Distribution/Outflow <20) |\n"
-        data_block += f"| MACD (12, 26, 9) | Line: {_fmt(indicator_data.get('macdValue'))} | Signal: {_fmt(indicator_data.get('macdSignal'))} | MACD trend line & trigger line |\n"
+        data_block += f"| RSI (14) | {_fmt(indicator_data.get('rsi'))} | Relative Strength Index (Oversold <30, Overbought >70, Middle 50) |\n"
+        data_block += f"| Stoch RSI (14, 3, 3) | %K: {_fmt(indicator_data.get('rsiStoch'))} / %D: {_fmt(indicator_data.get('rsiStochD'))} | Stochastic RSI (Oversold <20, Overbought >80) |\n"
+        data_block += f"| Stochastic (14, 3, 3) | %K: {_fmt(indicator_data.get('stochK'))} / %D: {_fmt(indicator_data.get('stochD'))} | Stochastic Oscillator (Oversold <20, Overbought >80) |\n"
+        data_block += f"| CCI (20) | {_fmt(indicator_data.get('cci'))} | Commodity Channel Index (Oversold <-100, Overbought >100) |\n"
+        data_block += f"| MFI (14) Money Flow | {_fmt(indicator_data.get('mfi'))} | Money Flow Index (Oversold <20, Overbought >80) |\n"
+        data_block += f"| MACD (12, 26, 9) | MACD: {_fmt(indicator_data.get('macdValue'))} | Signal: {_fmt(indicator_data.get('macdSignal'))} | MACD line & signal line |\n"
         data_block += f"| MACD Histogram (12, 26, 9)| {_fmt(indicator_data.get('macdHistogram'))} | Momentum acceleration (>0 Bullish, <0 Bearish) |\n"
         data_block += f"| ADX (14) Trend Strength | {_fmt(indicator_data.get('adx'))} | Trend Strength (>25 Trend, <25 Consolidation) |\n"
         data_block += f"| ADX Directional Force | +DI: {_fmt(indicator_data.get('plusDi'))} / -DI: {_fmt(indicator_data.get('minusDi'))} | Directional Movement Index |\n"
         _sqz_state = indicator_data.get('squeezeState')
         _sqz_label = {
             'on': 'SQUEEZE ON (Bollinger inside Keltner: volatility coiled, expansion pending)',
-            'off': 'SQUEEZE RELEASED (Bollinger outside Keltner: expansion underway)',
+            'off': 'SQUEEZE OFF / RELEASED (Bollinger outside Keltner: expansion underway)',
             'no': 'PARTIAL / TRANSITION (bands overlapping)',
         }.get(_sqz_state, 'N/A')
-        data_block += f"| Squeeze Momentum (20,2,1.5) | Momentum: {_fmt(indicator_data.get('squeezeMomentum'))} | {_sqz_label} | TTM/LazyBear: histogram bars = momentum (sign+direction); dots = squeeze state. Positive & rising = bullish; negative & falling = bearish. A squeeze ON right after release flags a potential explosive move |\n"
-        data_block += f"| Bollinger Bands (20, 2σ) | Upper: ${_fmt(indicator_data.get('bbUpper'))} | Mid: ${_fmt(indicator_data.get('bbMiddle'))} | Lower: ${_fmt(indicator_data.get('bbLower'))} | Volatility envelope |\n"
-        data_block += f"| Moving Averages | EMA50: ${_fmt(indicator_data.get('ema50'))} | EMA100: ${_fmt(indicator_data.get('ema100'))} | EMA200: ${_fmt(indicator_data.get('ema200'))} | Trend bias & dynamic S/R |\n"
+        data_block += f"| Squeeze Momentum (20,2,1.5) | Momentum: {_fmt(indicator_data.get('squeezeMomentum'))} | {_sqz_label} | TTM/LazyBear: histogram bars = momentum (sign+direction); dots = squeeze state. Positive & rising = bullish; negative & falling = bearish. Squeeze ON flags coiled breakout potential |\n"
+        data_block += f"| Bollinger Bands (20, 2σ) | Upper: ${_fmt(indicator_data.get('bbUpper'))} | Middle: ${_fmt(indicator_data.get('bbMiddle'))} | Lower: ${_fmt(indicator_data.get('bbLower'))} | Volatility envelope (Basis = SMA 20) |\n"
+        data_block += f"| Moving Averages | EMA 50: ${_fmt(indicator_data.get('ema50'))} | EMA 100: ${_fmt(indicator_data.get('ema100'))} | EMA 200: ${_fmt(indicator_data.get('ema200'))} | Trend bias & dynamic S/R |\n"
         data_block += f"| Support Levels (Pivots) | S1: ${_fmt(indicator_data.get('s1'))} | S2: ${_fmt(indicator_data.get('s2'))} | S3: ${_fmt(indicator_data.get('s3'))} | Key dynamic support floors |\n"
         data_block += f"| Resistance Levels (Pivots)| R1: ${_fmt(indicator_data.get('r1'))} | R2: ${_fmt(indicator_data.get('r2'))} | R3: ${_fmt(indicator_data.get('r3'))} | Key dynamic resistance ceilings |\n"
         data_block += _format_price_action_context(indicator_data)
@@ -655,8 +655,8 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         mtf = indicator_data.get('multi_timeframe') or []
         if mtf:
             base += "\n=== MULTI-TIMEFRAME CONTEXT (same asset, all OTHER timeframes) ===\n"
-            base += "All rows use the same periods: RSI(14) | Stoch K/D(14,3,3) | MACD Hist(12,26,9) | ADX(14) | Squeeze(20,2,1.5: ON/off/no + momentum sign) | CCI(20) | BB(20,2σ) | EMA50. Signals = BUY/SELL/NEUTRAL counts.\n"
-            base += "TF  | Price      | RSI    | StochK/D   | MACD Hist | ADX    | Squeeze | CCI      | BB pos | vs EMA50 | B/S/N  | Last candle (UTC)\n"
+            base += "All rows use the same periods: RSI(14) | Stochastic %K/%D(14,3,3) | MACD Histogram(12,26,9) | ADX(14) | Squeeze(20,2,1.5: ON/off/no + momentum sign) | CCI(20) | BB(20,2σ) | EMA 50. Signals = BUY/SELL/NEUTRAL counts.\n"
+            base += "TF  | Price      | RSI    | Stoch %K/%D | MACD Hist | ADX    | Squeeze | CCI      | BB pos | vs EMA 50 | B/S/N  | Last candle (UTC)\n"
             for s in mtf:
                 base += (
                     f"{s.get('timeframe', '?'):>3} | {_fmt(s.get('precio')):>10} | "
@@ -680,8 +680,8 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
             base += f"RSI(14): {_format_recent(hist, 'rsi')}\n"
             base += f"MACD (12,26,9): {_format_recent(hist, 'macd')} | SIGNAL (12,26,9): {_format_recent(hist, 'macd_signal')}\n"
             base += f"MACD HISTOGRAM (12,26,9): {_format_recent(hist, 'macd_hist')}\n"
-            base += f"STOCH K/D (14,3,3): {_format_recent(hist, 'stochK')} | {_format_recent(hist, 'stochD')}\n"
-            base += f"STOCH RSI K (14,3,3): {_format_recent(hist, 'rsiStoch')}\n"
+            base += f"STOCHASTIC %K/%D (14,3,3): {_format_recent(hist, 'stochK')} | {_format_recent(hist, 'stochD')}\n"
+            base += f"STOCH RSI %K/%D (14,3,3): {_format_recent(hist, 'rsiStoch')} | {_format_recent(hist, 'rsiStochD')}\n"
             base += f"CCI (20): {_format_recent(hist, 'cci')} | MFI (14): {_format_recent(hist, 'mfi')}\n"
             base += f"ADX (14): {_format_recent(hist, 'adx')}\n"
             base += f"SQUEEZE MOMENTUM (20,2,1.5): {_format_recent(hist, 'squeezeMomentum')}\n"
