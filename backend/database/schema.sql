@@ -30,6 +30,21 @@ CREATE TABLE IF NOT EXISTS market_data_preferences (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Migración segura de crypto_provider para bases de datos existentes
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'market_data_preferences_crypto_provider_check'
+    ) THEN
+        ALTER TABLE market_data_preferences
+            DROP CONSTRAINT market_data_preferences_crypto_provider_check;
+        ALTER TABLE market_data_preferences
+            ADD CONSTRAINT market_data_preferences_crypto_provider_check
+            CHECK (crypto_provider IN ('binance', 'coinbase', 'kraken'));
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS chat_sessions (
     id UUID PRIMARY KEY,
     owner_id UUID NOT NULL,
@@ -79,6 +94,21 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Migración segura de provider para setups existentes
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'trading_setups_provider_check'
+    ) THEN
+        ALTER TABLE trading_setups
+            DROP CONSTRAINT trading_setups_provider_check;
+        ALTER TABLE trading_setups
+            ADD CONSTRAINT trading_setups_provider_check
+            CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo', 'kraken'));
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS trading_setups_owner_status_idx
     ON trading_setups (owner_id, status);

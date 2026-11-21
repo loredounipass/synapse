@@ -38,6 +38,51 @@ def get_connection():
     )
 
 
+def _migrate_legacy_constraints(connection):
+    """Actualiza restricciones CHECK en bases de datos que ya existían antes de añadir Kraken."""
+    try:
+        connection.execute(
+            """
+            DO $$
+            DECLARE
+                r RECORD;
+            BEGIN
+                -- 1. market_data_preferences (crypto_provider)
+                FOR r IN (
+                    SELECT conname
+                    FROM pg_constraint c
+                    JOIN pg_class t ON c.conrelid = t.oid
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                    WHERE t.relname = 'market_data_preferences'
+                      AND a.attname = 'crypto_provider'
+                      AND c.contype = 'c'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE market_data_preferences DROP CONSTRAINT ' || quote_ident(r.conname);
+                END LOOP;
+                EXECUTE 'ALTER TABLE market_data_preferences ADD CONSTRAINT market_data_preferences_crypto_provider_check CHECK (crypto_provider IN (''binance'', ''coinbase'', ''kraken''))';
+
+                -- 2. trading_setups (provider)
+                FOR r IN (
+                    SELECT conname
+                    FROM pg_constraint c
+                    JOIN pg_class t ON c.conrelid = t.oid
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                    WHERE t.relname = 'trading_setups'
+                      AND a.attname = 'provider'
+                      AND c.contype = 'c'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE trading_setups DROP CONSTRAINT ' || quote_ident(r.conname);
+                END LOOP;
+                EXECUTE 'ALTER TABLE trading_setups ADD CONSTRAINT trading_setups_provider_check CHECK (provider IN (''binance'', ''coinbase'', ''alpaca'', ''yahoo'', ''kraken''))';
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END $$;
+            """
+        )
+    except Exception as exc:
+        logger.debug("[Database] Constraint migration skipped: %s", exc)
+
+
 def initialize_database():
     try:
         with get_connection() as connection:
@@ -45,6 +90,7 @@ def initialize_database():
             for statement in schema.split(";"):
                 if statement.strip():
                     connection.execute(statement)
+            _migrate_legacy_constraints(connection)
     except Exception as exc:
         logger.warning(
             "[Database] Could not initialize database schema on startup: %s. "
