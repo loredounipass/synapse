@@ -470,7 +470,7 @@ export function useChatSession({
   }
 
   const deleteSession = async (e, id) => {
-    e.stopPropagation()
+    e?.stopPropagation?.()
     try {
       await deleteChatSession(id)
     } catch (error) {
@@ -494,6 +494,33 @@ export function useChatSession({
       // el drawer el usuario espera seguir viendo la lista: lo reabrimos.
       setIsSidebarOpen(true)
     }
+  }
+
+  const deleteCurrentSession = async () => {
+    if (!activeSessionId) return
+    cancelInFlight()
+    const idToDelete = activeSessionId
+    try {
+      await deleteChatSession(idToDelete)
+    } catch (error) {
+      setMessages((prev) => [...prev, {
+        role: "assistant",
+        content: `! ERROR: No se pudo eliminar la sesión. ${error.message}`,
+        timestamp: Date.now(),
+        isError: true,
+      }])
+      return
+    }
+    const filtered = sessions.filter((s) => s.id !== idToDelete)
+    setSessions(filtered)
+    if (filtered.length > 0) {
+      const nextSession = filtered[0]
+      setActiveSessionId(nextSession.id)
+      setMessages(nextSession.messages || [])
+    } else {
+      await createNewSession()
+    }
+    setIsSidebarOpen(false)
   }
 
   const setSelectedModel = (model) => {
@@ -897,7 +924,8 @@ export function useChatSession({
     createNewSession,
     switchSession,
     deleteSession,
-    clearChat: createNewSession,
+    deleteCurrentSession,
+    clearChat: deleteCurrentSession,
     sendMessage,
     stopGeneration,
     handleScroll,

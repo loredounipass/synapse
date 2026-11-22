@@ -72,7 +72,7 @@ export default function ChatHeader({
             id="ai-chat-clear"
             onClick={onClearChat}
             className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-950/20 transition-colors"
-            title="Limpiar conversación"
+            title="Eliminar conversación"
           >
             <Trash2 className="w-4 h-4" />
           </button>
