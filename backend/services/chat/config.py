@@ -355,7 +355,7 @@ WEB_SEARCH_TOOL = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Consulta PROFESIONAL con operadores de busqueda avanzados que TU construyes a partir de lo que pidio el usuario. Usa operadores para maximizar precision: terminos exactos entre comillas (\"Solana ETF\"), exclusiones (-scam -airdrop), dominio especifico (site:coindesk.com), multiples dominios ((site:coindesk.com OR site:theblock.co)), booleanos ((Cardano OR ADA) AND hardfork). La query debe reflejar EXACTAMENTE el tema que pidio el usuario — cualquier coin, token, ticker, proyecto, protocolo, exchange o topico. NO la limites a Bitcoin/Ethereum ni sustituyas un major cuando el usuario pidio otra cosa."
+                    "description": "Consulta PROFESIONAL que TU construyes a partir de lo que pidio el usuario. Usa operadores de busqueda avanzados para maximizar la precision de los resultados: terminos exactos entre comillas, exclusiones con -, operadores booleanos (OR, AND), site: si lo consideras necesario, etc. La query debe reflejar EXACTAMENTE el tema que pidio el usuario — cualquier coin, token, ticker, proyecto, protocolo, exchange o topico. NO la limites a Bitcoin/Ethereum ni sustituyas un major cuando el usuario pidio otra cosa."
                 },
                 "search_type": {
                     "type": "string",
