@@ -114,8 +114,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const initializeAuth = async () => {
       const { authenticated } = syncAuthState()
 
-      // Si tenemos refresh token pero el access token expiró o está por expirar, restaurar antes de liberar loading
-      if (!authenticated && hasRefreshToken()) {
+      // Si tenemos refresh token y el access token expiró o está por expirar, restaurar antes de liberar loading
+      if (hasRefreshToken() && isAccessTokenExpiringSoon(60_000)) {
         try {
           isRefreshingRef.current = true
           await refreshAccessToken()

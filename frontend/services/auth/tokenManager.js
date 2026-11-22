@@ -153,8 +153,15 @@ export function clearSession() {
  */
 export function isAuthenticated() {
   const token = getAccessToken()
-  if (!token) return false
-  // Margen de 30s para evitar race conditions con el backend.
+  const refreshToken = getRefreshToken()
+
+  // Si no hay ningún token, no está autenticado
+  if (!token && !refreshToken) return false
+
+  // Si cuenta con refresh token y usuario activo, la sesión es válida y auto-renovable
+  if (refreshToken && getUser()) return true
+
+  // Si solo dispone de access token sin refresh token, verificar su tiempo de vida
   return getExpiresAt() > Date.now() + 30_000
 }
 
