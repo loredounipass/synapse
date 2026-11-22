@@ -9,6 +9,7 @@ import json
 from uuid import UUID
 from flask import Blueprint, jsonify, request, Response, stream_with_context, g
 from services.chat import nvidia_chat, nvidia_chat_stream, NvidiaChatError, AVAILABLE_MODELS, classify_intent
+from services.chat.mtf_orchestrator import analyze_multi_timeframe_concurrently
 from common.cache import rate_limited
 from common.cache import get_stock_provider
 from database import chat_store
@@ -198,12 +199,14 @@ def chat_endpoint():
                 )
                 indicator_data['orderFlow'] = None
 
-        # Multi-timeframe context: caro (6 temporalidades) y solo aporta al
-        # informe tecnico, no a una conversacion casual.
+        # Multi-timeframe context concurrente: orquesta en paralelo las demas
+        # temporalidades para calcular la Matriz de Confluencia (-100 a +100).
         if intent in ('analysis', 'ambiguous'):
-            indicator_data['multi_timeframe'] = _build_multi_timeframe_context(
-                symbol, interval, market, provider
+            mtf_res = analyze_multi_timeframe_concurrently(
+                _get_cached_fn, symbol, interval, market, provider=provider
             )
+            indicator_data['multi_timeframe'] = mtf_res.get('snapshots', [])
+            indicator_data['mtf_analysis'] = mtf_res
     except Exception as e:
         logger.warning(f"[Chat] Error obteniendo indicator_data: {e}")
         if not isinstance(indicator_data, dict):

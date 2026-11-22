@@ -103,6 +103,21 @@ def nvidia_chat_stream(
     answered = False
 
     try:
+        # Pensamiento inicial transparente: Contexto operativo y Concurrencia MTF
+        if intent in ("analysis", "ambiguous") and indicator_data:
+            m_type = str(indicator_data.get("market", "crypto")).upper()
+            sym = indicator_data.get("symbol", "")
+            tf = indicator_data.get("timeframe", "")
+            prov = str(indicator_data.get("provider", "")).upper()
+            mtf_info = indicator_data.get("mtf_analysis") or {}
+            c_score = mtf_info.get("confluence_score")
+            c_align = mtf_info.get("alignment")
+
+            header_thought = f"\n[⚙️ Contexto Operativo: {m_type} · {prov} · {sym} ({tf})]\n"
+            if c_score is not None:
+                header_thought += f"[⏱️ Concurrencia MTF: Puntuación de Confluencia {c_score:+d}/100 ({c_align})]\n"
+            yield {"type": "thought", "chunk": header_thought}
+
         for round_index in range(MAX_TOOL_ROUNDS):
             tool_choice = "auto"
             if round_index == 0 and required_initial_tool:
@@ -333,6 +348,7 @@ def nvidia_chat_stream(
                 elif fn_name == "create_trading_setup":
                     yield {
                         "type": "tool",
+                        "tool": "create_trading_setup",
                         "name": "create_trading_setup",
                         "success": result.get("success"),
                         "setup": result.get("setup"),

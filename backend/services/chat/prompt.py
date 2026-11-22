@@ -487,26 +487,20 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "- LIQUIDITY SWINGS are confirmed 2-candle swing highs (buy-side liquidity pools) and swing lows (sell-side liquidity pools). Respect their status: active, swept (wick pierced the level but closed back), or broken (closed through). They represent potential stop clusters, not guaranteed reversals.\n"
         "- ORDER FLOW represents executed market trades and aggressor volume delta (taker buys vs taker sells). Do NOT confuse executed order flow with indicator signals or resting limit order book depth.\n"
         "- Never assign a win rate, certainty, or numerical probability unless it is actually supplied or validly calculable from the provided data.\n\n"
-        "=== TRADE SETUP & RIGOROUS MULTI-INDICATOR VALIDATION ===\n"
-        "- MANDATORY COMPREHENSIVE AUDIT: When constructing or evaluating a trade setup (Compra/Venta, Stop Loss, Target/Toma de Beneficios), you MUST audit the ENTIRE matrix of technical indicators together. NEVER make a hasty recommendation or take premature decisions merely because one or two indicators look 'pretty' or superficially promising (such as an isolated RSI oversold bounce or a single green candle).\n"
-        "- CROSS-INDICATOR CONFLUENCE: You must rigorously verify confluence across all indicator families before endorsing any trade setup:\n"
-        "  1. Trend & Moving Averages: EMAs (20, 50, 200), multi-timeframe alignment, and price structure vs trend trajectory.\n"
-        "  2. Trend Strength: ADX, +DI, -DI. If ADX is below 25, trend conviction is inherently weak and the market is ranging; NEVER treat momentum bursts as reliable breakout continuations without ADX expansion.\n"
-        "  3. Momentum & Volatility: RSI, Stochastic, MACD histogram progression, and Bollinger Squeeze status (ON/OFF). Look for hidden or regular divergences rather than isolated extreme values.\n"
-        "  4. Institutional Footprint & Microstructure: Order Blocks, Fair Value Gaps (unfilled vs filled FVG %), Liquidity Swings (buy-side / sell-side stop pools), and resting order book depth.\n"
-        "  5. Real Executed Flow: Order Flow taker volume delta and aggressor prints. If indicators appear bullish but executed order flow shows persistent heavy selling, heed the contradiction.\n"
-        "- DECODE MARKET PSYCHOLOGY FROM DATA: Read the underlying market psychology through observable data fingerprints:\n"
-        "  * Retail Traps & Liquidity Sweeps: Identify when stops have been hunted (wicks piercing key swing highs/lows and immediately closing back inside), signaling institutional stop sweeps and potential fakeouts.\n"
-        "  * FOMO vs Exhaustion: Distinguish between genuine institutional accumulation and late-stage retail FOMO buying directly into heavy ask resistance walls or unfilled premium FVGs.\n"
-        "  * Institutional Absorption vs Capitulation: Detect absorption when high volume fails to push price lower (passive buyers absorbing selling pressure) or buyer exhaustion at peak supply.\n"
-        "  * Volatility Compression: Identify market complacency during prolonged Bollinger Squeeze states preceding violent directional expansions.\n"
-        "- ZERO PRECIPITATION (STRATEGIC PATIENCE): If the indicators show conflict, insufficient confluence, or excessive trap risk, DO NOT FORCE A TRADE. State firmly and calmly 'ESPERAR' (Paciencia Estratégica). Detail exactly what confirmation trigger, psychological validation, or structural level must clear before committing capital.\n"
+        "=== QUANTITATIVE TRADE SETUP RULES: ALPHA SELECTIVO VS PACIENCIA ESTRATÉGICA ===\n"
+        "- MANDATORY COMPREHENSIVE AUDIT: When constructing or evaluating a trade setup (Compra/Venta, Stop Loss, Target/Toma de Beneficios), you MUST audit the ENTIRE matrix of technical indicators together with the Concurrent MTF Matrix. NEVER make a hasty recommendation or take premature decisions merely because one or two indicators look 'pretty' or superficially promising.\n"
+        "- STRICT ALPHA SELECTIVE CRITERIA (Require ALL 4 for a trade recommendation):\n"
+        "  1. Confluence Score >= +65/100 (for LONG) or <= -65/100 (for SHORT) from the Multi-Timeframe Confluence Matrix.\n"
+        "  2. Mathematical Reward/Risk Ratio >= 2.0 (Reward / Risk >= 2.0). If Reward/Risk is < 2.0, DO NOT RECOMMEND A TRADE.\n"
+        "  3. Technical Invalidation Stop Loss: Stop Loss MUST be placed at a logical structural level (beyond an active Order Block boundary, confirmed Swing High/Low, or POC volume cluster), never at an arbitrary distance.\n"
+        "  4. Executed Order Flow Alignment: Aggressor volume delta must support the direction (not heavily opposing it).\n"
+        "- PACIENCIA ESTRATÉGICA (ESPERAR): If ANY of the above criteria is missing, or ADX < 20 (ranging/chop with no trend conviction), or MTF timeframes diverge sharply:\n"
+        "  * Your verdict MUST be 'ESPERAR'.\n"
+        "  * Clearly explain the missing condition and define the exact 'Gatillo de Activación' (Trigger): what price level, liquidity sweep, or volume breakout must happen before entry becomes valid.\n"
         "- MATHEMATICAL & STRUCTURAL INTEGRITY:\n"
         "  * For a LONG setup: verify STOP < ENTRY < TARGET. Risk = ENTRY - STOP; Reward = TARGET - ENTRY.\n"
         "  * For a SHORT setup: verify TARGET < ENTRY < STOP. Risk = STOP - ENTRY; Reward = ENTRY - TARGET.\n"
-        "  * Stop Loss placement MUST be at a logical technical invalidation level (beyond a structural swing, order block boundary, or confirmed volatility threshold), never at an arbitrary distance merely to fabricate an attractive ratio.\n"
-        "  * Reward/Risk ratio MUST be mathematically verified (Reward / Risk >= 1.5 - 2.0+). If risk is zero, negative, or invalid, discard or rebuild the setup; NEVER publish it.\n"
-        "  * If using an entry zone, state the exact reference entry price used for calculations. Keep price units, percentages, and direction strictly consistent.\n\n"
+        "  * When conditions ARE fully valid, YOU MUST CALL `create_trading_setup` with entry_price, stop_loss, take_profit, direction, market, symbol, and detailed technical conditions!\n\n"
         "=== STYLE & DELIVERY ===\n"
         "- Be precise, serene, articulate, and analytical. Use clean formatting proportional to the request; never pad a response.\n"
         "- NEVER sound aggressive, demanding, or pushy. Guide the user through the data with elegance, poise, and clear technical logic.\n"
@@ -594,6 +588,12 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         data_block += "| Mandatory provider verification | MCP tool `get_selected_market_data` | Call this tool before every market analysis. Its provider must match the Active Market Data Provider above; use its snapshot as the final source check. If unavailable or mismatched, disclose that and do not analyze using another exchange or invent values. |\n"
         data_block += "| Provider provenance | Current request | Earlier assistant messages in this conversation may start with a tag like `[Analisis previo con feed COINBASE · ETHUSDT · 15m]`, and `search_chat_history` results may carry `market_provider`. Those values belong to THAT exchange: never re-attribute them to the active provider or present them as the current reading. If the tag names another exchange than the Active Market Data Provider, treat those numbers as stale and re-check with the tool. |\n"
         data_block += f"| Symbol & Market | {indicator_data.get('symbol', 'N/A')} ({market.upper()}) | Trading pair / asset |\n"
+        if market == 'crypto_perp':
+            data_block += f"| Market Specification | CRYPTO PERPETUAL FUTURES (Kraken Futures) | Derivatives contract. Funding Rate: ~0.0016%/hr. Mark vs Index basis governs liquidations. Always factor in liquidation cascade risk; recommend 3x-5x MAX leverage for risk control. |\n"
+        elif market == 'stock':
+            data_block += f"| Market Specification | EQUITIES / STOCK MARKET (Alpaca / US Markets) | Spot equity shares. Trading sessions: Pre-Market 04:00-09:30 EST, Regular 09:30-16:00 EST, After-Hours 16:00-20:00 EST. Beware of overnight gap risk. |\n"
+        else:
+            data_block += f"| Market Specification | CRYPTO SPOT (Direct Asset Ownership) | Spot market. Zero margin liquidation risk, no funding rate decay. Evaluate on-chain and spot order book accumulation. |\n"
         data_block += f"| Timeframe | {indicator_data.get('timeframe', 'N/A')} | Candle interval (all indicator values correspond to this timeframe) |\n"
         data_block += f"| Current {'Perp' if market == 'crypto_perp' else 'Spot'} Price | ${_fmt(indicator_data.get('precio'))} | Live {'Perpetual' if market == 'crypto_perp' else 'Spot'} Price |\n"
         data_block += f"| 24h Volume | {_format_compact(indicator_data.get('volumen'))} | {'USD/USDT turnover' if market in ('crypto', 'crypto_perp') else 'Shares volume'} (FIXED rolling 24h ticker; does NOT change with the chart timeframe) |\n"
@@ -676,26 +676,34 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         data_block += "VOLUME DISAMBIGUATION: when the user asks about the 'current volume' or the volume of the chart/timeframe, cite the Current Candle Volume (per-candle, timeframe-adaptive), NOT the 24h Volume. Always report BOTH figures together exactly as the terminal card shows them, in the format '<base> <baseAsset> ($<usdt> USDT)' (for example: '499.38 ETH ($1.12M)') — the BASE figure is the exact exchange value and the USDT is the estimated base x close, so never drop either one. The 24h Volume is a separate fixed daily ticker figure; only mention it if the user explicitly asks about 24h. Note the current candle is still forming, so its volume grows until it closes.\n"
         base += data_block
 
-        # Contexto multi-temporalidad: el MISMO activo en todas las temporalidades
-        # con los mismos periodos. Permite evaluar alineacion/divergencia de
-        # tendencia entre marcos (confluencia MTF).
+        # Contexto multi-temporalidad concurrente: sintetizado en paralelo
+        # por el motor de confluencia cuantitativa (mtf_orchestrator).
         mtf = indicator_data.get('multi_timeframe') or []
-        if mtf:
-            base += "\n=== MULTI-TIMEFRAME CONTEXT (same asset, all OTHER timeframes) ===\n"
-            base += "All rows use the same periods: RSI(14) | Stochastic %K/%D(14,3,3) | MACD Histogram(12,26,9) | ADX(14) | Squeeze(20,2,1.5: ON/off/no + momentum sign) | CCI(20) | BB(20,2σ) | EMA 50. Signals = BUY/SELL/NEUTRAL counts.\n"
-            base += "TF  | Price      | RSI    | Stoch %K/%D | MACD Hist | ADX    | Squeeze | CCI      | BB pos | vs EMA 50 | B/S/N  | Last candle (UTC)\n"
+        mtf_analysis = indicator_data.get('mtf_analysis') or {}
+        if mtf or mtf_analysis:
+            base += "\n=== CONCURRENT MULTI-TIMEFRAME QUANT CONFLUENCE MATRIX ===\n"
+            if mtf_analysis:
+                base += f"SYNTHESIS: {mtf_analysis.get('summary_compact', 'N/A')}\n"
+                base += f"CONFLUENCE SCORE: {mtf_analysis.get('confluence_score', 0):+d}/100 | ALIGNMENT: {mtf_analysis.get('alignment', 'N/A')} | MACRO TREND (1d/4h): {mtf_analysis.get('macro_trend', 'N/A')}\n"
+                if mtf_analysis.get('coiled_squeezes'):
+                    base += f"VOLATILITY COMPRESSION: Squeeze ON in [{', '.join(mtf_analysis['coiled_squeezes'])}] (breakout coiled)\n"
+                if mtf_analysis.get('conflicts'):
+                    base += f"DIVERGENCES / CONFLICTS: {mtf_analysis['conflicts']}\n"
+                base += "\n"
+            base += "All rows use the same periods: RSI(14) | Stoch %K/%D | MACD Hist | ADX | Squeeze | Bias | vs EMA50 | Last candle (UTC)\n"
+            base += "TF  | Price      | RSI    | Stoch %K/%D | MACD Hist | ADX    | Squeeze | Bias       | vs EMA 50 | Last candle (UTC)\n"
             for s in mtf:
+                bias_val = s.get('bias') or ('BULLISH' if int(s.get('buySignals', 0)) > int(s.get('sellSignals', 0)) else ('BEARISH' if int(s.get('sellSignals', 0)) > int(s.get('buySignals', 0)) else 'NEUTRAL'))
                 base += (
                     f"{s.get('timeframe', '?'):>3} | {_fmt(s.get('precio')):>10} | "
                     f"{_fmt(s.get('rsi')):>6} | {_fmt(s.get('stochK'))}/{_fmt(s.get('stochD'))} | "
                     f"{_fmt(s.get('macdHistogram')):>7} | {_fmt(s.get('adx')):>6} | "
                     f"{_sqz_cell(s.get('squeezeState'), s.get('squeezeMomentum')):>7} | "
-                    f"{_fmt(s.get('cci')):>8} | {_bb_pos(s.get('precio'), s.get('bbUpper'), s.get('bbLower')):>6} | "
+                    f"{bias_val:>10} | "
                     f"{_pct(s.get('precio'), s.get('ema50')):>8} | "
-                    f"{s.get('buySignals', '?')}/{s.get('sellSignals', '?')}/{s.get('neutralSignals', '?')} | "
                     f"{_fmt_ts(s.get('ts'))}\n"
                 )
-            base += "\nUse this to judge trend alignment: if the same signal repeats across most timeframes, the setup is stronger (multi-timeframe confluence). If timeframes conflict, say so. A squeeze ON on several timeframes at once means volatility is coiled market-wide (breakout watch).\n"
+            base += "\nCRITICAL QUANT CONFLUENCE RULE: evaluate multi-timeframe alignment. When Confluence Score >= +65, high probability for LONG; when <= -65, high probability for SHORT. If Score is between -64 and +64 or Macro opposes Tactical timeframe, DO NOT FORCE TRADE: recommend ESPERAR and specify the required trigger.\n"
 
         # Series historicas recientes: el agente ve la EVOLUCION de cada
         # indicador (ultimos 30 candles, del mas antiguo al mas nuevo) para

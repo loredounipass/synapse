@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
 import { INTERVAL_LABELS } from "./useChatSession"
@@ -268,6 +268,7 @@ export default function ChatMessageList({
               const mem = tools.filter((m) => !m.tool || m.tool === "search_chat_history")
               const web = tools.filter((m) => m.tool === "web_search" || m.name === "web_search")
               const pages = tools.filter((m) => m.tool === "fetch_web_page" || m.name === "fetch_web_page")
+              const setups = tools.filter((m) => (m.tool === "create_trading_setup" || m.name === "create_trading_setup") && m.setup)
               const seen = new Set()
               const sources = []
               web.forEach((w) =>
@@ -385,6 +386,95 @@ export default function ChatMessageList({
                           </a>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {/* Tarjetas Cuantitativas de Trading Setup (Woody Agent v3.0) */}
+                  {setups.length > 0 && (
+                    <div className="mb-3 flex flex-col gap-2.5">
+                      {setups.map((st, i) => {
+                        const s = st.setup || {}
+                        const isLong = String(s.direction || "").toUpperCase() === "LONG"
+                        const entry = Number(s.entry_price || 0)
+                        const sl = Number(s.stop_loss || 0)
+                        const tp = Number(s.take_profit || 0)
+                        const risk = Math.abs(entry - sl)
+                        const reward = Math.abs(tp - entry)
+                        const rr = risk > 0 ? (reward / risk).toFixed(2) : "N/A"
+                        const riskPct = entry > 0 ? ((risk / entry) * 100).toFixed(2) : "0"
+                        const rewardPct = entry > 0 ? ((reward / entry) * 100).toFixed(2) : "0"
+                        const marketLabel = s.market === "crypto_perp" ? "PERP" : s.market === "stock" ? "STOCK" : "SPOT"
+
+                        return (
+                          <div
+                            key={i}
+                            className={`rounded-xl border p-3.5 backdrop-blur-md transition-all shadow-lg ${
+                              isLong
+                                ? "bg-[#061914]/85 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.12)]"
+                                : "bg-[#1f0a0c]/85 border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.12)]"
+                            }`}
+                          >
+                            {/* Header del Setup */}
+                            <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-700/40">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[10.5px] font-bold tracking-wider ${
+                                    isLong
+                                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
+                                      : "bg-rose-500/20 text-rose-300 border border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)]"
+                                  }`}
+                                >
+                                  {isLong ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                                  SETUP {s.direction || "TRADE"}
+                                </span>
+                                <span className="font-mono text-xs font-bold text-slate-100">{s.symbol}</span>
+                                <span className="font-mono text-[9.5px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                  {marketLabel} · {s.timeframe || "15m"}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono text-slate-400">R:R</span>
+                                <span
+                                  className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${
+                                    Number(rr) >= 2.0
+                                      ? "bg-[#00f5c4]/15 text-[#00f5c4] border border-[#00f5c4]/40"
+                                      : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                  }`}
+                                >
+                                  1 : {rr}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Grid de Métricas Cuantitativas */}
+                            <div className="grid grid-cols-3 gap-2 py-1">
+                              <div className="flex flex-col p-2 rounded-lg bg-black/30 border border-slate-800/80">
+                                <span className="text-[9.5px] font-mono uppercase text-slate-400 tracking-wider">Entrada Ref</span>
+                                <span className="text-[13px] font-mono font-bold text-slate-100 mt-0.5">${entry.toLocaleString()}</span>
+                                <span className="text-[9px] font-mono text-slate-500">Nivel de Ejecución</span>
+                              </div>
+                              <div className="flex flex-col p-2 rounded-lg bg-rose-950/20 border border-rose-800/30">
+                                <span className="text-[9.5px] font-mono uppercase text-rose-300 tracking-wider">Stop Loss (Inv)</span>
+                                <span className="text-[13px] font-mono font-bold text-rose-400 mt-0.5">${sl.toLocaleString()}</span>
+                                <span className="text-[9px] font-mono text-rose-400/70">-{riskPct}% de riesgo</span>
+                              </div>
+                              <div className="flex flex-col p-2 rounded-lg bg-emerald-950/20 border border-emerald-800/30">
+                                <span className="text-[9.5px] font-mono uppercase text-emerald-300 tracking-wider">Take Profit</span>
+                                <span className="text-[13px] font-mono font-bold text-emerald-400 mt-0.5">${tp.toLocaleString()}</span>
+                                <span className="text-[9px] font-mono text-emerald-400/70">+{rewardPct}% objetivo</span>
+                              </div>
+                            </div>
+
+                            {/* Notas de confirmación técnica */}
+                            {s.notes && (
+                              <div className="mt-2 pt-2 border-t border-slate-800/60 text-[10.5px] font-sans text-slate-300 flex items-start gap-1.5">
+                                <Target className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0 mt-0.5" />
+                                <span className="line-clamp-2">{s.notes}</span>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </>
