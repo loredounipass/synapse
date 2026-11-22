@@ -30,7 +30,10 @@ from services.indicators.price_action_zones import (
 from services.indicators.order_flow import (
     compute_order_flow_proxy, compute_order_flow,
 )
-from services.indicators.pivot_points import compute_pivots
+from services.indicators.pivot_points import (
+    compute_pivots, compute_pivot_points_detailed, PivotResult,
+)
+from services.indicators.vpvr import compute_vpvr
 from services.indicators.signal_consensus import compute_signal_summary
 
 
@@ -43,6 +46,7 @@ __all__ = [
     "compute_squeeze_momentum_series",
     "compute_order_blocks", "compute_fair_value_gaps", "compute_liquidity_swings",
     "compute_order_flow_proxy", "compute_order_flow",
-    "compute_pivots",
+    "compute_pivots", "compute_pivot_points_detailed", "PivotResult",
+    "compute_vpvr",
     "compute_signal_summary",
 ]

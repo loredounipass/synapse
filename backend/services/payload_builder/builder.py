@@ -18,7 +18,7 @@ from services.indicators import (
     compute_rsi_series, compute_ema_series, compute_macd_series,
     compute_bollinger_series, compute_stoch_series, compute_stoch_rsi_series,
     compute_cci_series, compute_mfi_series, compute_adx_series, compute_pivots,
-    compute_squeeze_momentum_series,
+    compute_squeeze_momentum_series, compute_vpvr,
     compute_signal_summary, last_non_none, price_decimals, forex_decimals,
 )
 from services.data_fetchers import fetch_last_price, interval_seconds
@@ -79,7 +79,8 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
     minus_di = []
     squeeze_momentum = []
     squeeze_state = []
-    pivots = (None, None, None, None, None, None)
+    pivots = compute_pivots([], [], [], [])
+    vpvr = compute_vpvr([], [], [], [], [])
     try:
         rsi_series = compute_rsi_series(closes, period=14)
         stoch_k, stoch_d = compute_stoch_series(highs, lows, closes)
@@ -97,6 +98,8 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
         adx, plus_di, minus_di = compute_adx_series(highs, lows, closes)
         squeeze_momentum, squeeze_state = compute_squeeze_momentum_series(highs, lows, closes)
         pivots = compute_pivots(highs, lows, closes, timestamps)
+        vols_for_vpvr = quote_volumes if quote_volumes else (base_volumes if base_volumes else [1.0] * len(closes))
+        vpvr = compute_vpvr(opens, highs, lows, closes, vols_for_vpvr, num_rows=24)
 
         history['rsi'] = rsi_series
         history['macd'] = macd_line
@@ -169,6 +172,7 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
             adx, plus_di, minus_di = compute_adx_series(highs, lows, closes)
             squeeze_momentum, squeeze_state = compute_squeeze_momentum_series(highs, lows, closes)
             pivots = compute_pivots(highs, lows, closes, history['times'])
+            vpvr = compute_vpvr(opens, highs, lows, closes, quote_volumes if quote_volumes else [1000.0] * len(closes), num_rows=24)
 
             history['rsi'] = rsi_series
             history['macd'] = macd_line
@@ -229,6 +233,7 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
         last_non_none(mfi_series),
     )
     r1, r2, r3, s1, s2, s3 = pivots
+    pivot_central = getattr(pivots, 'p', None)
     macd_curr = last_non_none(macd_line)
     macd_sig_curr = last_non_none(macd_signal)
     macd_hist = (macd_curr - macd_sig_curr) if (macd_curr is not None and macd_sig_curr is not None) else None
@@ -293,6 +298,9 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
         'r1': r1,
         'r2': r2,
         'r3': r3,
+        'pivot': pivot_central,
+        'pivots': getattr(pivots, 'to_dict', lambda: {})(),
+        'vpvr': vpvr,
         'buySignals': buy,
         'sellSignals': sell,
         'neutralSignals': neutral,

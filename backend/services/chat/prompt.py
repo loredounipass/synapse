@@ -641,8 +641,14 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         data_block += f"| Squeeze Momentum (20,2,1.5) | Momentum: {_fmt(indicator_data.get('squeezeMomentum'))} | {_sqz_label} | TTM/LazyBear: histogram bars = momentum (sign+direction); dots = squeeze state. Positive & rising = bullish; negative & falling = bearish. Squeeze ON flags coiled breakout potential |\n"
         data_block += f"| Bollinger Bands (20, 2σ) | Upper: ${_fmt(indicator_data.get('bbUpper'))} | Middle: ${_fmt(indicator_data.get('bbMiddle'))} | Lower: ${_fmt(indicator_data.get('bbLower'))} | Volatility envelope (Basis = SMA 20) |\n"
         data_block += f"| Moving Averages | EMA 50: ${_fmt(indicator_data.get('ema50'))} | EMA 100: ${_fmt(indicator_data.get('ema100'))} | EMA 200: ${_fmt(indicator_data.get('ema200'))} | Trend bias & dynamic S/R |\n"
+        pivot_val = indicator_data.get('pivot')
+        if pivot_val is not None:
+            data_block += f"| Pivot Point (Classic P) | ${_fmt(pivot_val)} | Central Daily Pivot (Spot > P: Bullish Bias, Spot < P: Bearish Bias) |\n"
         data_block += f"| Support Levels (Pivots) | S1: ${_fmt(indicator_data.get('s1'))} | S2: ${_fmt(indicator_data.get('s2'))} | S3: ${_fmt(indicator_data.get('s3'))} | Key dynamic support floors |\n"
         data_block += f"| Resistance Levels (Pivots)| R1: ${_fmt(indicator_data.get('r1'))} | R2: ${_fmt(indicator_data.get('r2'))} | R3: ${_fmt(indicator_data.get('r3'))} | Key dynamic resistance ceilings |\n"
+        vpvr_data = indicator_data.get('vpvr')
+        if isinstance(vpvr_data, dict) and vpvr_data.get('poc') is not None:
+            data_block += f"| VPVR ({vpvr_data.get('num_rows', 24)} Rows) | POC: ${_fmt(vpvr_data.get('poc'))} | VAH: ${_fmt(vpvr_data.get('vah'))} / VAL: ${_fmt(vpvr_data.get('val'))} | Volume Profile Visible Range (70% Value Area) |\n"
         data_block += _format_price_action_context(indicator_data)
         
         data_block += "\nUse THESE EXACT VALUES when citing data. For focused questions, synthesize only the relevant metrics; reserve the complete cross-indicator synthesis for a full report. Never mislabel the indicator signal split as order flow or probability.\n"

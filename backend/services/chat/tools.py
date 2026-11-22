@@ -129,6 +129,12 @@ def run_tool_call(
             "rsi": data.get("rsi"),
             "macd_histogram": data.get("macdHistogram"),
             "adx": data.get("adx"),
+            "pivot": data.get("pivot"),
+            "vpvr": {
+                "poc": data.get("vpvr", {}).get("poc") if isinstance(data.get("vpvr"), dict) else None,
+                "vah": data.get("vpvr", {}).get("vah") if isinstance(data.get("vpvr"), dict) else None,
+                "val": data.get("vpvr", {}).get("val") if isinstance(data.get("vpvr"), dict) else None,
+            } if isinstance(data.get("vpvr"), dict) else None,
             "data_timestamp": times[-1] if isinstance(times, list) and times else None,
         }
         if not available:
