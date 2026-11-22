@@ -15,6 +15,7 @@ from common import market_store
 from gateways.binance_stream import init_binance_stream
 from gateways.coinbase_stream import init_coinbase_stream
 from gateways.kraken_stream import init_kraken_stream
+from gateways.kraken_futures_stream import init_kraken_futures_stream
 from gateways.yahoo_stream import init_yahoo_stream
 from gateways.alpaca_stream import init_alpaca_stream
 from services.data_fetchers import (
@@ -24,6 +25,7 @@ from services.data_fetchers import (
 from common.cache import (
     store_payload,
     CRYPTO_SYMBOLS,
+    CRYPTO_PERP_SYMBOLS,
     STOCK_SYMBOLS,
     ALPACA_STOCK_SYMBOLS,
 )
@@ -163,6 +165,29 @@ def init_market_streams(socketio):
             'has_subscribers': subscribers_hook,
         },
         sorted(CRYPTO_SYMBOLS),
+        STREAM_TIMEFRAMES,
+    )
+
+    # Kraken Futures: contratos perpetuos (crypto_perp) — endpoint WS distinto
+    # (wss://futures.kraken.com/ws/v1) y formato de mensaje plano (dicts).
+    init_kraken_futures_stream(
+        socketio,
+        {
+            'fetch_klines_vol': lambda s, iv, m: fetch_klines_and_volume(
+                s, iv, m, 'kraken'
+            ),
+            'build_payload': lambda s, iv, m, k, v, p: build_payload(
+                s, iv, m, k, v, p
+            ),
+            'get_vol_24h': lambda s: fetch_quote_volume_24h(s, 'kraken'),
+            'update_ticker': lambda s, v: update_ticker_cache(s, v, 'kraken'),
+            'record_trade': lambda s, trade: record_order_flow_trade(
+                s, trade, 'kraken'
+            ),
+            'store_payload': store_hook,
+            'has_subscribers': subscribers_hook,
+        },
+        sorted(CRYPTO_PERP_SYMBOLS),
         STREAM_TIMEFRAMES,
     )
 
