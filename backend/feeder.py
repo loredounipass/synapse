@@ -66,12 +66,15 @@ def _handle_command(command):
 
     symbol = (command.get('symbol') or '').upper()
     interval = command.get('interval') or '15m'
-    market = command.get('market') or 'crypto'
+    market = command.get('market') or ('crypto_perp' if symbol.endswith('-PERP') else 'crypto')
     if not symbol:
         return
     if market == 'stock':
         from common.cache import get_stock_provider
         provider = get_stock_provider(symbol)
+    elif market == 'crypto_perp' or symbol.endswith('-PERP'):
+        provider = 'kraken'
+        market = 'crypto_perp'
     else:
         provider = command.get('provider') or 'coinbase'
 
@@ -170,7 +173,7 @@ def main():
     market_store.subscribe_commands(_enqueue_command)
 
     init_market_streams(_NullSocket())
-    logger.info("[Feeder] streams iniciados (Binance + Coinbase + Yahoo). Ctrl+C para salir.")
+    logger.info("[Feeder] streams iniciados (Binance + Coinbase + Kraken Spot + Kraken Futures + Alpaca + Yahoo). Ctrl+C para salir.")
 
     try:
         while True:

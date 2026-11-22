@@ -150,7 +150,7 @@ def fetch_klines_and_volume(symbol, interval_str, market, provider='coinbase'):
             try:
                 from services.data_fetchers.kraken_futures import fetch_kraken_futures_ticker
                 perp_ticker = fetch_kraken_futures_ticker(symbol)
-                vol_24h = perp_ticker.get('vol24h')
+                vol_24h = perp_ticker.get('vol_24h_quote') or perp_ticker.get('vol24h')
             except Exception as e:
                 logger.warning(f"[TradingData] perp ticker 24h fallo para {symbol}: {e}")
         if vol_24h is None:
