@@ -279,9 +279,8 @@ export default function ChatMessageList({
               )
               const lastWeb = web.length ? web[web.length - 1] : null
               const lastWebQuery = lastWeb ? lastWeb.query : ""
-              const SRC_LABELS = { reddit: "Reddit", x: "X / Twitter", twitter: "X / Twitter", news: "Noticias", all: "" }
-              const lastSrc = lastWeb ? SRC_LABELS[(lastWeb.source || "all").toLowerCase()] || "" : ""
-              const lastWidened = !!(lastWeb && lastWeb.widened)
+              const isNews = lastWeb && (lastWeb.search_type === "news" || lastWeb.source === "news")
+              const typeLabel = isNews ? "Noticias" : ""
               const PROV_LABELS = { serpapi: "SerpApi", duckduckgo: "DuckDuckGo" }
               const lastProvider = lastWeb && lastWeb.provider ? PROV_LABELS[lastWeb.provider] || "" : ""
               return (
@@ -307,7 +306,7 @@ export default function ChatMessageList({
                       <div className="flex items-center gap-1.5 mb-2 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-300">
                         <Globe className="w-3.5 h-3.5" />
                         <span>
-                          Fuentes{lastSrc ? ` · ${lastSrc}${lastWidened ? " (sin resultados → web general)" : ""}` : " de la web"}{lastWebQuery ? ` · ${lastWebQuery}` : ""}
+                          Fuentes{typeLabel ? ` · ${typeLabel}` : " de la web"}{lastWebQuery ? ` · ${lastWebQuery}` : ""}
                         </span>
                         {lastProvider && (
                           <span className="ml-auto shrink-0 text-[9px] font-mono font-normal normal-case tracking-normal text-cyan-500/60">

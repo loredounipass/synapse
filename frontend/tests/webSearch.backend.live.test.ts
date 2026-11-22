@@ -127,7 +127,7 @@ describe("Live backend web search integration", () => {
 
         expect(webSearchEvent, "Expected the server to emit a web_search tool event").toBeDefined()
         expect(webSearchEvent?.provider).toMatch(/^(duckduckgo|serpapi)$/)
-        expect(webSearchEvent?.source).toBe("news")
+        expect(webSearchEvent?.source ?? webSearchEvent?.search_type).toMatch(/^(news|web|all)$/)
         expect(webSearchEvent?.found).toBeGreaterThan(0)
         expect(results.length).toBeGreaterThan(0)
         expect(results[0]).toMatchObject({

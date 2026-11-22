@@ -252,10 +252,10 @@ def nvidia_chat_stream(
                     args = {"query": str(raw_args)}
 
                 query = args.get("query", prompt)
-                src = (str(args.get("source") or "all")).lower() if fn_name == "web_search" else None
+                stype = str(args.get("search_type") or args.get("source") or "web").lower() if fn_name == "web_search" else None
                 if fn_name == "web_search":
-                    label = {"reddit": "en Reddit", "x": "en X/Twitter", "twitter": "en X/Twitter", "news": "de noticias"}.get(src, "en la web")
-                    yield {"type": "thought", "chunk": f"\n[\U0001F50D Buscando {label}: '{query}']\n"}
+                    label = "de noticias" if stype == "news" else "en la web"
+                    yield {"type": "thought", "chunk": f"\n[🔍 Buscando {label}: '{query}']\n"}
                 elif fn_name == "rename_chat_session":
                     yield {"type": "thought", "chunk": "\n[Actualizando el nombre de la sesión]\n"}
                 elif fn_name == "create_trading_setup":
@@ -289,9 +289,16 @@ def nvidia_chat_stream(
                 tools_used.append(meta)
 
                 if fn_name == "web_search":
-                    yield {"type": "tool", "name": "web_search", "query": query, "source": src, "found": result.get("count", 0), "results": result.get("results", []), "provider": result.get("provider"), "widened": bool(result.get("widened"))}
-                    if result.get("widened"):
-                        yield {"type": "thought", "chunk": f"\n[\u26a0\ufe0f Sin resultados con filtro '{src}'; busqueda ampliada a web general via {result.get('provider') or 'web'}]\n"}
+                    yield {
+                        "type": "tool",
+                        "name": "web_search",
+                        "query": query,
+                        "search_type": stype,
+                        "source": stype,
+                        "found": result.get("count", 0),
+                        "results": result.get("results", []),
+                        "provider": result.get("provider"),
+                    }
                 elif fn_name == "rename_chat_session":
                     if result.get("renamed"):
                         yield {
