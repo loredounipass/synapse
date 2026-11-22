@@ -28,7 +28,7 @@ def handle_create_trading_setup(
     stop_loss = args.get("stop_loss")
     take_profit = args.get("take_profit")
     market = args.get("market", "crypto")
-    provider = args.get("provider", "coinbase")
+    provider = "kraken" if market == "crypto_perp" else args.get("provider", "coinbase")
     timeframe = args.get("timeframe", "15m")
     conditions = args.get("conditions") or []
     notes = args.get("notes") or "Setup formulado por Woody AI Agent"

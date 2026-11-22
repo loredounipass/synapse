@@ -40,7 +40,7 @@ def _resolve_feed_snapshot(data):
     provider = (
         get_stock_provider(data.get("symbol", ""))
         if market == "stock"
-        else data.get("provider")
+        else ("kraken" if market == "crypto_perp" else data.get("provider"))
     )
     available = (
         provider in ("binance", "coinbase", "kraken", "alpaca", "yahoo")
@@ -56,7 +56,7 @@ def _resolve_feed_snapshot(data):
             data.get("timeframe") or "15m",
             market,
             provider=provider if provider in ("binance", "coinbase", "kraken", "alpaca", "yahoo") else (
-                get_stock_provider(data["symbol"]) if market == "stock" else "coinbase"
+                get_stock_provider(data["symbol"]) if market == "stock" else ("kraken" if market == "crypto_perp" else "coinbase")
             ),
         )
     except Exception as error:
@@ -75,7 +75,7 @@ def _resolve_feed_snapshot(data):
     provider = (
         get_stock_provider(data.get("symbol", ""))
         if market == "stock"
-        else data.get("provider")
+        else ("kraken" if market == "crypto_perp" else data.get("provider"))
     )
     if provider:
         data["provider"] = provider
