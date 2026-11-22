@@ -189,11 +189,11 @@ def run_tool_call(
         query = args.get("query", prompt)
         result = web_search(
             query=query, max_results=args.get("max_results", 6), time_range=args.get("time_range"),
-            source=args.get("source"),
+            search_type=args.get("search_type"), source=args.get("source"),
         )
-        meta = {"tool": "web_search", "query": query, "source": args.get("source") or "all",
+        meta = {"tool": "web_search", "query": query, "search_type": args.get("search_type") or "web",
                 "found": result.get("count", 0), "results": result.get("results", []),
-                "provider": result.get("provider"), "widened": bool(result.get("widened"))}
+                "provider": result.get("provider")}
     else:
         result = {"error": f"herramienta desconocida: {fn_name}"}
         meta = {"tool": fn_name, "found": 0}

@@ -65,23 +65,8 @@ _DF_MAP = {
     "year": "y", "y": "y",
 }
 
-_SOURCE_MAP = {
-    "reddit": "site:reddit.com",
-    "x": "site:x.com OR site:twitter.com",
-    "twitter": "site:x.com OR site:twitter.com",
-    "news": "",
-    "all": "",
-}
-
-# --- Params propios de SerpApi -----------------------------------------------
-# tbs=qdr:<letra> filtra por tiempo (d/w/m/y). Reusamos las letras de _DF_MAP.
-# Para source reddit/x: SerpApi no respeta site:, entonces filtramos por host
-# en cliente y, si no queda ninguno, se auto-amplia (widened).
-_SERPAPI_SOURCE_HOSTS = {
-    "reddit": ("reddit.com",),
-    "x": ("x.com", "twitter.com"),
-    "twitter": ("x.com", "twitter.com"),
-}
+# _SOURCE_MAP y _SERPAPI_SOURCE_HOSTS eliminados: las busquedas son genuinas
+# y el modelo construye queries con operadores avanzados directamente.
 
 _LITE_URL = "https://lite.duckduckgo.com/lite/"
 _HTML_URL = "https://html.duckduckgo.com/html/"

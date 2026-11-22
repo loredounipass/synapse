@@ -237,17 +237,12 @@ def _ddg_pipeline(query_text, n, df, deadline=None):
     return [], None
 
 
-def _ddg_search(query, n, site, src_key, df):
-    """Pipeline DDG con widening y presupuesto de tiempo (fail-fast).
-    Devuelve (results, widened, method)."""
+def _ddg_search(query, n, df, is_news=False):
+    """Pipeline DDG con presupuesto de tiempo (fail-fast).
+    Devuelve (results, method). El query ya viene con operadores del modelo."""
     deadline = time.monotonic() + _DDG_BUDGET_S
-    filtered = f"{query} {site}".strip() if site else query
+    # Para news, agregar operador si no esta ya
+    search_query = query
     _wait_slot()
-    results, method = _ddg_pipeline(filtered, n, df, deadline)
-    widened = False
-    if not results and site and time.monotonic() + _TIMEOUT < deadline:
-        _wait_slot()
-        results, method = _ddg_pipeline(query, n, df, deadline)
-        if results:
-            widened = True
-    return results, widened, method
+    results, method = _ddg_pipeline(search_query, n, df, deadline)
+    return results, method

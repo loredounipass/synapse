@@ -349,18 +349,18 @@ WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search",
-        "description": "Busca informacion actualizada en internet: noticias, eventos macro, anuncios, listados, regulacion, y TAMBIEN redes sociales (X/Twitter y Reddit) para announcements oficiales, metricas de comunidad, sentimiento, hype y memes del mercado. Usala cuando la respuesta dependa de datos externos que NO estan en los indicadores del terminal ni en el historial. NO la uses para el precio en vivo ni para senales tecnicas: eso viene exclusivamente del terminal.",
+        "description": "Busca informacion actualizada en internet. Usala cuando la respuesta dependa de datos externos que NO estan en los indicadores del terminal ni en el historial. NO la uses para el precio en vivo ni para senales tecnicas: eso viene exclusivamente del terminal.",
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Consulta concreta con el tema EXACTO que pidio el usuario: cualquier coin, token, ticker, proyecto, protocolo, exchange o topico que nombre (SOL, XRP, DOGE, ARB, LINK, un alt especifico, una empresa, una regulacion, etc.). NO la limites a Bitcoin/Ethereum ni sustituyas un major cuando el usuario pidio otra cosa; reutiliza sus propias palabras. Ej: 'Pepe token listing Binance', 'Solana ETF approval news', 'ultimo anuncio Fed tasas', 'Cardano scaling upgrade'"
+                    "description": "Consulta PROFESIONAL con operadores de busqueda avanzados que TU construyes a partir de lo que pidio el usuario. Usa operadores para maximizar precision: terminos exactos entre comillas (\"Solana ETF\"), exclusiones (-scam -airdrop), dominio especifico (site:coindesk.com), multiples dominios ((site:coindesk.com OR site:theblock.co)), booleanos ((Cardano OR ADA) AND hardfork). La query debe reflejar EXACTAMENTE el tema que pidio el usuario — cualquier coin, token, ticker, proyecto, protocolo, exchange o topico. NO la limites a Bitcoin/Ethereum ni sustituyas un major cuando el usuario pidio otra cosa."
                 },
-                "source": {
+                "search_type": {
                     "type": "string",
-                    "enum": ["all", "news", "reddit", "x"],
-                    "description": "Donde buscar: 'news' = prensa/medios; 'reddit' = los subreddits relevantes al tema activo (el de la coin/proyecto preguntado, r/CryptoCurrency, mercados, etc.) para sentimiento/metricas/memes; 'x' = posts de X/Twitter (anuncios, hype); 'all' (o omitir) = web general sin restringir. Para announcements o reaccion de la comunidad usa 'reddit' o 'x'."
+                    "enum": ["web", "news"],
+                    "description": "Tipo de busqueda: 'news' = resultados de prensa/medios/articulos recientes; 'web' (o omitir) = busqueda general sin restringir."
                 },
                 "time_range": {
                     "type": "string",
