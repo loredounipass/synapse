@@ -225,12 +225,19 @@ def fetch_kraken_futures_order_book(symbol: str, limit: int = 100) -> Dict[str, 
     asks_raw = book.get('asks', [])
 
     # Formato de Kraken Futures: [price, size]
-    bids = [[float(b[0]), float(b[1])] for b in bids_raw[:limit] if len(b) >= 2]
-    asks = [[float(a[0]), float(a[1])] for a in asks_raw[:limit] if len(a) >= 2]
+    # Kraken Futures envía bids en orden ascendente (desde precios bajos hasta el mejor bid).
+    # Por tanto, se parsean todos y se ordenan ANTES de truncar con limit.
+    bids = [[float(b[0]), float(b[1])] for b in bids_raw if len(b) >= 2]
+    asks = [[float(a[0]), float(a[1])] for a in asks_raw if len(a) >= 2]
 
-    # Ordenar bids descendente (mayor a menor), asks ascendente (menor a mayor)
+    # Ordenar bids descendente (mayor a menor: mejor bid primero)
     bids.sort(key=lambda x: x[0], reverse=True)
+    # Ordenar asks ascendente (menor a mayor: mejor ask primero)
     asks.sort(key=lambda x: x[0])
+
+    if limit and limit > 0:
+        bids = bids[:limit]
+        asks = asks[:limit]
 
     return {
         'bids': bids,
