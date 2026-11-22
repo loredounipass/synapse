@@ -92,7 +92,7 @@ const MacdIndicatorChart = ({ title, datos = {} }) => {
           <span>{title || "MACD (12, 26, 9)"}</span>
         </div>
         <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider ${badgeColor}`}>
-          {hasMacd ? safeToFixed(macdVal, 2) : "\u2014"} {estado || "NO DATA"}
+          {hasMacd ? safeToFixed(macdVal, 1) : "\u2014"} {estado || "NO DATA"}
         </div>
       </div>
 
@@ -108,7 +108,7 @@ const MacdIndicatorChart = ({ title, datos = {} }) => {
                 labelStyle={{ color: "#ffffff" }}
                 itemStyle={{ color: "#ffffff" }}
                 formatter={(value, name) => {
-                  const formattedValue = safeToFixed(value, 2)
+                  const formattedValue = safeToFixed(value, 1)
                   if (name === "hist") {
                     return [
                       <span style={{ color: "#ffffff" }}>{formattedValue}</span>,
@@ -179,21 +179,21 @@ const MacdIndicatorChart = ({ title, datos = {} }) => {
         <span>
           MACD:{" "}
           <span className="text-[#00f5c4] font-medium">
-            {hasMacd ? safeToFixed(macdVal, 2) : "\u2014"}
+            {hasMacd ? safeToFixed(macdVal, 1) : "\u2014"}
           </span>
         </span>
         <span>
           Signal:{" "}
           <span className="text-[#ff3b69] font-medium">
             {datos.macdSignal != null && Number.isFinite(Number(datos.macdSignal))
-              ? safeToFixed(Number(datos.macdSignal), 2)
+              ? safeToFixed(Number(datos.macdSignal), 1)
               : "\u2014"}
           </span>
         </span>
         <span>
           Histogram:{" "}
           <span className={histVal >= 0 ? "text-[#00f5c4] font-medium" : "text-[#ff3b69] font-medium"}>
-            {hasHist ? (histVal >= 0 ? `+${safeToFixed(histVal, 2)}` : safeToFixed(histVal, 2)) : "\u2014"}
+            {hasHist ? (histVal >= 0 ? `+${safeToFixed(histVal, 1)}` : safeToFixed(histVal, 1)) : "\u2014"}
           </span>
         </span>
       </div>
