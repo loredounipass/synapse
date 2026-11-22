@@ -118,6 +118,25 @@ def nvidia_chat_stream(
                 header_thought += f"[⏱️ Concurrencia MTF: Puntuación de Confluencia {c_score:+d}/100 ({c_align})]\n"
             yield {"type": "thought", "chunk": header_thought}
 
+            if mtf_info:
+                mtf_event = {
+                    "type": "tool",
+                    "tool": "mtf_analysis",
+                    "name": "mtf_analysis",
+                    "confluence_score": c_score if c_score is not None else 0,
+                    "alignment": c_align or "",
+                    "macro_trend": mtf_info.get("macro_trend", "NEUTRAL"),
+                    "evaluations": mtf_info.get("evaluations", []),
+                    "coiled_squeezes": mtf_info.get("coiled_squeezes", []),
+                    "conflicts": mtf_info.get("conflicts", ""),
+                    "market": indicator_data.get("market", "crypto"),
+                    "provider": indicator_data.get("provider", ""),
+                    "symbol": indicator_data.get("symbol", ""),
+                    "timeframe": indicator_data.get("timeframe", ""),
+                }
+                tools_used.append(mtf_event)
+                yield mtf_event
+
         for round_index in range(MAX_TOOL_ROUNDS):
             tool_choice = "auto"
             if round_index == 0 and required_initial_tool:

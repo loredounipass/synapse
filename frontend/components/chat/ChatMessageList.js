@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
 import { INTERVAL_LABELS } from "./useChatSession"
@@ -269,6 +269,7 @@ export default function ChatMessageList({
               const web = tools.filter((m) => m.tool === "web_search" || m.name === "web_search")
               const pages = tools.filter((m) => m.tool === "fetch_web_page" || m.name === "fetch_web_page")
               const setups = tools.filter((m) => (m.tool === "create_trading_setup" || m.name === "create_trading_setup") && m.setup)
+              const mtfTool = tools.find((m) => m.tool === "mtf_analysis" || m.name === "mtf_analysis")
               const seen = new Set()
               const sources = []
               web.forEach((w) =>
@@ -475,6 +476,76 @@ export default function ChatMessageList({
                           </div>
                         )
                       })}
+                    </div>
+                  )}
+
+                  {/* Matriz Visual de Subagentes MTF Concurrentes */}
+                  {mtfTool && (
+                    <div className="mb-3 rounded-xl border border-cyan-500/30 bg-[#06131c]/85 p-3 shadow-[0_0_15px_rgba(6,182,212,0.12)]">
+                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-cyan-500/20">
+                        <div className="flex items-center gap-2">
+                          <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300">
+                            Subagentes MTF Concurrentes ({mtfTool.symbol} · {mtfTool.market?.toUpperCase()})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-mono text-slate-400">Score Confluencia:</span>
+                          <span
+                            className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${
+                              mtfTool.confluence_score >= 60
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                : mtfTool.confluence_score <= -30
+                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                            }`}
+                          >
+                            {mtfTool.confluence_score > 0 ? `+${mtfTool.confluence_score}` : mtfTool.confluence_score} / 100
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Badges de cada subagente por temporalidad */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-1.5 py-1">
+                        {(mtfTool.evaluations || []).map((ev, i) => {
+                          const isBull = ev.bias === "BULLISH"
+                          const isBear = ev.bias === "BEARISH"
+                          const isSqz = ev.squeezeState === "on"
+                          const tfLabel = ev.timeframe === "1d" ? "Macro 1D" : ev.timeframe === "4h" ? "Estructura 4H" : ev.timeframe === "1h" ? "Filtro 1H" : ev.timeframe === "15m" ? "Táctico 15M" : ev.timeframe === "5m" ? "Micro 5M" : "Tape 1M"
+
+                          return (
+                            <div
+                              key={i}
+                              className={`flex flex-col p-1.5 rounded-lg border text-center transition-all ${
+                                isBull
+                                  ? "bg-emerald-950/25 border-emerald-500/30 text-emerald-300"
+                                  : isBear
+                                  ? "bg-rose-950/25 border-rose-500/30 text-rose-300"
+                                  : "bg-slate-900/40 border-slate-700/50 text-slate-300"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 mb-0.5">
+                                <span>{tfLabel}</span>
+                                {isSqz && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Squeeze ON" />}
+                              </div>
+                              <span className="text-[11px] font-mono font-bold tracking-tight">
+                                {ev.bias || "NEUTRAL"}
+                              </span>
+                              <span className="text-[9px] font-mono text-slate-400/80 mt-0.5">
+                                Score: {ev.score > 0 ? `+${ev.score}` : ev.score}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {/* Resumen / Alerta de divergencia */}
+                      {mtfTool.conflicts && mtfTool.conflicts !== "Sin divergencias graves" && (
+                        <div className="mt-2 pt-1.5 border-t border-cyan-500/15 flex items-center gap-1.5 text-[10px] font-mono text-amber-300/90">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                          <span>Alerta de Divergencia: {mtfTool.conflicts}</span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
