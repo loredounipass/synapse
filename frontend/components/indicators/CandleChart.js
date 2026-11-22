@@ -81,7 +81,7 @@ export default function CandleChart({
   // del grafico, asi que margin.right es espacio ADDICIONAL a esa banda. En
   // pantallas estrechas los 75px de escritorio se comian una sexta parte del
   // ancho y dejaban la esquina derecha vacia; se reduce segun el contenedor.
-  const chartRightMargin = !win.width ? 75 : win.width < 640 ? 10 : win.width < 1024 ? 26 : 75
+  const chartRightMargin = !win.width ? 8 : win.width < 640 ? 4 : win.width < 1024 ? 6 : 8
 
   // Latest candle values for header stats
   const latestCandle = chartDataWithEma[chartDataWithEma.length - 1] || {}
@@ -193,7 +193,7 @@ export default function CandleChart({
 
   if (!hasData) {
     return (
-      <div className="h-[280px] flex items-center justify-center text-slate-400 font-mono text-xs">
+      <div className="h-[380px] flex items-center justify-center text-slate-400 font-mono text-xs">
         Awaiting real-time candlestick data...
       </div>
     )
@@ -296,7 +296,7 @@ export default function CandleChart({
       {/* Main Chart Canvas: arrastrar = pan, rueda = zoom */}
       <div
         ref={win.containerRef}
-        className="h-[300px] w-full relative select-none cursor-grab active:cursor-grabbing"
+        className="h-[380px] w-full relative select-none cursor-grab active:cursor-grabbing"
         style={{ touchAction: "pan-y" }}
         {...win.pointerHandlers}
       >
@@ -347,8 +347,17 @@ export default function CandleChart({
                 y={currentPrice}
                 ifOverflow="hidden"
                 stroke="#00f5c4"
-                strokeDasharray="2 2"
-                strokeOpacity={0.6}
+                strokeDasharray="4 3"
+                strokeWidth={1.5}
+                strokeOpacity={0.8}
+                label={{
+                  value: `$${fmt(currentPrice)}`,
+                  position: "right",
+                  fill: "#00f5c4",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  fontFamily: "ui-monospace, monospace",
+                }}
               />
             )}
 
