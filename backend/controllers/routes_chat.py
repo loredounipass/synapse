@@ -117,10 +117,12 @@ def chat_endpoint():
     provider = data.get('provider', 'coinbase')
     if not isinstance(symbol, str) or not symbol or not isinstance(interval, str):
         return jsonify({'error': 'symbol and interval must be strings.'}), 400
-    if market not in ('crypto', 'stock'):
+    if market not in ('crypto', 'crypto_perp', 'stock'):
         market = 'crypto'
     if market == 'stock':
         provider = get_stock_provider(symbol.upper())
+    elif market == 'crypto_perp':
+        provider = 'kraken'
     elif provider not in ('binance', 'coinbase', 'kraken'):
         return jsonify({'error': 'Unsupported market data provider.'}), 400
     history = []
@@ -182,7 +184,7 @@ def chat_endpoint():
                 if v is not None:
                     indicator_data[k] = v
 
-        if market == 'crypto':
+        if market in ('crypto', 'crypto_perp'):
             order_flow = indicator_data.get('orderFlow')
             if (
                 isinstance(order_flow, dict)

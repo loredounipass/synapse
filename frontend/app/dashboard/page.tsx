@@ -10,7 +10,7 @@ type Moneda = {
   symbol: string
   icon: string
   badge: string
-  market: "crypto" | "stock"
+  market: "crypto" | "crypto_perp" | "stock"
 }
 
 const STORAGE_KEY = "woody-terminal-asset"

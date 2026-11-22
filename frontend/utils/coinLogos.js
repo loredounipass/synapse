@@ -17,14 +17,14 @@ const normalizeCoin = (coin) => {
     return aliases[normalized] || normalized
 }
 
-// 'BTCUSDT' -> 'btc', 'PEPEUSDT' -> 'pepe', 'AAPL' -> 'aapl'
+// 'BTCUSDT' -> 'btc', 'BTC-PERP' -> 'btc', 'PEPEUSDT' -> 'pepe', 'AAPL' -> 'aapl'
 const getCoinTicker = (symbol) => {
-    return normalizeCoin(String(symbol || '').replace(/USDT$|USDC$|BUSD$/i, ''))
+    return normalizeCoin(String(symbol || '').replace(/USDT$|USDC$|BUSD$|-PERP$/i, ''))
 }
 
 const getCoinFallbackLogo = (symbol, ticker) => {
     const normalizedTicker = ticker || getCoinTicker(symbol)
-    const label = (String(symbol || 'COIN').trim().toUpperCase().replace(/USDT$/, '').slice(0, 6) || 'COIN')
+    const label = (String(symbol || 'COIN').trim().toUpperCase().replace(/USDT$|-PERP$/, '').slice(0, 6) || 'COIN')
     const colors = {
         btc: '#F7931A',
         eth: '#627EEA',

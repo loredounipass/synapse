@@ -48,6 +48,9 @@ def fetch_yahoo_meta_price(symbol):
 
 # OBTIENE EL ULTIMO PRECIO DISPONIBLE COMO FALLBACK SI FALLAN LAS KLINES
 def fetch_last_price(symbol, market, provider='coinbase'):
+    if market == 'crypto_perp':
+        from services.data_fetchers.kraken_futures import fetch_kraken_futures_last_price
+        return fetch_kraken_futures_last_price(symbol)
     if market == 'stock':
         if provider == 'alpaca':
             try:
@@ -101,6 +104,12 @@ def fetch_klines_and_volume(symbol, interval_str, market, provider='coinbase'):
             klines = fetch_yahoo_chart(symbol, interval_str)
         else:
             raise ValueError(f"Proveedor no soportado para acciones: {provider}")
+    elif market == 'crypto_perp':
+        if provider == 'kraken':
+            from services.data_fetchers.kraken_futures import fetch_kraken_futures_klines
+            klines = fetch_kraken_futures_klines(symbol, interval_str)
+        else:
+            raise ValueError(f"Proveedor no soportado para perpetuos: {provider}")
     elif provider == 'coinbase':
         klines = fetch_coinbase_klines(symbol, interval_str)
     elif provider == 'binance':
@@ -137,6 +146,13 @@ def fetch_klines_and_volume(symbol, interval_str, market, provider='coinbase'):
                 vol_24h = fetch_quote_volume_24h(symbol, provider)
             except Exception as e:
                 logger.warning(f"[TradingData] ticker 24h fallo para {symbol}: {e}")
+        elif market == 'crypto_perp' and klines:
+            try:
+                from services.data_fetchers.kraken_futures import fetch_kraken_futures_ticker
+                perp_ticker = fetch_kraken_futures_ticker(symbol)
+                vol_24h = perp_ticker.get('vol24h')
+            except Exception as e:
+                logger.warning(f"[TradingData] perp ticker 24h fallo para {symbol}: {e}")
         if vol_24h is None:
             if market == 'stock' and klines:
                 end_ts = int(klines[-1][0])

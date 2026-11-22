@@ -5,7 +5,7 @@ import { BarChart3, Activity, Zap, Shield, Globe, ChevronRight, Radio, Bitcoin, 
 import CoinLogo from "@/components/CoinLogo"
 import { formatDisplaySymbol } from "@/utils/dataUtils"
 
-export default function CoinSelector({ monedas, acciones, indices, onSelect, hideTopStatus = false }) {
+export default function CoinSelector({ monedas, perpetuos, acciones, indices, onSelect, hideTopStatus = false }) {
   const [hoveredKey, setHoveredKey] = useState(null)
   const [mounted, setMounted] = useState(false)
   const [time, setTime] = useState("")
@@ -23,7 +23,13 @@ export default function CoinSelector({ monedas, acciones, indices, onSelect, hid
   }, [])
 
   const activeList =
-    market === "stock" ? acciones : market === "index" ? indices || {} : monedas
+    market === "crypto_perp"
+      ? perpetuos || {}
+      : market === "stock"
+      ? acciones
+      : market === "index"
+      ? indices || {}
+      : monedas
 
   const getDynamicCoinColor = (symbol) => {
     const knownColors = {
@@ -35,6 +41,14 @@ export default function CoinSelector({ monedas, acciones, indices, onSelect, hid
       "DOGEUSDT": { from: "#eab308", to: "#854d0e", glow: "rgba(234, 179, 8, 0.25)" },
       "XRPUSDT": { from: "#38bdf8", to: "#0284c7", glow: "rgba(56, 189, 248, 0.25)" },
       "SHIBUSDT": { from: "#ff6b35", to: "#c2410c", glow: "rgba(255, 107, 53, 0.25)" },
+      "ETH-PERP": { from: "#00f5c4", to: "#0d5b8c", glow: "rgba(0, 245, 196, 0.25)" },
+      "PEPE-PERP": { from: "#10e5bd", to: "#0d9488", glow: "rgba(16, 229, 189, 0.25)" },
+      "SOL-PERP": { from: "#9945ff", to: "#00f5c4", glow: "rgba(153, 69, 255, 0.25)" },
+      "BTC-PERP": { from: "#f59e0b", to: "#d97706", glow: "rgba(245, 158, 11, 0.25)" },
+      "BNB-PERP": { from: "#fbbf24", to: "#b45309", glow: "rgba(251, 191, 36, 0.25)" },
+      "DOGE-PERP": { from: "#eab308", to: "#854d0e", glow: "rgba(234, 179, 8, 0.25)" },
+      "XRP-PERP": { from: "#38bdf8", to: "#0284c7", glow: "rgba(56, 189, 248, 0.25)" },
+      "SHIB-PERP": { from: "#ff6b35", to: "#c2410c", glow: "rgba(255, 107, 53, 0.25)" },
       "AAPL": { from: "#94a3b8", to: "#475569", glow: "rgba(148, 163, 184, 0.25)" },
       "MSFT": { from: "#00a4ef", to: "#0369a1", glow: "rgba(0, 164, 239, 0.25)" },
       "NVDA": { from: "#76b900", to: "#4d7c0f", glow: "rgba(118, 185, 0, 0.25)" },
@@ -155,16 +169,17 @@ export default function CoinSelector({ monedas, acciones, indices, onSelect, hid
 
         {/* Market toggle */}
         <div className="flex items-center justify-center mb-5 font-mono">
-          <div className="flex items-center gap-1 bg-[#0c1420] p-1 rounded-full border border-[#16283d]">
+          <div className="flex items-center gap-1 bg-[#0c1420] p-1 rounded-full border border-[#16283d] overflow-x-auto max-w-full">
             {[
               { key: "crypto", label: "CRYPTO SPOT", Icon: Bitcoin },
+              { key: "crypto_perp", label: "CRYPTO PERP", Icon: Zap },
               { key: "stock", label: "US EQUITIES", Icon: LineChart },
               { key: "index", label: "ÍNDICES / ORO", Icon: BarChart3 },
             ].map(({ key, label, Icon }) => (
               <button
                 key={key}
                 onClick={() => setMarket(key)}
-                className={`flex items-center gap-2 px-4 py-1 rounded-full text-[11px] font-bold tracking-wider transition-all uppercase ${market === key
+                className={`flex items-center gap-2 px-3 sm:px-4 py-1 rounded-full text-[10px] sm:text-[11px] font-bold tracking-wider transition-all uppercase whitespace-nowrap ${market === key
                     ? "bg-[#00f5c4]/15 text-[#00f5c4] border border-[#00f5c4] shadow-[0_0_12px_rgba(0,245,196,0.25)]"
                     : "text-slate-400 hover:text-white border border-transparent"
                   }`}
@@ -213,8 +228,13 @@ export default function CoinSelector({ monedas, acciones, indices, onSelect, hid
                         {formatDisplaySymbol(moneda.symbol)}
                       </span>
                       <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-[#00f5c4]/10 text-[#00f5c4] border border-[#00f5c4]/30 uppercase">
-                        {moneda.badge || "USDT"}
+                        {moneda.badge || (moneda.market === "crypto_perp" ? "PERP" : "USDT")}
                       </span>
+                      {moneda.market === "crypto_perp" && (
+                        <span className="px-1.5 py-0.2 rounded text-[8px] font-semibold bg-[#8a5cf6]/10 text-[#a78bfa] border border-[#8a5cf6]/30 uppercase">
+                          Kraken
+                        </span>
+                      )}
                     </div>
                     <span className="text-xs text-slate-400">{moneda.nombre}</span>
                   </div>

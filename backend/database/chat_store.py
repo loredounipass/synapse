@@ -74,6 +74,20 @@ def _migrate_legacy_constraints(connection):
                     EXECUTE 'ALTER TABLE trading_setups DROP CONSTRAINT ' || quote_ident(r.conname);
                 END LOOP;
                 EXECUTE 'ALTER TABLE trading_setups ADD CONSTRAINT trading_setups_provider_check CHECK (provider IN (''binance'', ''coinbase'', ''alpaca'', ''yahoo'', ''kraken''))';
+
+                -- 3. trading_setups (market)
+                FOR r IN (
+                    SELECT conname
+                    FROM pg_constraint c
+                    JOIN pg_class t ON c.conrelid = t.oid
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                    WHERE t.relname = 'trading_setups'
+                      AND a.attname = 'market'
+                      AND c.contype = 'c'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE trading_setups DROP CONSTRAINT ' || quote_ident(r.conname);
+                END LOOP;
+                EXECUTE 'ALTER TABLE trading_setups ADD CONSTRAINT trading_setups_market_check CHECK (market IN (''crypto'', ''crypto_perp'', ''stock''))';
             EXCEPTION WHEN OTHERS THEN
                 NULL;
             END $$;
@@ -391,7 +405,7 @@ def import_legacy_state(owner_id, *, sessions, selected_model, web_search_enable
                 title = str(legacy_session.get("title") or "Análisis")[:120]
                 symbol = str(legacy_session.get("symbol") or "BTCUSDT")[:32]
                 market = legacy_session.get("market")
-                if market not in ("crypto", "stock"):
+                if market not in ("crypto", "crypto_perp", "stock"):
                     market = "crypto"
                 interval = legacy_session.get("interval")
                 if not isinstance(interval, str) or not interval or len(interval) > 8:

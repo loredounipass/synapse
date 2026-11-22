@@ -19,7 +19,12 @@ export const fetchTradingData = async (
   provider = "coinbase",
 ) => {
   if (!symbol) throw new Error("symbol is required")
-  const resolvedProvider = market === "stock" ? getStockDataProvider(symbol) : provider
+  const resolvedProvider =
+    market === "stock"
+      ? getStockDataProvider(symbol)
+      : market === "crypto_perp"
+        ? "kraken"
+        : provider
   return httpRequest(
     ENDPOINTS.trading(symbol, interval, market, resolvedProvider),
     { timeout: 30000, retries: 2 },

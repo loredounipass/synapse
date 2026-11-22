@@ -12,7 +12,10 @@ logger = logging.getLogger(__name__)
 def fetch_trading_data(symbol, interval_str='15m', market='crypto',
                        provider='coinbase'):
     """ENTRY POINT REST/SOCKET: KLINES + VOLUMEN + INDICADORES COMPLETOS."""
-    provider = get_stock_provider(symbol) if market == 'stock' else provider
+    if market == 'stock':
+        provider = get_stock_provider(symbol)
+    elif market == 'crypto_perp':
+        provider = 'kraken'
     klines, vol_24h = fetch_klines_and_volume(
         symbol, interval_str, market, provider
     )

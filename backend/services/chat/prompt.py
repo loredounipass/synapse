@@ -557,7 +557,7 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         ask_vol = indicator_data.get('askVolume')
         best_bid = indicator_data.get('bestBid')
         best_ask = indicator_data.get('bestAsk')
-        ob_source = indicator_data.get('orderBookSource', 'order_book' if market == 'crypto' else 'volume_proxy')
+        ob_source = indicator_data.get('orderBookSource', 'order_book' if market in ('crypto', 'crypto_perp') else 'volume_proxy')
         depth_raw = indicator_data.get('depthRaw')
         ob_band = indicator_data.get('orderBookBandPercent')
         book_age = indicator_data.get('bookAgeSeconds')
@@ -567,15 +567,15 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         data_block += f"| CORE METRIC | VALUE | CONTEXT |\n"
         data_block += f"| :--- | :--- | :--- |\n"
         selected_provider = indicator_data.get(
-            'provider', 'alpaca' if market == 'stock' else 'N/A'
+            'provider', 'alpaca' if market == 'stock' else ('kraken' if market == 'crypto_perp' else 'N/A')
         )
         data_block += f"| Active Market Data Provider | {str(selected_provider).upper()} | User-selected source for every supplied live price, candle, indicator, order book, liquidity, and order-flow value in this request. Do not substitute or infer another exchange from conversation history. |\n"
         data_block += "| Mandatory provider verification | MCP tool `get_selected_market_data` | Call this tool before every market analysis. Its provider must match the Active Market Data Provider above; use its snapshot as the final source check. If unavailable or mismatched, disclose that and do not analyze using another exchange or invent values. |\n"
         data_block += "| Provider provenance | Current request | Earlier assistant messages in this conversation may start with a tag like `[Analisis previo con feed COINBASE · ETHUSDT · 15m]`, and `search_chat_history` results may carry `market_provider`. Those values belong to THAT exchange: never re-attribute them to the active provider or present them as the current reading. If the tag names another exchange than the Active Market Data Provider, treat those numbers as stale and re-check with the tool. |\n"
         data_block += f"| Symbol & Market | {indicator_data.get('symbol', 'N/A')} ({market.upper()}) | Trading pair / asset |\n"
         data_block += f"| Timeframe | {indicator_data.get('timeframe', 'N/A')} | Candle interval (all indicator values correspond to this timeframe) |\n"
-        data_block += f"| Current Spot Price | ${_fmt(indicator_data.get('precio'))} | Live Spot Price |\n"
-        data_block += f"| 24h Volume | {_format_compact(indicator_data.get('volumen'))} | {'USDT turnover' if market == 'crypto' else 'Shares volume'} (FIXED rolling 24h ticker; does NOT change with the chart timeframe) |\n"
+        data_block += f"| Current {'Perp' if market == 'crypto_perp' else 'Spot'} Price | ${_fmt(indicator_data.get('precio'))} | Live {'Perpetual' if market == 'crypto_perp' else 'Spot'} Price |\n"
+        data_block += f"| 24h Volume | {_format_compact(indicator_data.get('volumen'))} | {'USD/USDT turnover' if market in ('crypto', 'crypto_perp') else 'Shares volume'} (FIXED rolling 24h ticker; does NOT change with the chart timeframe) |\n"
         _tf = indicator_data.get('timeframe', 'N/A')
         _volbase = indicator_data.get('volCandleBase')
         _bunit = indicator_data.get('baseAsset') or 'base'

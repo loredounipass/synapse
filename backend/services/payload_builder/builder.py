@@ -271,9 +271,9 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
         'volCandle': quote_volumes[-1] if quote_volumes else None,
         # Volumen de la ultima vela en MONEDA BASE (exacto, crudo del exchange).
         'volCandleBase': base_volumes[-1] if base_volumes else None,
-        # Activo base del par (ETHUSDT -> ETH) para etiquetar la unidad. Solo
-        # crypto; stocks/indices se etiquetan como 'shares'.
-        'baseAsset': (symbol[:-4] if market == 'crypto' and symbol.endswith('USDT') else (symbol if market == 'crypto' else 'shares')),
+        # Activo base del par (ETHUSDT -> ETH, ETH-PERP -> ETH) para etiquetar la unidad. Solo
+        # crypto/perpetuos; stocks/indices se etiquetan como 'shares'.
+        'baseAsset': (symbol[:-5] if symbol.endswith('-PERP') else (symbol[:-4] if symbol.endswith('USDT') else (symbol if market in ('crypto', 'crypto_perp') else 'shares'))),
         'bbUpper': last_non_none(bb_upper),
         'bbMiddle': last_non_none(bb_middle),
         'bbLower': last_non_none(bb_lower),

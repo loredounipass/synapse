@@ -93,8 +93,8 @@ def create_chat_session():
     interval = data.get("interval", "15m")
     if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 32:
         return jsonify({"error": "symbol must be a non-empty string of at most 32 characters."}), 400
-    if market not in ("crypto", "stock"):
-        return jsonify({"error": "market must be crypto or stock."}), 400
+    if market not in ("crypto", "crypto_perp", "stock"):
+        return jsonify({"error": "market must be crypto, crypto_perp or stock."}), 400
     if not isinstance(interval, str) or not interval or len(interval) > 8:
         return jsonify({"error": "interval must be a non-empty string of at most 8 characters."}), 400
     title = data.get("title") or f"{symbol.strip()} Analysis"

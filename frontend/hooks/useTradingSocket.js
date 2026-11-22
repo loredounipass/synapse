@@ -27,7 +27,12 @@ export default function useTradingSocket(
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    const resolvedProvider = market === "stock" ? getStockDataProvider(symbol) : provider
+    const resolvedProvider =
+      market === "stock"
+        ? getStockDataProvider(symbol)
+        : market === "crypto_perp"
+        ? "kraken"
+        : provider
     if (!symbol || !interval || !resolvedProvider) return
     setLiveData(null)
     setIsConnected(false)

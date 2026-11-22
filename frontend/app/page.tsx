@@ -14,7 +14,7 @@ type Moneda = {
   symbol: string
   icon: string
   badge: string
-  market: "crypto" | "stock"
+  market: "crypto" | "crypto_perp" | "stock"
 }
 
 const MONEDAS: Record<string, Moneda> = {
@@ -26,6 +26,17 @@ const MONEDAS: Record<string, Moneda> = {
   16: { nombre: "Dogecoin", symbol: "DOGEUSDT", icon: "🐕", badge: "USDT", market: "crypto" },
   17: { nombre: "XRP", symbol: "XRPUSDT", icon: "✖️", badge: "USDT", market: "crypto" },
   18: { nombre: "Shiba Inu", symbol: "SHIBUSDT", icon: "🐕‍🦺", badge: "USDT", market: "crypto" },
+}
+
+const PERPETUOS: Record<string, Moneda> = {
+  101: { nombre: "Bitcoin Perp", symbol: "BTC-PERP", icon: "₿", badge: "PERP", market: "crypto_perp" },
+  102: { nombre: "Ethereum Perp", symbol: "ETH-PERP", icon: "⟠", badge: "PERP", market: "crypto_perp" },
+  103: { nombre: "Solana Perp", symbol: "SOL-PERP", icon: "◎", badge: "PERP", market: "crypto_perp" },
+  104: { nombre: "BNB Perp", symbol: "BNB-PERP", icon: "🟡", badge: "PERP", market: "crypto_perp" },
+  105: { nombre: "Dogecoin Perp", symbol: "DOGE-PERP", icon: "🐕", badge: "PERP", market: "crypto_perp" },
+  106: { nombre: "XRP Perp", symbol: "XRP-PERP", icon: "✖️", badge: "PERP", market: "crypto_perp" },
+  107: { nombre: "Shiba Inu Perp", symbol: "SHIB-PERP", icon: "🐕‍🦺", badge: "PERP", market: "crypto_perp" },
+  108: { nombre: "Pepe Perp", symbol: "PEPE-PERP", icon: "🐸", badge: "PERP", market: "crypto_perp" },
 }
 
 const ACCIONES: Record<string, Moneda> = {
@@ -75,7 +86,7 @@ export default function CryptoTradingApp() {
   }, [router, isAuthenticated, isLoading])
 
   const seleccionarMoneda = (key: string) => {
-    const moneda = MONEDAS[key] || ACCIONES[key] || INDICES[key]
+    const moneda = MONEDAS[key] || PERPETUOS[key] || ACCIONES[key] || INDICES[key]
     if (!moneda) return
 
     // Verificación de sesión requerida antes de entrar al terminal
@@ -106,6 +117,7 @@ export default function CryptoTradingApp() {
         <main className="flex-1">
           <CoinSelector
             monedas={MONEDAS}
+            perpetuos={PERPETUOS}
             acciones={ACCIONES}
             indices={INDICES}
             onSelect={seleccionarMoneda}

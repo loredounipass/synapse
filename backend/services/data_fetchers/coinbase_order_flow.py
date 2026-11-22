@@ -154,6 +154,9 @@ def _fetch_recent_trades_rest(symbol, provider):
             rows = resp.json()
             normalizer = _normalize_order_flow_trade
         elif provider == 'kraken':
+            from services.data_fetchers.kraken_futures import is_kraken_futures_symbol, fetch_kraken_futures_trades
+            if is_kraken_futures_symbol(symbol):
+                return fetch_kraken_futures_trades(symbol, limit=200)
             from services.data_fetchers.kraken import fetch_kraken_trades
             return fetch_kraken_trades(symbol, limit=200)
         else:

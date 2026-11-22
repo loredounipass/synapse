@@ -66,12 +66,20 @@ def fetch_order_book_depth(symbol, provider='coinbase'):
         if data is None:
             return None
     elif provider == 'kraken':
-        from services.data_fetchers.kraken import fetch_kraken_order_book
-        try:
-            data = fetch_kraken_order_book(symbol, limit=DEPTH_LIMIT['kraken'])
-        except Exception as e:
-            logger.warning(f"[TradingData] Kraken depth fallo para {symbol}: {e}")
-            return None
+        from services.data_fetchers.kraken_futures import is_kraken_futures_symbol, fetch_kraken_futures_order_book
+        if is_kraken_futures_symbol(symbol):
+            try:
+                data = fetch_kraken_futures_order_book(symbol)
+            except Exception as e:
+                logger.warning(f"[TradingData] Kraken futures depth fallo para {symbol}: {e}")
+                return None
+        else:
+            from services.data_fetchers.kraken import fetch_kraken_order_book
+            try:
+                data = fetch_kraken_order_book(symbol, limit=DEPTH_LIMIT['kraken'])
+            except Exception as e:
+                logger.warning(f"[TradingData] Kraken depth fallo para {symbol}: {e}")
+                return None
     else:
         try:
             resp = requests.get(

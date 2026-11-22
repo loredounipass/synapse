@@ -107,10 +107,12 @@ def get_trading_data(symbol):
     market = request.args.get('market', 'crypto')
     provider = request.args.get('provider', 'coinbase')
     force = request.args.get('force', '0') == '1'
-    if market not in ('crypto', 'stock'):
+    if market not in ('crypto', 'crypto_perp', 'stock'):
         market = 'crypto'
     if market == 'stock':
         provider = get_stock_provider(symbol.upper())
+    elif market == 'crypto_perp':
+        provider = 'kraken'
     elif provider not in ('binance', 'coinbase', 'kraken'):
         return jsonify({'error': 'Proveedor no soportado'}), 400
     try:

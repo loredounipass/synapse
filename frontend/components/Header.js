@@ -175,6 +175,14 @@ export default function Header({
                 </select>
               </label>
             )}
+
+            {market === "crypto_perp" && (
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#8a5cf6]/10 border border-[#8a5cf6]/30 text-[10px] sm:text-xs font-semibold text-[#a78bfa]">
+                <span className="hidden sm:inline text-slate-400 font-normal">Provider:</span>
+                <span className="text-white font-bold">Kraken</span>
+                <span className="px-1 py-0.2 rounded text-[8px] bg-[#8a5cf6]/20 text-[#c4b5fd] font-bold uppercase tracking-wider">Perp</span>
+              </div>
+            )}
           </div>
 
           {market === "crypto" && providerPreferenceError && (

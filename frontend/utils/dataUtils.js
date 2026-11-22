@@ -22,6 +22,9 @@ export const getRecommendationColor = (rec) => {
 export const formatDisplaySymbol = (symbol) => {
   if (!symbol) return ""
   const s = String(symbol)
+  if (/-PERP$/i.test(s)) {
+    return s.replace(/-PERP$/i, " Perp")
+  }
   const isForex = /=X$/i.test(s)
   const clean = s.replace(/=(X|F)$/i, "")
   if (isForex && /^[A-Z]{6}$/i.test(clean)) {
@@ -32,6 +35,7 @@ export const formatDisplaySymbol = (symbol) => {
 
 export const formatPairSymbol = (symbol) => {
   const displaySymbol = formatDisplaySymbol(symbol)
+  if (displaySymbol.includes(" Perp")) return displaySymbol
   if (displaySymbol.includes("/")) return displaySymbol
   return displaySymbol.replace(/(USDT|USDC|BTC|ETH|EUR|USD)$/i, "/$1")
 }

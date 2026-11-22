@@ -69,12 +69,17 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
   // 'join' registra un lease y el feeder empieza a calcular esa sala, asi que
   // conectarse con el default (coinbase) para luego cambiarse a binance costaba
   // un seed y un leave inutil.
+  const activeSocketProvider =
+    market === "crypto_perp"
+      ? "kraken"
+      : market === "stock" || providerReady
+      ? provider
+      : null
   const { liveData } = useTradingSocket(
     moneda.symbol,
     timeframe,
     market,
-    // Stocks individuales usan Alpaca; solo los símbolos no-equity usan Yahoo.
-    market === "stock" || providerReady ? provider : null,
+    activeSocketProvider,
   )
 
   useEffect(() => {
@@ -89,6 +94,11 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
   }, [])
 
   useEffect(() => {
+    if (market === "crypto_perp") {
+      setProvider("kraken")
+      setProviderReady(true)
+      return
+    }
     let cancelled = false
     fetchTradingProviderPreference()
       .then((preference) => {
@@ -110,7 +120,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [market])
 
   const fetchData = async (
     selectedTimeframe = timeframe,
@@ -118,7 +128,12 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
   ) => {
     const currentFetch = ++fetchCounterRef.current
     try {
-      const selectedMarketProvider = market === "stock" ? undefined : selectedProvider
+      const selectedMarketProvider =
+        market === "stock"
+          ? undefined
+          : market === "crypto_perp"
+          ? "kraken"
+          : selectedProvider
       const nuevoDatos = await fetchTradingData(
         moneda.symbol,
         selectedTimeframe,

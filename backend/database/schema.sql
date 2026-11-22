@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_id UUID NOT NULL,
     symbol TEXT NOT NULL,
-    market TEXT NOT NULL DEFAULT 'crypto' CHECK (market IN ('crypto', 'stock')),
+    market TEXT NOT NULL DEFAULT 'crypto' CHECK (market IN ('crypto', 'crypto_perp', 'stock')),
     provider TEXT NOT NULL DEFAULT 'coinbase' CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo', 'kraken')),
     timeframe TEXT NOT NULL DEFAULT '15m',
     direction TEXT NOT NULL CHECK (direction IN ('LONG', 'SHORT')),
@@ -107,6 +107,17 @@ BEGIN
         ALTER TABLE trading_setups
             ADD CONSTRAINT trading_setups_provider_check
             CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo', 'kraken'));
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'trading_setups_market_check'
+    ) THEN
+        ALTER TABLE trading_setups
+            DROP CONSTRAINT trading_setups_market_check;
+        ALTER TABLE trading_setups
+            ADD CONSTRAINT trading_setups_market_check
+            CHECK (market IN ('crypto', 'crypto_perp', 'stock'));
     END IF;
 END $$;
 
