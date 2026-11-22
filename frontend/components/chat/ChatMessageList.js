@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
 import { INTERVAL_LABELS } from "./useChatSession"
@@ -266,7 +266,8 @@ export default function ChatMessageList({
             {(() => {
               const tools = Array.isArray(msg.memoryAccessed) ? msg.memoryAccessed : []
               const mem = tools.filter((m) => !m.tool || m.tool === "search_chat_history")
-              const web = tools.filter((m) => m.tool === "web_search")
+              const web = tools.filter((m) => m.tool === "web_search" || m.name === "web_search")
+              const pages = tools.filter((m) => m.tool === "fetch_web_page" || m.name === "fetch_web_page")
               const seen = new Set()
               const sources = []
               web.forEach((w) =>
@@ -331,6 +332,56 @@ export default function ChatMessageList({
                             </span>
                             <span className="text-slate-500 truncate">{getHost(s.url)}</span>
                             <ExternalLink className="w-3 h-3 ml-auto text-slate-500 group-hover:text-cyan-300 flex-shrink-0" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {pages.length > 0 && (
+                    <div className="mb-2.5 rounded-lg border border-emerald-500/25 bg-[#061510]/80 p-2.5 shadow-[0_0_10px_rgba(16,185,129,0.08)]">
+                      <div className="flex items-center gap-1.5 mb-2 text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300">
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>
+                          Lectura profunda · {pages.length} {pages.length === 1 ? "página inspeccionada" : "páginas inspeccionadas"}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {pages.map((p, i) => (
+                          <a
+                            key={i}
+                            href={p.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group flex items-center gap-2 text-[11px] font-sans px-2 py-1.5 rounded-md hover:bg-emerald-500/10 transition-colors border border-emerald-500/15 bg-black/25"
+                          >
+                            <span className="flex-shrink-0 w-4 h-4 grid place-items-center rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px] font-mono font-bold">
+                              {i + 1}
+                            </span>
+                            <div className="flex flex-col min-w-0 max-w-[70%]">
+                              <span className="truncate text-slate-100 group-hover:text-emerald-200 font-medium text-[11.5px]">
+                                {p.title || getHost(p.url)}
+                              </span>
+                              <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                                <span className="text-emerald-400/80">{getHost(p.url)}</span>
+                                {p.subpath && (
+                                  <>
+                                    <span className="text-slate-600">→</span>
+                                    <span className="text-cyan-300 px-1 py-0.5 rounded bg-cyan-950/60 border border-cyan-800/40">
+                                      {p.subpath}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="ml-auto flex items-center gap-2 flex-shrink-0">
+                              {p.word_count > 0 && (
+                                <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800/30">
+                                  {p.word_count.toLocaleString()} palabras
+                                </span>
+                              )}
+                              <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-emerald-300" />
+                            </div>
                           </a>
                         ))}
                       </div>

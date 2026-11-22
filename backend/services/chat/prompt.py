@@ -429,12 +429,22 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
     )
     if web_search_enabled:
         base += (
-            "=== WEB SEARCH TOOL (ENABLED) ===\n"
-            "The user has ENABLED live web search and you are equipped with the tool `web_search`. "
-            "If the user asks to search the internet / look it up, or the answer needs news, current events, recent developments, announcements, listings or regulation, YOU MUST call `web_search`. Do NOT answer such requests from memory or `search_chat_history`, and NEVER claim that you lack internet or real-time access while this tool exists. "
-            "Use it whenever the answer depends on external, current, or post-cutoff information that is NOT in the terminal indicators or the chat history.\n\n"
+            "=== WEB SEARCH & DEEP RESEARCH TOOLS (ENABLED) ===\n"
+            "The user has ENABLED live web search and research. You are equipped with two powerful tools: `web_search` and `fetch_web_page`.\n"
+            "You are NOT limited to news: research technical documentation, GitHub repos, whitepapers, tokenomics, protocol governance, financial reports, on-chain analytics, security audits, and analytical blogs.\n"
+            "If the user asks to search the internet, look something up, or the answer depends on external or recent information, YOU MUST use these tools. Never claim you lack internet access.\n\n"
 
-            "=== PROFESSIONAL SEARCH QUERY CONSTRUCTION ===\n"
+            "=== DEEP PAGE SCRAPING & MULTI-PAGE NAVIGATION (`fetch_web_page`) ===\n"
+            "While `web_search` finds relevant links and snippets, `fetch_web_page` allows you to ENTER a webpage and read its full readable text in clean Markdown, without ads or clutter.\n"
+            "Use `fetch_web_page` when:\n"
+            "  - You need to thoroughly understand a topic (e.g. read an official announcement, technical whitepaper, tokenomics breakdown, or post-mortem).\n"
+            "  - The user provides a URL or asks about a specific article/doc.\n"
+            "CHANGING BETWEEN PAGES / SUBPATHS:\n"
+            "  - `fetch_web_page` returns `internal_links` found on the page.\n"
+            "  - If you need deeper information or want to follow a sub-section (e.g. '/tokenomics', '/docs/architecture', '/page/2'), call `fetch_web_page` again specifying the `subpath` parameter.\n"
+            "  - If the page is very long, it returns `has_more: true` with `total_chunks`. You can pass `chunk_index=1` to read the next portion.\n\n"
+
+            "=== PROFESSIONAL SEARCH QUERY CONSTRUCTION (`web_search`) ===\n"
             "When calling web_search, YOU must craft a PROFESSIONAL search query using advanced search operators to get the best possible results from the search engine. Do NOT send raw user text as-is.\n"
             "OPERATORS you can embed in the `query` field:\n"
             "  - Exact phrases: wrap key terms in quotes for precision\n"

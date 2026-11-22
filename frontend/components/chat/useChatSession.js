@@ -746,7 +746,7 @@ export function useChatSession({
         // El stream termino sin una respuesta final (p. ej. se agotaron las
         // rondas de herramientas o la busqueda no devolvio nada). Mostramos un
         // aviso amigable en vez de dejar la conversacion sin respuesta.
-        const webUsed = memoryMeta.some((m) => m.tool === "web_search")
+        const webUsed = memoryMeta.some((m) => m.tool === "web_search" || m.tool === "fetch_web_page" || m.name === "web_search" || m.name === "fetch_web_page")
         const fallback = webUsed
           ? "Busqué información actualizada pero no obtuve resultados concluyentes en este momento. Probá reformular la pregunta o intentá de nuevo en unos segundos."
           : "No pude generar una respuesta en esta ocasión. Intentá nuevamente."

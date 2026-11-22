@@ -256,6 +256,13 @@ def nvidia_chat_stream(
                 if fn_name == "web_search":
                     label = "de noticias" if stype == "news" else "en la web"
                     yield {"type": "thought", "chunk": f"\n[🔍 Buscando {label}: '{query}']\n"}
+                elif fn_name == "fetch_web_page":
+                    u = args.get("url", "")
+                    sp = args.get("subpath")
+                    if sp:
+                        yield {"type": "thought", "chunk": f"\n[🔄 Navegando a subpágina: '{sp}' en {u}]\n"}
+                    else:
+                        yield {"type": "thought", "chunk": f"\n[📖 Leyendo página web: '{u}']\n"}
                 elif fn_name == "rename_chat_session":
                     yield {"type": "thought", "chunk": "\n[Actualizando el nombre de la sesión]\n"}
                 elif fn_name == "create_trading_setup":
@@ -291,6 +298,7 @@ def nvidia_chat_stream(
                 if fn_name == "web_search":
                     yield {
                         "type": "tool",
+                        "tool": "web_search",
                         "name": "web_search",
                         "query": query,
                         "search_type": stype,
@@ -298,6 +306,20 @@ def nvidia_chat_stream(
                         "found": result.get("count", 0),
                         "results": result.get("results", []),
                         "provider": result.get("provider"),
+                    }
+                elif fn_name == "fetch_web_page":
+                    yield {
+                        "type": "tool",
+                        "tool": "fetch_web_page",
+                        "name": "fetch_web_page",
+                        "url": result.get("url") or args.get("url", ""),
+                        "title": result.get("title", ""),
+                        "subpath": args.get("subpath"),
+                        "word_count": result.get("word_count", 0),
+                        "chunk_index": result.get("chunk_index", 0),
+                        "total_chunks": result.get("total_chunks", 1),
+                        "has_more": bool(result.get("has_more")),
+                        "error": result.get("error"),
                     }
                 elif fn_name == "rename_chat_session":
                     if result.get("renamed"):

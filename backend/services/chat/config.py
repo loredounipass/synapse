@@ -378,6 +378,34 @@ WEB_SEARCH_TOOL = {
 }
 
 
+# Herramienta de lectura y scraping profundo de paginas web.
+FETCH_PAGE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "fetch_web_page",
+        "description": "Entra a una URL y extrae su contenido de texto principal en formato Markdown estructurado y limpio de publicidad, scripts y menus. Tambien extrae enlaces internos para permitirte cambiar entre subpaginas (/docs, /whitepaper, /tokenomics, /page/2) y paginar contenidos extensos con chunk_index. Usala para leer en profundidad paginas descubiertas con web_search o provistas por el usuario.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "URL absoluta de la pagina web a leer (ej: 'https://docs.uniswap.org/contracts/v3/overview')."
+                },
+                "subpath": {
+                    "type": "string",
+                    "description": "Opcional. Subruta relativa para cambiar o navegar a otra pagina dentro del mismo sitio (ej: '/tokenomics', '/docs/architecture', '/page/2'). Si se provee, se resuelve contra la URL base."
+                },
+                "chunk_index": {
+                    "type": "integer",
+                    "description": "Indice del fragmento a leer (0 para el inicio, 1 para continuar si has_more es true)."
+                }
+            },
+            "required": ["url"]
+        }
+    }
+}
+
+
 class NvidiaChatError(Exception):
     """Custom exception to carry specific error info from NVIDIA API."""
     def __init__(self, message, code=None):

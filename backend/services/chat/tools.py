@@ -9,6 +9,7 @@ import logging
 
 from services.chat.memory import search_chat_history
 from services.chat.web_search import web_search
+from services.chat.web_scraper import fetch_web_page
 from services.chat.tools_setups import (
     handle_create_trading_setup,
     handle_list_trading_setups,
@@ -194,6 +195,21 @@ def run_tool_call(
         meta = {"tool": "web_search", "query": query, "search_type": args.get("search_type") or "web",
                 "found": result.get("count", 0), "results": result.get("results", []),
                 "provider": result.get("provider")}
+    elif fn_name == "fetch_web_page":
+        target_url = args.get("url", "")
+        subpath = args.get("subpath")
+        chunk_index = int(args.get("chunk_index", 0) or 0)
+        result = fetch_web_page(url=target_url, subpath=subpath, chunk_index=chunk_index)
+        meta = {
+            "tool": "fetch_web_page",
+            "url": result.get("url") or target_url,
+            "title": result.get("title", ""),
+            "subpath": subpath,
+            "word_count": result.get("word_count", 0),
+            "chunk_index": result.get("chunk_index", 0),
+            "total_chunks": result.get("total_chunks", 1),
+            "has_more": bool(result.get("has_more")),
+        }
     else:
         result = {"error": f"herramienta desconocida: {fn_name}"}
         meta = {"tool": fn_name, "found": 0}

@@ -20,6 +20,7 @@ from services.chat.config import (
     AVAILABLE_MODELS,
     CHAT_TOOLS,
     WEB_SEARCH_TOOL,
+    FETCH_PAGE_TOOL,
     NvidiaChatError,
     get_api_key,
 )
@@ -148,6 +149,7 @@ def resolve_request_context(
     request_tools = list(CHAT_TOOLS)
     if web_search_enabled:
         request_tools.append(WEB_SEARCH_TOOL)
+        request_tools.append(FETCH_PAGE_TOOL)
     required_initial_tool = (
         "get_selected_market_data"
         if intent in ("analysis", "ambiguous") and indicator_data is not None
