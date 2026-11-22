@@ -246,7 +246,35 @@ export default function CandleChart({
             CANDLES {timeframe}
           </span>
 
-          <span className="px-2 py-0.5 rounded bg-[#00f5c4]/10 border border-[#00f5c4]/30 text-[#00f5c4] font-semibold text-[10px] hidden md:inline">
+          {/* Live EMA values badge row (Desktop) */}
+          <div className="hidden lg:flex items-center gap-2 px-2 py-0.5 rounded bg-[#09111b] border border-[#16283d] font-mono text-[10px]">
+            <span className="flex items-center gap-1 text-[#f59e0b]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" />
+              <span>EMA 50:</span>
+              <span className="text-white font-medium">
+                {latestCandle.ema50 ? `$${fmt(latestCandle.ema50)}` : "—"}
+              </span>
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="flex items-center gap-1 text-[#38bdf8]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8]" />
+              <span>EMA 100:</span>
+              <span className="text-white font-medium">
+                {latestCandle.ema100 ? `$${fmt(latestCandle.ema100)}` : "—"}
+              </span>
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="flex items-center gap-1 text-[#a855f7]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#a855f7]" />
+              <span>EMA 200:</span>
+              <span className="text-white font-medium">
+                {latestCandle.ema200 ? `$${fmt(latestCandle.ema200)}` : "—"}
+              </span>
+            </span>
+          </div>
+
+          {/* Compact badge for mobile/tablet */}
+          <span className="px-2 py-0.5 rounded bg-[#00f5c4]/10 border border-[#00f5c4]/30 text-[#00f5c4] font-semibold text-[10px] inline lg:hidden">
             EMA 50/100/200
           </span>
 
