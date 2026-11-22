@@ -1,3 +1,10 @@
+# Documentación del Proyecto Synapse
+
+Para una explicación exhaustiva, técnica y paso a paso de cada capa de la arquitectura, consulta la suite de documentación en:
+👉 [**Documentación Técnica de Funcionamiento (`DOCS/funcionamiento/`)**](file:///c:/Users/erick/Downloads/synapse/DOCS/funcionamiento/README.md)
+
+---
+
 # Backend API
 
 ## Technical overview

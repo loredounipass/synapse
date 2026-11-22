@@ -55,6 +55,7 @@ export function useChatSession({
   const [typingText, setTypingText] = useState("")
   const [isTyping, setIsTyping] = useState(false)
   const [streamingThought, setStreamingThought] = useState("")
+  const [subagentsRunning, setSubagentsRunning] = useState(false)
   const [isThinking, setIsThinking] = useState(false)
 
   const typingRef = useRef(null)
@@ -410,6 +411,7 @@ export function useChatSession({
     setIsTyping(false)
     setTypingText("")
     setStreamingThought("")
+    setSubagentsRunning(false)
   }
 
   // Crear nueva sesión con el saludo inicial estilizado y datos actualizados
@@ -565,6 +567,7 @@ export function useChatSession({
 
     setStreamingThought("")
     setIsThinking(true)
+    setSubagentsRunning(true)
 
     try {
       // Armamos el watchdog ANTES del fetch: sin esto, un backend colgado que
@@ -693,6 +696,7 @@ export function useChatSession({
               setStreamingThought(accumulatedThought)
             } else if (parsed.type === "content" && parsed.chunk) {
               if (isThinking) setIsThinking(false)
+              setSubagentsRunning(false)
               setIsTyping(true)
               targetContent += parsed.chunk
               accumulatedContent += parsed.chunk
@@ -705,10 +709,12 @@ export function useChatSession({
                   : session
               ))
             } else if (parsed.type === "done") {
+              setSubagentsRunning(false)
               if (parsed.memory_accessed) {
                 memoryMeta = parsed.memory_accessed
               }
             } else if (parsed.type === "error") {
+              setSubagentsRunning(false)
               throw new Error(parsed.error || "Error en streaming")
             }
           }
@@ -880,6 +886,7 @@ export function useChatSession({
     isTyping,
     streamingThought,
     isThinking,
+    subagentsRunning,
     marketTelemetry,
     inputRef,
     chatContainerRef,

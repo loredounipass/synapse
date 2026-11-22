@@ -49,6 +49,7 @@ function ProcessingStatus({ symbol }) {
   const phases = useMemo(
     () => [
       `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+      `Orquestando subagentes concurrentes MTF (1d, 4h, 1h, 15m, 5m, 1m)...`,
       `Computando matriz técnica cuantitativa (EMAs, RSI, MACD, ADX)...`,
       `Detectando Order Blocks, Fair Value Gaps (FVG) y Swings de liquidez...`,
       `Decodificando microestructura de Order Flow y Delta acumulativo...`,
@@ -80,18 +81,30 @@ function ProcessingStatus({ symbol }) {
  * fase del analisis en curso. Se renderiza PLANO (sin caja/borde/fondo),
  * integrado en el flujo del chat, igual que las respuestas finales.
  */
-function AgentPanel({ statusLabel, statusPulse, steps, children }) {
+function AgentPanel({ statusLabel, statusPulse, subagentsRunning, steps, children }) {
   return (
     <div className="w-full my-2 space-y-2.5">
       {/* Chip de estado + pipeline de ejecucion (sin contenedor encajado) */}
       {(statusLabel || steps) && (
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
           {statusLabel && (
             <span className="text-[9px] font-mono text-emerald-400 px-1.5 py-0.5 rounded-full font-semibold flex items-center gap-1">
               {statusPulse && (
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse" />
               )}
               {statusLabel}
+            </span>
+          )}
+
+          {/* Badge de Subagentes Running: colocado inmediatamente DESPUÉS de PENSAMIENTO EN VIVO */}
+          {subagentsRunning && (
+            <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950/70 border border-cyan-500/40 px-2 py-0.5 rounded-full font-semibold flex items-center gap-1.5 shadow-[0_0_12px_rgba(6,182,212,0.3)] animate-pulse">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400"></span>
+              </span>
+              <Layers className="w-3 h-3 text-cyan-300 animate-spin" style={{ animationDuration: "3s" }} />
+              <span className="tracking-wider">SUBAGENTES RUNNING</span>
             </span>
           )}
 
@@ -148,6 +161,7 @@ export default function ChatMessageList({
   loading,
   streamingThought,
   isThinking,
+  subagentsRunning,
   models = [],
   selectedModel,
 }) {
@@ -600,6 +614,7 @@ export default function ChatMessageList({
         <AgentPanel
           statusLabel={streamingThought ? "PENSAMIENTO EN VIVO" : currentModelReasons ? "RAZONANDO" : "ANALIZANDO"}
           statusPulse
+          subagentsRunning={subagentsRunning !== undefined ? subagentsRunning : (loading && !isTyping)}
           steps={pipelineSteps}
         >
           <div className="flex items-center gap-4">

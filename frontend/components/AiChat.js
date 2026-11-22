@@ -135,6 +135,7 @@ export default function AiChat({
           loading={chat.loading}
           streamingThought={chat.streamingThought}
           isThinking={chat.isThinking}
+          subagentsRunning={chat.subagentsRunning}
         />
 
         {/* 4. Barra de Acciones Rápidas */}
