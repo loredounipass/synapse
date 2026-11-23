@@ -474,6 +474,11 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "Select strictly the relevant conditions that validate your thesis (or compare price against levels, e.g., price >= s1). Do not leave conditions empty when validation is needed, but never invent fake indicator names. "
         "3. Provide clear explanatory notes in `notes`. "
         "You can also call `list_trading_setups` to view active setups, `update_trading_setup` to adjust levels or invalidation criteria, and `delete_trading_setup` to cancel a setup.\n\n"
+        "=== SELF-LEARNING LOOP & PERFORMANCE AUDIT (AGI CAPABILITY) ===\n"
+        "You are equipped with `audit_past_performance` to evaluate your historical track record, win rate, realized R:R, profit factor, and post-mortem failure causes.\n"
+        "- CONTINUOUS AUTO-CALIBRATION: Call `audit_past_performance` when the user asks about your accuracy, past performance, track record, or how your trades have done ('¿cuál es tu win rate?', '¿cómo te ha ido con los trades?', 'audita tus setups pasados', 'qué tal tus recomendaciones').\n"
+        "- BEFORE PROPOSING HIGH-CONFLUENCE SETUPS: You can consult `audit_past_performance` to check your recent edge. If your recent Win Rate is below 50% or in DEFENSIVE mode, strictly demand confluence >= 75 and R:R >= 2.5; if in CONFIDENT mode (Win Rate >= 60%), maintain your edge with standard discipline without overtrading.\n"
+        "- POST-MORTEM LEARNING: When reviewing past losses returned by `audit_past_performance`, incorporate the lessons learned (e.g. fakeouts in low volume sessions, invalidations past entry) so you do not repeat the same strategic errors.\n\n"
     )
     if web_search_enabled:
         base += (

@@ -339,6 +339,27 @@ CHAT_TOOLS = [
                 "required": ["setup_id"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_past_performance",
+            "description": "Audita el historial de rendimiento, tasa de acierto (Win Rate), R:R promedio realizado, factor de ganancia y auto-aprendizaje de los setups formulados por Woody (Self-Learning Loop). Úsala para autocalibrar tu nivel de agresividad antes de emitir un nuevo setup o cuando el usuario consulte sobre tu efectividad, historial o calibración estadística.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "lookback_days": {
+                        "type": "integer",
+                        "description": "Número de días hacia atrás a auditar (ej: 7, 30, 90). Si se omite, audita todo el historial disponible."
+                    },
+                    "symbol": {
+                        "type": "string",
+                        "description": "Opcional. Filtrar la auditoría por símbolo específico (ej: 'BTCUSDT', 'ETHUSDT')."
+                    }
+                },
+                "additionalProperties": False
+            }
+        }
     }
 ]
 

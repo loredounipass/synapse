@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     rr_ratio DOUBLE PRECISION DEFAULT 0.0,
     conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACTIVATED', 'INVALIDATED', 'CANCELLED', 'CLOSED')),
+    outcome TEXT NOT NULL DEFAULT 'PENDING' CHECK (outcome IN ('PENDING', 'ACTIVATED', 'WIN_T1', 'WIN_T2', 'STOPPED_OUT', 'INVALIDATED', 'CANCELLED', 'EXPIRED')),
+    actual_exit_price DOUBLE PRECISION,
+    realized_rr DOUBLE PRECISION,
+    pnl_percent DOUBLE PRECISION,
+    closed_at TIMESTAMPTZ,
+    post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb,
     invalidation_reason TEXT,
     evaluation_details JSONB NOT NULL DEFAULT '{}'::jsonb,
     notes TEXT,
@@ -118,6 +124,26 @@ BEGIN
         ALTER TABLE trading_setups
             ADD CONSTRAINT trading_setups_market_check
             CHECK (market IN ('crypto', 'crypto_perp', 'stock'));
+    END IF;
+
+    -- Migración de columnas de outcome y post-mortem para setups existentes
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'outcome') THEN
+        ALTER TABLE trading_setups ADD COLUMN outcome TEXT NOT NULL DEFAULT 'PENDING';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'actual_exit_price') THEN
+        ALTER TABLE trading_setups ADD COLUMN actual_exit_price DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'realized_rr') THEN
+        ALTER TABLE trading_setups ADD COLUMN realized_rr DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'pnl_percent') THEN
+        ALTER TABLE trading_setups ADD COLUMN pnl_percent DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'closed_at') THEN
+        ALTER TABLE trading_setups ADD COLUMN closed_at TIMESTAMPTZ;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'post_mortem') THEN
+        ALTER TABLE trading_setups ADD COLUMN post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb;
     END IF;
 END $$;
 

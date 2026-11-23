@@ -12,6 +12,7 @@ from services.setups import (
     remove_trading_setup,
     evaluate_user_setup,
     evaluate_all_setups,
+    get_performance_summary,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,32 @@ def list_setups():
         "active_count": active_count,
         "activated_count": activated_count,
     }), 200
+
+
+@setups_bp.route("/performance", methods=["GET"])
+def get_performance():
+    owner_id = _get_current_user_id()
+    if not owner_id:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    lookback_days = request.args.get("lookback_days")
+    symbol = request.args.get("symbol")
+
+    try:
+        days_int = int(lookback_days) if lookback_days else None
+    except ValueError:
+        return jsonify({"error": "lookback_days debe ser un número entero."}), 400
+
+    try:
+        summary = get_performance_summary(
+            owner_id=owner_id,
+            lookback_days=days_int,
+            symbol=symbol,
+        )
+        return jsonify({"performance": summary}), 200
+    except Exception as exc:
+        logger.exception(f"[RoutesSetups] Error obteniendo resumen de performance: {exc}")
+        return jsonify({"error": "No se pudo obtener el resumen de rendimiento."}), 500
 
 
 @setups_bp.route("", methods=["POST"])

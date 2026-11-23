@@ -13,6 +13,7 @@ from services.setups.setup_service import (
     get_single_setup,
     modify_trading_setup,
     remove_trading_setup,
+    get_performance_summary,
 )
 
 logger = logging.getLogger(__name__)
@@ -183,5 +184,37 @@ def handle_delete_trading_setup(
         return (
             {"success": False, "error": str(exc)},
             {"tool": "delete_trading_setup", "success": False, "error": str(exc)},
+        )
+
+
+def handle_audit_past_performance(
+    args: Dict[str, Any], owner_id: Any
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Ejecuta la tool audit_past_performance invocada por el modelo (Self-Learning Loop)."""
+    lookback_days = args.get("lookback_days")
+    symbol = args.get("symbol")
+
+    try:
+        summary = get_performance_summary(
+            owner_id=owner_id,
+            lookback_days=int(lookback_days) if lookback_days is not None else None,
+            symbol=str(symbol).strip().upper() if symbol else None,
+        )
+        meta = {
+            "tool": "audit_past_performance",
+            "total_setups": summary.get("total_setups", 0),
+            "win_rate": summary.get("win_rate_percent", 0.0),
+            "profit_factor": summary.get("profit_factor", 0.0),
+            "recommendation_mode": summary.get("recommendation_mode", "STANDARD"),
+        }
+        return {
+            "success": True,
+            "performance_summary": summary,
+        }, meta
+    except Exception as exc:
+        logger.warning(f"[ToolsSetups] Error auditando performance: {exc}")
+        return (
+            {"success": False, "error": str(exc)},
+            {"tool": "audit_past_performance", "success": False, "error": str(exc)},
         )
 

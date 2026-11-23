@@ -10,6 +10,7 @@ from services.setups.setup_service import (
     remove_trading_setup,
     evaluate_user_setup,
     calculate_setup_metrics,
+    get_performance_summary,
 )
 
 __all__ = [
@@ -24,5 +25,6 @@ __all__ = [
     "remove_trading_setup",
     "evaluate_user_setup",
     "calculate_setup_metrics",
+    "get_performance_summary",
 ]
 

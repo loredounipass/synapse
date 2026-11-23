@@ -88,6 +88,14 @@ def _migrate_legacy_constraints(connection):
                     EXECUTE 'ALTER TABLE trading_setups DROP CONSTRAINT ' || quote_ident(r.conname);
                 END LOOP;
                 EXECUTE 'ALTER TABLE trading_setups ADD CONSTRAINT trading_setups_market_check CHECK (market IN (''crypto'', ''crypto_perp'', ''stock''))';
+
+                -- 4. trading_setups (outcome y post_mortem)
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT ''PENDING''';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS actual_exit_price DOUBLE PRECISION';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS realized_rr DOUBLE PRECISION';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT ''{}''::jsonb';
             EXCEPTION WHEN OTHERS THEN
                 NULL;
             END $$;

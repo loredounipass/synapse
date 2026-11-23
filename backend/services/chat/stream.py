@@ -311,6 +311,10 @@ def nvidia_chat_stream(
                     yield {"type": "thought", "chunk": "\n[🔄 Actualizando niveles o condiciones del setup]\n"}
                 elif fn_name == "delete_trading_setup":
                     yield {"type": "thought", "chunk": "\n[🗑️ Cancelando/eliminando setup de trading]\n"}
+                elif fn_name == "audit_past_performance":
+                    sym = args.get("symbol")
+                    target_txt = f" para {sym}" if sym else ""
+                    yield {"type": "thought", "chunk": f"\n[📊 Auditando historial de aciertos, Win Rate y aprendizaje continuo de Woody{target_txt}]\n"}
                 elif fn_name == "get_selected_market_data":
                     provider = (
                         "yahoo"

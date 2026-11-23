@@ -16,6 +16,7 @@ from services.chat.tools_setups import (
     handle_list_trading_setups,
     handle_update_trading_setup,
     handle_delete_trading_setup,
+    handle_audit_past_performance,
 )
 from common.cache import get_stock_provider
 from database import chat_store
@@ -191,6 +192,8 @@ def run_tool_call(
         result, meta = handle_update_trading_setup(args, owner_id=owner_id, fetch_fn=_market_data_source)
     elif fn_name == "delete_trading_setup":
         result, meta = handle_delete_trading_setup(args, owner_id=owner_id)
+    elif fn_name == "audit_past_performance":
+        result, meta = handle_audit_past_performance(args, owner_id=owner_id)
     elif fn_name == "web_search":
         query = args.get("query", prompt)
         result = web_search(

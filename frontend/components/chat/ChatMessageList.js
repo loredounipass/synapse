@@ -439,21 +439,19 @@ export default function ChatMessageList({
                         return (
                           <div
                             key={i}
-                            className={`rounded-xl border p-3.5 backdrop-blur-md transition-all shadow-lg ${
-                              isLong
+                            className={`rounded-xl border p-3.5 backdrop-blur-md transition-all shadow-lg ${isLong
                                 ? "bg-[#061914]/85 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.12)]"
                                 : "bg-[#1f0a0c]/85 border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.12)]"
-                            }`}
+                              }`}
                           >
                             {/* Header del Setup */}
                             <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-700/40">
                               <div className="flex items-center gap-2">
                                 <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[10.5px] font-bold tracking-wider ${
-                                    isLong
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[10.5px] font-bold tracking-wider ${isLong
                                       ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
                                       : "bg-rose-500/20 text-rose-300 border border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)]"
-                                  }`}
+                                    }`}
                                 >
                                   {isLong ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
                                   SETUP {s.direction || "TRADE"}
@@ -466,11 +464,10 @@ export default function ChatMessageList({
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[10px] font-mono text-slate-400">R:R</span>
                                 <span
-                                  className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${
-                                    Number(rr) >= 2.0
+                                  className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${Number(rr) >= 2.0
                                       ? "bg-[#00f5c4]/15 text-[#00f5c4] border border-[#00f5c4]/40"
                                       : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                                  }`}
+                                    }`}
                                 >
                                   1 : {rr}
                                 </span>
@@ -522,13 +519,12 @@ export default function ChatMessageList({
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] font-mono text-slate-400">Score Confluencia:</span>
                           <span
-                            className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${
-                              mtfTool.confluence_score >= 60
+                            className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${mtfTool.confluence_score >= 60
                                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                                 : mtfTool.confluence_score <= -30
-                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                            }`}
+                                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                                  : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                              }`}
                           >
                             {mtfTool.confluence_score > 0 ? `+${mtfTool.confluence_score}` : mtfTool.confluence_score} / 100
                           </span>
@@ -546,13 +542,12 @@ export default function ChatMessageList({
                           return (
                             <div
                               key={i}
-                              className={`flex flex-col p-1.5 rounded-lg border text-center transition-all ${
-                                isBull
+                              className={`flex flex-col p-1.5 rounded-lg border text-center transition-all ${isBull
                                   ? "bg-emerald-950/25 border-emerald-500/30 text-emerald-300"
                                   : isBear
-                                  ? "bg-rose-950/25 border-rose-500/30 text-rose-300"
-                                  : "bg-slate-900/40 border-slate-700/50 text-slate-300"
-                              }`}
+                                    ? "bg-rose-950/25 border-rose-500/30 text-rose-300"
+                                    : "bg-slate-900/40 border-slate-700/50 text-slate-300"
+                                }`}
                             >
                               <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 mb-0.5">
                                 <span>{tfLabel}</span>
