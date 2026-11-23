@@ -12,20 +12,44 @@ from psycopg.rows import dict_row
 logger = logging.getLogger(__name__)
 
 
+_columns_checked = False
+
+
+def _ensure_setup_columns(conn):
+    global _columns_checked
+    if _columns_checked:
+        return
+    try:
+        with conn.cursor() as cur:
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'PENDING'")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS actual_exit_price DOUBLE PRECISION")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS realized_rr DOUBLE PRECISION")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb")
+        conn.commit()
+        _columns_checked = True
+    except Exception as exc:
+        logger.debug(f"[SetupsStore] Schema verification note: {exc}")
+
+
 def _get_connection():
     database_url = os.getenv("DATABASE_URL")
     if database_url:
         if database_url.startswith("postgres://"):
             database_url = database_url.replace("postgres://", "postgresql://", 1)
-        return psycopg.connect(database_url, row_factory=dict_row)
-    return psycopg.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"),
-        port=int(os.getenv("POSTGRES_PORT", "5432")),
-        dbname=os.getenv("POSTGRES_DB", "trading"),
-        user=os.getenv("POSTGRES_USER", "trading"),
-        password=os.getenv("POSTGRES_PASSWORD", ""),
-        row_factory=dict_row,
-    )
+        conn = psycopg.connect(database_url, row_factory=dict_row)
+    else:
+        conn = psycopg.connect(
+            host=os.getenv("POSTGRES_HOST", "localhost"),
+            port=int(os.getenv("POSTGRES_PORT", "5432")),
+            dbname=os.getenv("POSTGRES_DB", "trading"),
+            user=os.getenv("POSTGRES_USER", "trading"),
+            password=os.getenv("POSTGRES_PASSWORD", ""),
+            row_factory=dict_row,
+        )
+    _ensure_setup_columns(conn)
+    return conn
 
 
 def normalize_uuid(value: Any) -> UUID:

@@ -105,20 +105,41 @@ def _migrate_legacy_constraints(connection):
         logger.debug("[Database] Constraint migration skipped: %s", exc)
 
 
+def _migrate_setup_columns(connection):
+    """Garantiza que las columnas de outcome y post-mortem existan en trading_setups."""
+    statements = [
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'PENDING'",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS actual_exit_price DOUBLE PRECISION",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS realized_rr DOUBLE PRECISION",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb",
+    ]
+    for stmt in statements:
+        try:
+            connection.execute(stmt)
+        except Exception as err:
+            logger.debug("[Database] Column migration statement skipped: %s", err)
+
+
 def initialize_database():
     try:
         with get_connection() as connection:
             schema = SCHEMA_PATH.read_text(encoding="utf-8")
-            for statement in schema.split(";"):
-                if statement.strip():
-                    connection.execute(statement)
+            connection.execute(schema)
             _migrate_legacy_constraints(connection)
+            _migrate_setup_columns(connection)
     except Exception as exc:
         logger.warning(
             "[Database] Could not initialize database schema on startup: %s. "
             "Ensure PostgreSQL is accessible via DATABASE_URL or POSTGRES_* env vars.",
             exc,
         )
+        try:
+            with get_connection() as connection:
+                _migrate_setup_columns(connection)
+        except Exception:
+            pass
 
 
 def _ensure_preferences(cursor, owner_id):
