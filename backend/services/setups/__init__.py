@@ -12,6 +12,12 @@ from services.setups.setup_service import (
     calculate_setup_metrics,
     get_performance_summary,
 )
+from services.setups.sentinel_daemon import (
+    SentinelDaemon,
+    start_sentinel_daemon,
+    stop_sentinel_daemon,
+    get_sentinel_daemon,
+)
 
 __all__ = [
     "evaluate_conditions",
@@ -26,5 +32,9 @@ __all__ = [
     "evaluate_user_setup",
     "calculate_setup_metrics",
     "get_performance_summary",
+    "SentinelDaemon",
+    "start_sentinel_daemon",
+    "stop_sentinel_daemon",
+    "get_sentinel_daemon",
 ]
 

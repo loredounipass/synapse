@@ -29,6 +29,7 @@ from controllers.routes_chat import chat_bp, init_chat_routes
 from controllers.routes_chat_sessions import chat_sessions_bp
 from controllers.routes_tts import tts_bp
 from controllers.routes_setups import setups_bp, init_setups_routes
+from services.setups import start_sentinel_daemon
 from database.chat_store import initialize_database
 from common.sockets import init_sockets
 from gateways.stream_manager import init_market_streams
@@ -226,6 +227,12 @@ if market_store.redis_active() and not market_store.is_feeder_role():
                 "(el feeder es el unico escritor del feed).")
 else:
     init_market_streams(socketio)
+
+# ─────────────────────────────────────────────────────────────────────
+# WOODY SENTINEL DAEMON (Monitoreo 24/7 en segundo plano)
+# ─────────────────────────────────────────────────────────────────────
+if os.getenv("ENABLE_SENTINEL_DAEMON", "true").lower() == "true":
+    start_sentinel_daemon(socketio=socketio, fetch_fn=_get_trading_cached)
 
 
 if __name__ == '__main__':

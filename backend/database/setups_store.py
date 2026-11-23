@@ -167,6 +167,19 @@ def get_setups_by_owner(
         return [serialize_setup(row) for row in rows]
 
 
+def get_all_active_setups() -> List[Dict[str, Any]]:
+    """Devuelve todos los setups en estado PENDING o ACTIVATED para supervisión del Sentinel Daemon."""
+    query = """
+        SELECT * FROM trading_setups
+        WHERE status IN ('PENDING', 'ACTIVATED')
+        ORDER BY created_at ASC
+    """
+    with _get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(query)
+        rows = cursor.fetchall()
+        return [serialize_setup(row) for row in rows]
+
+
 def get_setup_by_id(setup_id: Any, owner_id: Optional[Any] = None) -> Optional[Dict[str, Any]]:
     setup_uuid = normalize_uuid(setup_id)
     query = "SELECT * FROM trading_setups WHERE id = %s"

@@ -13,6 +13,7 @@ from services.setups import (
     evaluate_user_setup,
     evaluate_all_setups,
     get_performance_summary,
+    get_sentinel_daemon,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,19 @@ def get_performance():
     except Exception as exc:
         logger.exception(f"[RoutesSetups] Error obteniendo resumen de performance: {exc}")
         return jsonify({"error": "No se pudo obtener el resumen de rendimiento."}), 500
+
+
+@setups_bp.route("/sentinel/status", methods=["GET"])
+def get_sentinel_status():
+    owner_id = _get_current_user_id()
+    if not owner_id:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    daemon = get_sentinel_daemon()
+    if not daemon:
+        return jsonify({"running": False, "status": "not_initialized"}), 200
+
+    return jsonify({"running": daemon.is_running, "stats": daemon.stats}), 200
 
 
 @setups_bp.route("", methods=["POST"])
