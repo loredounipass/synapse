@@ -96,28 +96,16 @@ function AgentPanel({ statusLabel, statusPulse, subagentsRunning, steps, geoCont
             </span>
           )}
 
-          {/* Badge de Subagentes Running: colocado inmediatamente DESPUÉS de PENSAMIENTO EN VIVO */}
-          {subagentsRunning && (
-            <span className="text-[9px] font-mono text-cyan-300 bg-cyan-950/70 border border-cyan-500/40 px-2 py-0.5 rounded-full font-semibold flex items-center gap-1.5 shadow-[0_0_12px_rgba(6,182,212,0.3)] animate-pulse">
-              <span className="relative flex h-1.5 w-1.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400"></span>
-              </span>
-              <Layers className="w-3 h-3 text-cyan-300 animate-spin" style={{ animationDuration: "3s" }} />
-              <span className="tracking-wider">SUBAGENTES RUNNING</span>
-            </span>
-          )}
-
-          {/* Badge de Contexto Temporal y Ubicación en Tiempo Real */}
+          {/* Contexto Temporal y Ubicación en Tiempo Real (renderizado plano sin caja) */}
           {geoContext && (
-            <span className="text-[9px] font-mono text-slate-300 bg-[#091520]/80 border border-cyan-800/40 px-2.5 py-0.5 rounded-full font-medium flex items-center gap-1.5 shadow-[0_0_10px_rgba(6,182,212,0.15)]">
+            <span className="text-[9px] font-mono text-slate-400 flex items-center gap-1.5 flex-shrink-0">
               <Clock className="w-2.5 h-2.5 text-[#00f5c4]" />
-              <span className="text-white font-semibold">
+              <span className="text-slate-300">
                 {geoContext.formatted_local ? (geoContext.formatted_local.split(",")[1] || geoContext.formatted_local).trim() : (geoContext.timestamp_local ? geoContext.timestamp_local.slice(11, 16) : "")} {geoContext.timezone_abbr || geoContext.utc_offset_str}
               </span>
               <span className="text-slate-600">·</span>
               <MapPin className="w-2.5 h-2.5 text-cyan-400" />
-              <span className="text-slate-300 truncate max-w-[130px] sm:max-w-[180px]">
+              <span className="text-slate-400 truncate max-w-[130px] sm:max-w-[180px]">
                 {geoContext.location_summary || geoContext.timezone}
               </span>
             </span>
