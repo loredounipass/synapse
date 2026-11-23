@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
 import { INTERVAL_LABELS } from "./useChatSession"
@@ -81,7 +81,7 @@ function ProcessingStatus({ symbol }) {
  * fase del analisis en curso. Se renderiza PLANO (sin caja/borde/fondo),
  * integrado en el flujo del chat, igual que las respuestas finales.
  */
-function AgentPanel({ statusLabel, statusPulse, subagentsRunning, steps, children }) {
+function AgentPanel({ statusLabel, statusPulse, subagentsRunning, steps, geoContext, children }) {
   return (
     <div className="w-full my-2 space-y-2.5">
       {/* Chip de estado + pipeline de ejecucion (sin contenedor encajado) */}
@@ -105,6 +105,21 @@ function AgentPanel({ statusLabel, statusPulse, subagentsRunning, steps, childre
               </span>
               <Layers className="w-3 h-3 text-cyan-300 animate-spin" style={{ animationDuration: "3s" }} />
               <span className="tracking-wider">SUBAGENTES RUNNING</span>
+            </span>
+          )}
+
+          {/* Badge de Contexto Temporal y Ubicación en Tiempo Real */}
+          {geoContext && (
+            <span className="text-[9px] font-mono text-slate-300 bg-[#091520]/80 border border-cyan-800/40 px-2.5 py-0.5 rounded-full font-medium flex items-center gap-1.5 shadow-[0_0_10px_rgba(6,182,212,0.15)]">
+              <Clock className="w-2.5 h-2.5 text-[#00f5c4]" />
+              <span className="text-white font-semibold">
+                {geoContext.formatted_local ? (geoContext.formatted_local.split(",")[1] || geoContext.formatted_local).trim() : (geoContext.timestamp_local ? geoContext.timestamp_local.slice(11, 16) : "")} {geoContext.timezone_abbr || geoContext.utc_offset_str}
+              </span>
+              <span className="text-slate-600">·</span>
+              <MapPin className="w-2.5 h-2.5 text-cyan-400" />
+              <span className="text-slate-300 truncate max-w-[130px] sm:max-w-[180px]">
+                {geoContext.location_summary || geoContext.timezone}
+              </span>
             </span>
           )}
 
@@ -164,6 +179,7 @@ export default function ChatMessageList({
   subagentsRunning,
   models = [],
   selectedModel,
+  geoContext,
 }) {
   const intervalLabel = INTERVAL_LABELS[interval] || interval
   const thoughtBoxRef = useRef(null)
@@ -616,6 +632,7 @@ export default function ChatMessageList({
           statusPulse
           subagentsRunning={subagentsRunning !== undefined ? subagentsRunning : (loading && !isTyping)}
           steps={pipelineSteps}
+          geoContext={geoContext}
         >
           <div className="flex items-center gap-4">
             <div className="skynet-ring flex-shrink-0">

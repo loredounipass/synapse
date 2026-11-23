@@ -98,6 +98,7 @@ def resolve_request_context(
     intent: str,
     web_search_enabled: bool,
     streaming: bool,
+    geo_context: dict | None = None,
 ) -> dict:
     """Resuelve todo lo comun a una llamada al API y lo devuelve en un dict.
 
@@ -119,7 +120,15 @@ def resolve_request_context(
     # Los indicadores solo alimentan el system prompt en intents de analisis;
     # en casual/chat se omiten para no inflar el contexto.
     effective_data = indicator_data if intent in ('analysis', 'ambiguous') else None
-    system_prompt = get_trading_system_prompt(effective_data, global_context, model_name, intent=intent, web_search_enabled=web_search_enabled)
+    resolved_geo = geo_context or (indicator_data.get('geo_context') if isinstance(indicator_data, dict) else None)
+    system_prompt = get_trading_system_prompt(
+        effective_data,
+        global_context,
+        model_name,
+        intent=intent,
+        web_search_enabled=web_search_enabled,
+        geo_context=resolved_geo,
+    )
 
     # Resuelve los parametros de inferencia POR MODELO (ver AVAILABLE_MODELS),
     # salvo que el caller los pase explicitos. Nemotron/Muse/DiffusionGemma

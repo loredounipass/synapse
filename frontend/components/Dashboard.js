@@ -16,6 +16,7 @@ import {
 import { getApiErrorMessage } from "@/services/api/errorMessages"
 import { useState, useEffect, useRef } from "react"
 import useTradingSocket from "@/hooks/useTradingSocket"
+import useGeoContext from "@/hooks/useGeoContext"
 
 export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }) {
   const [datos, setDatos] = useState(null)
@@ -30,6 +31,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
   const [woodyScanning, setWoodyScanning] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false)
+  const geoContext = useGeoContext()
 
   // Restaurar y guardar preferencia de colapso de la barra lateral
   useEffect(() => {
@@ -402,6 +404,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
         market={market}
         provider={provider}
         onAnalysisChange={setWoodyScanning}
+        geoContext={geoContext}
       />
     </div>
   )

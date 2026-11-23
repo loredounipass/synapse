@@ -30,6 +30,7 @@ export default function AiChat({
   market = "crypto",
   provider = "coinbase",
   onAnalysisChange,
+  geoContext,
 }) {
   // Estado de apertura persistido: el chat debe seguir abierto tras un refresh
   // y cerrarse SOLO cuando el usuario lo cierra desde la X. Se restaura en
@@ -68,6 +69,7 @@ export default function AiChat({
     provider,
     onAnalysisChange,
     isOpen,
+    geoContext,
   })
 
   // Si el terminal está minimizado, mostrar solo el botón lanzador flotante
@@ -136,6 +138,7 @@ export default function AiChat({
           streamingThought={chat.streamingThought}
           isThinking={chat.isThinking}
           subagentsRunning={chat.subagentsRunning}
+          geoContext={chat.geoContext || geoContext}
         />
 
         {/* 4. Barra de Acciones Rápidas */}

@@ -6,6 +6,7 @@ herramienta correspondiente (memoria o búsqueda web) y devuelve una tupla
 """
 
 import logging
+import datetime
 
 from services.chat.memory import search_chat_history
 from services.chat.web_search import web_search
@@ -137,6 +138,10 @@ def run_tool_call(
                 "val": data.get("vpvr", {}).get("val") if isinstance(data.get("vpvr"), dict) else None,
             } if isinstance(data.get("vpvr"), dict) else None,
             "data_timestamp": times[-1] if isinstance(times, list) and times else None,
+            "server_time_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "user_local_time": data.get("geo_context", {}).get("formatted_local") if isinstance(data.get("geo_context"), dict) else None,
+            "user_timezone": data.get("geo_context", {}).get("timezone") if isinstance(data.get("geo_context"), dict) else None,
+            "user_location": data.get("geo_context", {}).get("location_summary") if isinstance(data.get("geo_context"), dict) else None,
         }
         if not available:
             result["message"] = (

@@ -34,12 +34,14 @@ def nvidia_chat(
     owner_id=None,
     current_session_id: str | None = None,
     web_search_enabled: bool = False,
+    geo_context: dict | None = None,
 ) -> tuple[str, list]:
     """Call the NVIDIA API with MCP-style tool calling support for memory recall.
     Returns (response_text, tools_used). Raises NvidiaChatError on failure."""
     ctx = resolve_request_context(
         prompt, model_key, temperature, max_tokens, history,
         global_context, indicator_data, intent, web_search_enabled, streaming=False,
+        geo_context=geo_context,
     )
     model_id = ctx["model_id"]
     model_name = ctx["model_name"]

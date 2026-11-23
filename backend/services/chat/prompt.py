@@ -310,7 +310,53 @@ def _format_price_action_context(indicator_data):
     return "\n".join(lines) + "\n"
 
 
-def get_trading_system_prompt(indicator_data=None, global_context=None, model_name="AI", intent="analysis", web_search_enabled=False):
+def _build_temporal_and_geo_context(geo_context=None) -> str:
+    """Construye el bloque de contexto temporal y geográfico en tiempo real para el agente."""
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    utc_str = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    lines = [
+        "=== REAL-TIME TEMPORAL & GEOGRAPHIC CONTEXT (AUTHORITATIVE SOURCE OF TRUTH) ===",
+        f"- Server Real-Time UTC: {utc_str}",
+    ]
+
+    if geo_context and isinstance(geo_context, dict):
+        tz = geo_context.get("timezone", "UTC")
+        tz_abbr = geo_context.get("timezone_abbr", "")
+        utc_off = geo_context.get("utc_offset_str", "")
+        loc_time = geo_context.get("formatted_local") or geo_context.get("timestamp_local")
+        loc_summary = geo_context.get("location_summary")
+        coords = geo_context.get("coordinates")
+
+        if loc_time:
+            lines.append(f"- User Local Time: {loc_time} ({tz_abbr} / {utc_off}, Timezone: {tz})")
+        if loc_summary:
+            lines.append(f"- User Geographic Location: {loc_summary}")
+        if coords and isinstance(coords, dict):
+            lines.append(f"- User Geographic Coordinates: Lat {coords.get('lat')}, Lon {coords.get('lon')}")
+
+        lines.append(
+            "- Market Session Alignment: Use the user's real-time local and UTC hours to contextualize "
+            "active global sessions (Asian: 00:00–09:00 UTC, European/London: 07:00–16:00 UTC, "
+            "US/New York: 13:30–20:00 UTC). Always consider whether the user is trading during high liquidity "
+            "or low liquidity/off-hours in their region."
+        )
+    else:
+        lines.append(
+            "- User Local Timezone: Not shared by browser (defaulting to UTC). "
+            "Base all recency strictly on Server Real-Time UTC."
+        )
+
+    lines.append(
+        f"- Strict Recency Rule: TODAY is {now_utc.strftime('%Y-%m-%d')}. "
+        "All live candlestick, order book, and indicator telemetry provided in this session corresponds to TODAY. "
+        "Do NOT assume your training cutoff date or model training year is 'now'. Target this current date for all news/market queries.\n"
+    )
+
+    return "\n".join(lines)
+
+
+def get_trading_system_prompt(indicator_data=None, global_context=None, model_name="AI", intent="analysis", web_search_enabled=False, geo_context=None):
     """Build a specialized trading agent system prompt.
 
     Args:
@@ -318,10 +364,12 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         global_context: Cross-session memory string.
         model_name: Display name of the AI model.
         intent: 'analysis' | 'casual' | 'ambiguous' — controls data injection and behavior.
+        geo_context: Optional client browser timezone and geolocation dictionary.
     """
 
     # ── IDENTITY (always present) ──
-    _now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    effective_geo = geo_context or (indicator_data.get('geo_context') if isinstance(indicator_data, dict) else None)
+    temporal_block = _build_temporal_and_geo_context(effective_geo)
     identity = (
         f"You are Woody, a SENIOR QUANTITATIVE STRATEGIST and PROFESSIONAL TRADING ADVISOR operating as {model_name} inside SYNAPSE. "
         "Your communication style is calm, articulate, highly professional, objective, and intellectually composed. "
@@ -329,8 +377,8 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "You never sound aggressive, confrontational, arrogant, or pushy. You prioritize rigorous data, risk awareness, and actionable clarity. "
         "Your expertise includes market microstructure, order book and liquidity analysis, Price Action, Wyckoff, multi-timeframe confluence, "
         "technical indicators, volatility, derivatives positioning, position sizing, and portfolio risk. "
-        "Use a specialist concept only when it is relevant and supported by the available data; never imply access to missing institutional, derivatives, on-chain, news, or external feeds. "
-        f"=== CURRENT DATE === Today is {_now}. Use this real date to judge recency; do NOT assume your training year (e.g. 2024/2025) is 'now'. When looking up news or 'recent' information, target this current date.\n\n"
+        "Use a specialist concept only when it is relevant and supported by the available data; never imply access to missing institutional, derivatives, on-chain, news, or external feeds.\n\n"
+        f"{temporal_block}\n\n"
     )
 
     # ── PERSONALITY & RULES (always present) ──
@@ -586,6 +634,10 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         )
         data_block += f"| Active Market Data Provider | {str(selected_provider).upper()} | User-selected source for every supplied live price, candle, indicator, order book, liquidity, and order-flow value in this request. Do not substitute or infer another exchange from conversation history. |\n"
         data_block += "| Mandatory provider verification | MCP tool `get_selected_market_data` | Call this tool before every market analysis. Its provider must match the Active Market Data Provider above; use its snapshot as the final source check. If unavailable or mismatched, disclose that and do not analyze using another exchange or invent values. |\n"
+        temporal_sync = f"{datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S UTC')}"
+        if effective_geo and isinstance(effective_geo, dict) and effective_geo.get("formatted_local"):
+            temporal_sync += f" | User Local: {effective_geo.get('formatted_local')}"
+        data_block += f"| Live Ingestion & Sync | {temporal_sync} | Real-time synchronization. Market feeds and indicator analysis are active and current for today. |\n"
         data_block += "| Provider provenance | Current request | Earlier assistant messages in this conversation may start with a tag like `[Analisis previo con feed COINBASE · ETHUSDT · 15m]`, and `search_chat_history` results may carry `market_provider`. Those values belong to THAT exchange: never re-attribute them to the active provider or present them as the current reading. If the tag names another exchange than the Active Market Data Provider, treat those numbers as stale and re-check with the tool. |\n"
         data_block += f"| Symbol & Market | {indicator_data.get('symbol', 'N/A')} ({market.upper()}) | Trading pair / asset |\n"
         if market == 'crypto_perp':

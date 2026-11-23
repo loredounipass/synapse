@@ -37,6 +37,7 @@ export function useChatSession({
   provider = "coinbase",
   onAnalysisChange,
   isOpen,
+  geoContext,
 }) {
   const [sessions, setSessions] = useState([])
   const [activeSessionId, setActiveSessionId] = useState(null)
@@ -612,6 +613,7 @@ export function useChatSession({
           market: market,
           provider: activeFeed.provider,
           indicator_data: datos,
+          geo_context: geoContext,
           stream: true,
         },
         controller.signal
@@ -929,5 +931,6 @@ export function useChatSession({
     sendMessage,
     stopGeneration,
     handleScroll,
+    geoContext,
   }
 }

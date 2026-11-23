@@ -74,12 +74,14 @@ def nvidia_chat_stream(
     owner_id=None,
     current_session_id: str | None = None,
     web_search_enabled: bool = False,
+    geo_context: dict | None = None,
 ):
     """Generates real-time SSE events for model reasoning (thoughts) and response content."""
     try:
         ctx = resolve_request_context(
             prompt, model_key, temperature, max_tokens, history,
             global_context, indicator_data, intent, web_search_enabled, streaming=True,
+            geo_context=geo_context,
         )
     except NvidiaChatError as e:
         yield {"type": "error", "error": str(e), "error_code": e.code}

@@ -150,6 +150,7 @@ def chat_endpoint():
     )
     temperature = data.get('temperature')  # None -> usa el default por modelo
     web_search_enabled = state['web_search_enabled']
+    geo_context = data.get('geo_context') if isinstance(data.get('geo_context'), dict) else None
 
     # ── Intent classification: decide if we need market data ──
     intent = classify_intent(prompt)
@@ -219,6 +220,8 @@ def chat_endpoint():
         indicator_data['timeframe'] = interval
         indicator_data['market'] = market
         indicator_data['provider'] = provider
+        if geo_context:
+            indicator_data['geo_context'] = geo_context
 
     # Si el cliente solicita streaming (SSE en tiempo real con pensamientos)
     if data.get('stream', False):
@@ -235,6 +238,7 @@ def chat_endpoint():
                     owner_id=owner_id,
                     current_session_id=current_session_id,
                     web_search_enabled=web_search_enabled,
+                    geo_context=geo_context,
                 ):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as e:
@@ -263,6 +267,7 @@ def chat_endpoint():
             owner_id=owner_id,
             current_session_id=current_session_id,
             web_search_enabled=web_search_enabled,
+            geo_context=geo_context,
         )
         return jsonify({
             'response': response,
@@ -287,6 +292,7 @@ def chat_endpoint():
                     owner_id=owner_id,
                     current_session_id=current_session_id,
                     web_search_enabled=web_search_enabled,
+                    geo_context=geo_context,
                 )
                 return jsonify({
                     'response': response,
