@@ -1,0 +1,126 @@
+"use client"
+
+import React from "react"
+import { Terminal, Code2, BarChart3, X, Play, Loader2, Sparkles, Cpu } from "lucide-react"
+import TerminalViewer from "./TerminalViewer"
+import CodeEditorViewer from "./CodeEditorViewer"
+import MetricsVisualizer from "./MetricsVisualizer"
+
+export default function CodeSandboxPanel({
+  sandbox,
+  symbol = "BTC/USDT",
+  interval = "15m",
+  onClose,
+}) {
+  const {
+    code,
+    setCode,
+    isRunning,
+    activeTab,
+    setActiveTab,
+    output,
+    templates,
+    runCode,
+    loadTemplate,
+    clearOutput,
+  } = sandbox
+
+  const metricsCount = output?.metrics ? Object.keys(output.metrics).length : 0
+
+  return (
+    <div className="flex flex-col h-full bg-[#050b0f] border-l border-emerald-500/20 select-none overflow-hidden font-sans">
+      {/* 1. Header del Sandbox */}
+      <div className="px-4 py-3 bg-[#07131a] border-b border-emerald-500/20 flex items-center justify-between gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-center text-[#00f5c4]">
+            <Cpu className="w-4 h-4" />
+          </div>
+          <div className="flex flex-col">
+            <div className="flex items-center gap-2">
+              <span className="text-white font-mono font-bold text-xs tracking-wider">
+                QUANT SANDBOX
+              </span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                {symbol} • {interval}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono">
+              <span className={`w-1.5 h-1.5 rounded-full ${isRunning ? "bg-cyan-400 animate-ping" : "bg-emerald-400"}`} />
+              <span>{isRunning ? "EJECUTANDO SCRIPT..." : "ENTORNO ACTIVO"}</span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={onClose}
+          className="p-1 hover:bg-emerald-500/10 rounded text-slate-400 hover:text-slate-200 transition-colors"
+          title="Ocultar Sandbox"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* 2. Pestañas de Navegación */}
+      <div className="flex items-center px-3 py-1.5 bg-[#060e13] border-b border-emerald-500/15 gap-1 text-xs font-mono">
+        <button
+          onClick={() => setActiveTab("terminal")}
+          className={`flex items-center gap-1.5 px-3 py-1 rounded transition-colors ${
+            activeTab === "terminal"
+              ? "bg-emerald-500/20 text-[#00f5c4] border border-emerald-500/40 font-semibold"
+              : "text-slate-400 hover:text-slate-200 hover:bg-emerald-500/5"
+          }`}
+        >
+          <Terminal className="w-3.5 h-3.5" />
+          <span>Terminal</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("editor")}
+          className={`flex items-center gap-1.5 px-3 py-1 rounded transition-colors ${
+            activeTab === "editor"
+              ? "bg-emerald-500/20 text-[#00f5c4] border border-emerald-500/40 font-semibold"
+              : "text-slate-400 hover:text-slate-200 hover:bg-emerald-500/5"
+          }`}
+        >
+          <Code2 className="w-3.5 h-3.5" />
+          <span>Editor Python</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("metrics")}
+          className={`flex items-center gap-1.5 px-3 py-1 rounded transition-colors ${
+            activeTab === "metrics"
+              ? "bg-emerald-500/20 text-[#00f5c4] border border-emerald-500/40 font-semibold"
+              : "text-slate-400 hover:text-slate-200 hover:bg-emerald-500/5"
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>Métricas</span>
+          {metricsCount > 0 && (
+            <span className="px-1 py-0.2 bg-[#00f5c4]/20 text-[#00f5c4] rounded-full text-[9px] font-bold">
+              {metricsCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* 3. Contenedor de la Vista Activa */}
+      <div className="flex-1 p-2 sm:p-3 overflow-hidden">
+        {activeTab === "terminal" && (
+          <TerminalViewer output={output} isRunning={isRunning} onClear={clearOutput} />
+        )}
+        {activeTab === "editor" && (
+          <CodeEditorViewer
+            code={code}
+            setCode={setCode}
+            onRun={runCode}
+            isRunning={isRunning}
+            templates={templates}
+            onLoadTemplate={loadTemplate}
+          />
+        )}
+        {activeTab === "metrics" && <MetricsVisualizer metrics={output?.metrics} />}
+      </div>
+    </div>
+  )
+}

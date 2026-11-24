@@ -10,6 +10,7 @@ from uuid import UUID
 from flask import Blueprint, jsonify, request, Response, stream_with_context, g
 from services.chat import nvidia_chat, nvidia_chat_stream, NvidiaChatError, AVAILABLE_MODELS, classify_intent
 from services.chat.mtf_orchestrator import analyze_multi_timeframe_concurrently
+from services.chat.swarm import run_asymmetric_swarm
 from common.cache import rate_limited
 from common.cache import get_stock_provider
 from database import chat_store
@@ -208,6 +209,24 @@ def chat_endpoint():
             )
             indicator_data['multi_timeframe'] = mtf_res.get('snapshots', [])
             indicator_data['mtf_analysis'] = mtf_res
+
+            # Enjambre Multiagente Asimétrico (Woody Swarm)
+            use_swarm = data.get('use_swarm', False) or any(
+                kw in prompt.lower() for kw in ('paralelo', 'enjambre', 'swarm', 'multitemporal', 'subagentes', 'asimetrico')
+            )
+            if use_swarm:
+                try:
+                    swarm_syn = run_asymmetric_swarm(
+                        symbol=symbol,
+                        current_interval=interval,
+                        market=market,
+                        provider=provider,
+                        fetch_fn=_get_cached_fn,
+                        include_web=web_search_enabled,
+                    )
+                    indicator_data['swarm_synthesis'] = swarm_syn.to_dict()
+                except Exception as e_swarm:
+                    logger.warning(f"[Chat] Error en enjambre asimétrico: {e_swarm}")
     except Exception as e:
         logger.warning(f"[Chat] Error obteniendo indicator_data: {e}")
         if not isinstance(indicator_data, dict):
@@ -365,3 +384,28 @@ def search_health():
         'debug': r.get('debug'),
         'sample_urls': [x.get('url') for x in (r.get('results') or [])[:5]],
     })
+
+
+@chat_bp.route('/api/chat/swarm', methods=['POST'])
+def chat_swarm_endpoint():
+    """Ejecuta directamente el enjambre multiagente asimétrico y retorna su síntesis completa."""
+    ip = request.remote_addr or 'unknown'
+    if rate_limited(ip):
+        return jsonify({'error': 'Too many requests'}), 429
+    data = request.get_json() or {}
+    symbol = data.get('symbol', 'ETH/USDT')
+    interval = data.get('interval', '15m')
+    market = data.get('market', 'crypto')
+    provider = data.get('provider', 'coinbase')
+    include_web = bool(data.get('include_web', True))
+
+    synthesis = run_asymmetric_swarm(
+        symbol=symbol,
+        current_interval=interval,
+        market=market,
+        provider=provider,
+        fetch_fn=_get_cached_fn,
+        include_web=include_web,
+    )
+    return jsonify(synthesis.to_dict()), 200
+

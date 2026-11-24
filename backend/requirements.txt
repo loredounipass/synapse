@@ -17,3 +17,10 @@ pydantic[email]==2.10.0
 # ─── Production WSGI ───
 gunicorn==23.0.0
 eventlet==0.37.0
+
+# ─── Workers & Background Queues (BullMQ / Redis) ───
+bullmq==0.1.1
+
+# ─── Data Analysis & Quantitative Backtesting (Sandbox) ───
+numpy==2.2.0
+pandas==2.2.3

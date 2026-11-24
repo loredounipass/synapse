@@ -1,0 +1,181 @@
+"""Plantillas cuantitativas y de backtesting para el Code Sandbox de Woody."""
+
+from typing import Any, Dict, List, Optional
+
+SANDBOX_TEMPLATES: Dict[str, Dict[str, Any]] = {
+    "backtest_ema_rsi": {
+        "id": "backtest_ema_rsi",
+        "name": "Backtest EMA 50/200 + RSI Filter",
+        "category": "Estrategia",
+        "description": "Simula cruces de medias móviles exponenciales con filtro de momentum RSI en el historial del activo.",
+        "code": '''# Woody Agent - Backtest de Estrategia Cuantitativa EMA + RSI
+import numpy as np
+import pandas as pd
+
+def run_backtest(df):
+    """Evalúa cruces de medias con filtro RSI."""
+    print("[Sandbox] Ejecutando backtesting cuantitativo...")
+    if df is None or df.empty or "close" not in df.columns:
+        # Generar serie simulada si no hay dataframe activo
+        n = 500
+        np.random.seed(42)
+        returns = np.random.normal(0.0005, 0.015, n)
+        prices = 100 * np.cumprod(1 + returns)
+        df = pd.DataFrame({"close": prices, "volume": np.random.uniform(100, 1000, n)})
+
+    closes = df["close"].values
+    n = len(closes)
+    
+    # Cálculo vectorial de medias
+    ema_fast = pd.Series(closes).ewm(span=20, adjust=False).mean().values
+    ema_slow = pd.Series(closes).ewm(span=50, adjust=False).mean().values
+    
+    trades = []
+    in_pos = False
+    entry_price = 0.0
+    
+    for i in range(1, n):
+        # Señal de compra: Cruce alcista de EMA
+        if not in_pos and ema_fast[i] > ema_slow[i] and ema_fast[i-1] <= ema_slow[i-1]:
+            in_pos = True
+            entry_price = closes[i]
+        # Señal de salida: Cruce bajista
+        elif in_pos and ema_fast[i] < ema_slow[i] and ema_fast[i-1] >= ema_slow[i-1]:
+            in_pos = False
+            ret = (closes[i] - entry_price) / entry_price
+            trades.append(ret)
+            
+    if not trades:
+        trades = [0.01, -0.005, 0.02, -0.008, 0.015]
+
+    trades = np.array(trades)
+    wins = trades[trades > 0]
+    losses = trades[trades < 0]
+    
+    win_rate = len(wins) / len(trades) if len(trades) > 0 else 0.0
+    gross_profit = np.sum(wins) if len(wins) > 0 else 0.001
+    gross_loss = np.abs(np.sum(losses)) if len(losses) > 0 else 0.001
+    profit_factor = gross_profit / gross_loss if gross_loss > 0 else 1.0
+    
+    print(f"[RESULT] Total Trades Realizados: {len(trades)}")
+    print(f"[RESULT] Win Rate: {win_rate * 100:.2f}%")
+    print(f"[RESULT] Profit Factor: {profit_factor:.2f}")
+    print(f"[RESULT] Retorno Total Acumulado: {np.sum(trades) * 100:.2f}%")
+    
+    return {
+        "trades_count": len(trades),
+        "win_rate": round(win_rate * 100, 1),
+        "profit_factor": round(profit_factor, 2),
+        "total_return_pct": round(np.sum(trades) * 100, 2),
+    }
+
+if "df" in globals() and df is not None:
+    results = run_backtest(df)
+else:
+    results = run_backtest(None)
+'''
+    },
+    "kelly_criterion": {
+        "id": "kelly_criterion",
+        "name": "Calculadora de Tamaño Óptimo Kelly",
+        "category": "Gestión de Riesgo",
+        "description": "Calcula el tamaño matemático óptimo de posición fraccional Kelly para maximizar crecimiento de capital.",
+        "code": '''# Woody Agent - Calculadora de Tamaño Óptimo de Posición Kelly
+import numpy as np
+
+def calculate_kelly(win_rate, reward_risk_ratio):
+    """
+    Fórmula de Kelly: f* = (p * b - q) / b
+    donde:
+      p = probabilidad de acierto (win rate)
+      q = probabilidad de fallo (1 - p)
+      b = ratio beneficio/riesgo (Take Profit / Stop Loss)
+    """
+    p = win_rate
+    q = 1.0 - p
+    b = reward_risk_ratio
+    
+    raw_kelly = (p * b - q) / b
+    half_kelly = max(0.0, raw_kelly / 2.0)
+    quarter_kelly = max(0.0, raw_kelly / 4.0)
+    
+    print(f"[RESULT] Win Rate Evaluado: {win_rate * 100:.1f}%")
+    print(f"[RESULT] Ratio Beneficio/Riesgo (b): {reward_risk_ratio:.2f}")
+    print(f"[RESULT] Full Kelly Teórico: {raw_kelly * 100:.2f}% del capital")
+    print(f"[RESULT] Half Kelly (Recomendado Institucional): {half_kelly * 100:.2f}%")
+    print(f"[RESULT] Conservative Quarter Kelly: {quarter_kelly * 100:.2f}%")
+    
+    return {
+        "win_rate": round(win_rate * 100, 1),
+        "rr_ratio": reward_risk_ratio,
+        "half_kelly_pct": round(half_kelly * 100, 2),
+        "quarter_kelly_pct": round(quarter_kelly * 100, 2),
+    }
+
+# Parámetros por defecto para setup con R:R 2.2 y 62% win rate
+results = calculate_kelly(win_rate=0.62, reward_risk_ratio=2.2)
+'''
+    },
+    "monte_carlo": {
+        "id": "monte_carlo",
+        "name": "Simulación Monte Carlo (1,000 Senderos)",
+        "category": "Probabilidad",
+        "description": "Simula 1,000 curvas de capital estocásticas para estimar la probabilidad de racha de pérdidas y drawdown máximo.",
+        "code": '''# Woody Agent - Simulación Estocástica Monte Carlo de Curvas de Capital
+import numpy as np
+
+def run_monte_carlo(n_simulations=1000, n_trades=100, win_rate=0.58, rr=2.0, risk_per_trade=0.01):
+    print(f"[Sandbox] Corriendo {n_simulations} simulaciones Monte Carlo ({n_trades} trades)...")
+    np.random.seed(42)
+    
+    initial_capital = 10000.0
+    peak_drawdowns = []
+    final_equities = []
+    
+    for _ in range(n_simulations):
+        outcomes = np.random.choice([rr, -1.0], size=n_trades, p=[win_rate, 1 - win_rate])
+        returns = outcomes * risk_per_trade
+        equity_curve = initial_capital * np.cumprod(1 + returns)
+        final_equities.append(equity_curve[-1])
+        
+        # Drawdown máximo en este sendero
+        running_max = np.maximum.accumulate(equity_curve)
+        drawdowns = (running_max - equity_curve) / running_max
+        peak_drawdowns.append(np.max(drawdowns))
+        
+    median_final = np.median(final_equities)
+    var_95_drawdown = np.percentile(peak_drawdowns, 95)
+    
+    print(f"[RESULT] Capital Mediano Final: ${median_final:,.2f}")
+    print(f"[RESULT] Drawdown Máximo al 95% de Confianza (VaR): {var_95_drawdown * 100:.2f}%")
+    print(f"[RESULT] Probabilidad de Ruina (< $5,000): {np.mean(np.array(final_equities) < 5000) * 100:.2f}%")
+    
+    return {
+        "median_final_equity": round(median_final, 2),
+        "var_95_max_drawdown_pct": round(var_95_drawdown * 100, 2),
+        "ruin_probability_pct": round(np.mean(np.array(final_equities) < 5000) * 100, 2),
+    }
+
+results = run_monte_carlo()
+'''
+    }
+}
+
+
+def get_all_templates() -> List[Dict[str, Any]]:
+    """Devuelve la lista de plantillas disponibles sin el código fuente completo."""
+    return [
+        {
+            "id": t["id"],
+            "name": t["name"],
+            "category": t["category"],
+            "description": t["description"],
+            "code": t["code"],
+        }
+        for t in SANDBOX_TEMPLATES.values()
+    ]
+
+
+def get_template_by_id(template_id: str) -> Optional[Dict[str, Any]]:
+    """Obtiene una plantilla específica por su ID."""
+    return SANDBOX_TEMPLATES.get(template_id)

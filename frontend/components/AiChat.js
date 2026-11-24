@@ -8,6 +8,8 @@ import ChatQuickActions from "./chat/ChatQuickActions"
 import ChatCommandBar from "./chat/ChatCommandBar"
 import ChatSessionsDrawer from "./chat/ChatSessionsDrawer"
 import ChatLauncherButton from "./chat/ChatLauncherButton"
+import ChatSplitLayout from "./chat/ChatSplitLayout"
+import { useCodeSandbox } from "../hooks/useCodeSandbox"
 
 // Clave de localStorage para recordar si el terminal estaba abierto.
 const CHAT_OPEN_KEY = "trading_terminal_open"
@@ -38,6 +40,14 @@ export default function AiChat({
   // hidratación, ya que el subárbol cambia (lanzador flotante vs ventana).
   const [isOpen, setIsOpen] = useState(false)
   const [chatHydrated, setChatHydrated] = useState(false)
+  const [isSandboxOpen, setIsSandboxOpen] = useState(false)
+
+  const sandbox = useCodeSandbox({
+    symbol,
+    interval,
+    market,
+    provider,
+  })
 
   useEffect(() => {
     try {
@@ -87,7 +97,9 @@ export default function AiChat({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
       {/* Contenedor Principal de la Ventana del Chat (Translúcido / Glassmorphism) */}
       <div
-        className="relative flex flex-col w-full max-w-[1080px] h-[92vh] sm:h-[86vh] max-h-[820px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl"
+        className={`relative flex flex-col w-full ${
+          isSandboxOpen ? "max-w-[1560px]" : "max-w-[1080px]"
+        } h-[92vh] sm:h-[86vh] max-h-[820px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
         style={{
           background: "linear-gradient(180deg, rgba(8, 18, 25, 0.52) 0%, rgba(5, 12, 17, 0.58) 100%)",
         }}
@@ -121,51 +133,62 @@ export default function AiChat({
           onClearChat={chat.clearChat}
           onMinimize={() => setIsOpen(false)}
           onClose={() => setIsOpen(false)}
+          isSandboxOpen={isSandboxOpen}
+          onToggleSandbox={() => setIsSandboxOpen((prev) => !prev)}
         />
 
-        {/* 3. Área de Mensajes del Chat */}
-        <ChatMessageList
-          chatContainerRef={chat.chatContainerRef}
-          onScroll={chat.handleScroll}
-          messages={chat.messages}
+        {/* Layout Dividido (Chat + Code Sandbox estilo v0 / Qoder) */}
+        <ChatSplitLayout
+          isSandboxOpen={isSandboxOpen}
+          onToggleSandbox={() => setIsSandboxOpen(false)}
+          sandbox={sandbox}
           symbol={symbol}
           interval={interval}
-          models={chat.models}
-          selectedModel={chat.selectedModel}
-          isTyping={chat.isTyping}
-          typingText={chat.typingText}
-          loading={chat.loading}
-          streamingThought={chat.streamingThought}
-          isThinking={chat.isThinking}
-          subagentsRunning={chat.subagentsRunning}
-          geoContext={chat.geoContext || geoContext}
-        />
+        >
+          {/* 3. Área de Mensajes del Chat */}
+          <ChatMessageList
+            chatContainerRef={chat.chatContainerRef}
+            onScroll={chat.handleScroll}
+            messages={chat.messages}
+            symbol={symbol}
+            interval={interval}
+            models={chat.models}
+            selectedModel={chat.selectedModel}
+            isTyping={chat.isTyping}
+            typingText={chat.typingText}
+            loading={chat.loading}
+            streamingThought={chat.streamingThought}
+            isThinking={chat.isThinking}
+            subagentsRunning={chat.subagentsRunning}
+            geoContext={chat.geoContext || geoContext}
+          />
 
-        {/* 4. Barra de Acciones Rápidas */}
-        <ChatQuickActions
-          symbol={symbol}
-          interval={interval}
-          onSendQuickAction={chat.sendMessage}
-          disabled={chat.loading || !chat.chatReady}
-          models={chat.models}
-          selectedModel={chat.selectedModel}
-          setSelectedModel={chat.setSelectedModel}
-          currentModelName={chat.currentModelName}
-          webSearchEnabled={chat.webSearchEnabled}
-          onToggleWebSearch={chat.toggleWebSearch}
-        />
+          {/* 4. Barra de Acciones Rápidas */}
+          <ChatQuickActions
+            symbol={symbol}
+            interval={interval}
+            onSendQuickAction={chat.sendMessage}
+            disabled={chat.loading || !chat.chatReady}
+            models={chat.models}
+            selectedModel={chat.selectedModel}
+            setSelectedModel={chat.setSelectedModel}
+            currentModelName={chat.currentModelName}
+            webSearchEnabled={chat.webSearchEnabled}
+            onToggleWebSearch={chat.toggleWebSearch}
+          />
 
-        {/* 5. Barra de Entrada de Comandos */}
-        <ChatCommandBar
-          inputRef={chat.inputRef}
-          onSend={chat.sendMessage}
-          onStop={chat.stopGeneration}
-          loading={chat.loading}
-          disabled={!chat.chatReady}
-          isTyping={chat.isTyping}
-          ttsEnabled={chat.ttsEnabled}
-          onToggleTTS={chat.toggleTTS}
-        />
+          {/* 5. Barra de Entrada de Comandos */}
+          <ChatCommandBar
+            inputRef={chat.inputRef}
+            onSend={chat.sendMessage}
+            onStop={chat.stopGeneration}
+            loading={chat.loading}
+            disabled={!chat.chatReady}
+            isTyping={chat.isTyping}
+            ttsEnabled={chat.ttsEnabled}
+            onToggleTTS={chat.toggleTTS}
+          />
+        </ChatSplitLayout>
       </div>
     </div>
   )

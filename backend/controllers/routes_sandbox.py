@@ -1,0 +1,75 @@
+"""Blueprint de rutas del Sandbox de Código: /api/sandbox
+
+Permite ejecutar scripts de análisis cuantitativo, backtesting y cálculo
+de probabilidades en tiempo real con inyección de datos de mercado del activo activo.
+"""
+
+import logging
+from flask import Blueprint, jsonify, request, g
+from services.sandbox import execute_python_code, get_all_templates, get_template_by_id
+
+logger = logging.getLogger(__name__)
+
+sandbox_bp = Blueprint("sandbox", __name__)
+
+_get_cached_fn = None
+
+
+def init_sandbox_routes(get_trading_cached_fn):
+    """Inyecta la función de acceso a la caché de mercado."""
+    global _get_cached_fn
+    _get_cached_fn = get_trading_cached_fn
+
+
+@sandbox_bp.route("/api/sandbox/run", methods=["POST"])
+def run_code():
+    """Ejecuta un script de Python en el entorno Sandbox aislado."""
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({"error": "Se requiere un cuerpo JSON válido."}), 400
+
+    code = data.get("code", "")
+    if not isinstance(code, str) or not code.strip():
+        return jsonify({"error": "El campo 'code' es obligatorio."}), 400
+
+    symbol = data.get("symbol", "BTC/USDT")
+    interval = data.get("interval", "15m")
+    market = data.get("market", "crypto")
+    provider = data.get("provider", "coinbase")
+    timeout = float(data.get("timeout", 5.0))
+    # Limitar el timeout máximo por seguridad a 10 segundos
+    timeout = min(10.0, max(1.0, timeout))
+
+    # Obtener el snapshot del mercado si la función de caché está inyectada
+    context_data = None
+    if _get_cached_fn:
+        try:
+            cached = _get_cached_fn(symbol, interval, market, provider=provider)
+            if isinstance(cached, dict) and cached.get("precio") is not None:
+                context_data = cached
+        except Exception as e:
+            logger.warning(f"[Sandbox] No se pudo obtener datos para {symbol} {interval}: {e}")
+
+    result = execute_python_code(
+        code=code,
+        context_data=context_data,
+        timeout=timeout,
+    )
+
+    return jsonify(result), 200
+
+
+@sandbox_bp.route("/api/sandbox/templates", methods=["GET"])
+def list_templates():
+    """Lista las plantillas cuantitativas disponibles en el Sandbox."""
+    templates = get_all_templates()
+    return jsonify({"templates": templates}), 200
+
+
+@sandbox_bp.route("/api/sandbox/templates/<template_id>", methods=["GET"])
+def get_template(template_id: str):
+    """Devuelve los detalles y código fuente de una plantilla específica."""
+    template = get_template_by_id(template_id)
+    if not template:
+        return jsonify({"error": f"Plantilla '{template_id}' no encontrada."}), 404
+    return jsonify({"template": template}), 200

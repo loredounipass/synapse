@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { History, Trash2, Minus, X, SquarePen } from "lucide-react"
+import { History, Trash2, Minus, X, SquarePen, Code2 } from "lucide-react"
 import WoodyAgentIcon from "./WoodyAgentIcon"
 
 /**
@@ -17,6 +17,8 @@ export default function ChatHeader({
   onClearChat,
   onMinimize,
   onClose,
+  isSandboxOpen,
+  onToggleSandbox,
 }) {
   const numericPrice = Number(price)
   const formattedPrice = price !== null && price !== undefined && Number.isFinite(numericPrice)
@@ -52,7 +54,22 @@ export default function ChatHeader({
         </div>
 
         {/* Lado Derecho: Controles de Ventana */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {onToggleSandbox && (
+            <button
+              onClick={onToggleSandbox}
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-mono transition-colors ${
+                isSandboxOpen
+                  ? "bg-emerald-500/20 text-[#00f5c4] border border-emerald-500/50 shadow-[0_0_10px_rgba(0,245,196,0.2)]"
+                  : "text-slate-400 hover:text-emerald-300 hover:bg-emerald-950/30 border border-emerald-500/20"
+              }`}
+              title={isSandboxOpen ? "Cerrar Split View Sandbox" : "Abrir Split View Sandbox (v0 / Qoder style)"}
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline font-semibold">SANDBOX</span>
+            </button>
+          )}
+
           <button
             id="ai-chat-new"
             onClick={onNewChat}
