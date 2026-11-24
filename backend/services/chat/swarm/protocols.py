@@ -24,7 +24,7 @@ class TimeframeReport:
     momentum: Dict[str, Any] = field(default_factory=dict)
     indicator_matrix: Dict[str, Any] = field(default_factory=dict)
     notes: str = ""
-    model_used: str = "nemotron-nano"
+    model_used: str = "nvidia-nemotron"
     timestamp: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:

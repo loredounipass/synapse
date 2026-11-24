@@ -20,23 +20,21 @@ REQUEST_TIMEOUT = 180
 # Catalogo de modelos con SUS parametros de inferencia correctos por modelo
 # (verificado contra la API real de integrate.api.nvidia.com y las model cards
 # de build.nvidia.com / docs.nvidia.com).
-#   - temperature/top_p: Nemotron-3, Muse Glimmer y DiffusionGemma recomiendan
+#   - temperature/top_p: Los modelos Nemotron-3 / 3.5 y MiniMax M3.1 Flash recomiendan
 #     temperature=1.0 y top_p=0.95 (estan RL-trained esperando temp alta; usar
 #     0.3 los degrada).
-#   - top_k: Muse Glimmer recomienda top_k=64.
 #   - max_tokens: techo de salida por modelo. Verificado contra la API real:
-#     Nano/Bolt/Muse tienen tope de max_tokens de 1.048.576; Ultra no lo valida
-#     (>=1M); DiffusionGemma tiene ventana total de 250.000. El peor caso de
+#     Nano/Bolt/Super VL tienen tope de max_tokens de 1.048.576; Ultra no lo valida
+#     (>=1M). El peor caso de
 #     entrada (system prompt con TODOS los indicadores + MTF de 6 marcos + price
 #     action + series + web_search) son ~6.8k tokens y cabe holgadamente en la
 #     ventana, asi que analizar todo NUNCA se limita por entrada. El techo de
 #     SALIDA si importa: en los razonadores el `thinking` comparte presupuesto
 #     con el informe, por eso van a 49152 (~5% del tope); los no-razonadores
 #     emiten solo contenido y van a 32768 (4-5x el informe mas largo posible).
-#     Muse SI EMITE reasoning_content (verificado contra la API) -> es
-#     razonador, NO moverlo a no-razonador. finish_reason='length' se recupera
-#     ademas con auto-continuacion en nvidia_chat_stream.
-#   - timeout: los grandes (Ultra 550B, Muse) son mas lentos -> timeout mayor.
+#     finish_reason='length' se recupera ademas con auto-continuacion en
+#     nvidia_chat_stream.
+#   - timeout: los grandes (Ultra 550B, Super VL 120B) son mas lentos -> timeout mayor.
 AVAILABLE_MODELS = {
     "nvidia-nemotron": {
         "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -89,31 +87,6 @@ AVAILABLE_MODELS = {
         "max_tokens": 49152,
         "stream": True,
         "timeout": 240,
-    },
-    "meta-muse": {
-        "id": "meta/muse-glimmer-30b",
-        "name": "Muse Glimmer 30B",
-        "provider": "Meta",
-        "free": True,
-        "reasoning": True,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "top_k": 64,
-        "max_tokens": 49152,
-        "stream": True,
-        "timeout": 240,
-    },
-    "google-diffusiongemma": {
-        "id": "google/diffusiongemma-26b-a4b-it",
-        "name": "DiffusionGemma 26B",
-        "provider": "Google",
-        "free": True,
-        "reasoning": False,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "max_tokens": 32768,
-        "stream": True,
-        "timeout": 180,
     },
     "minimax-m3-1-flash": {
         "id": "minimaxai/minimax-m3.1-flash",

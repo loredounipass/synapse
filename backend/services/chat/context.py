@@ -131,7 +131,7 @@ def resolve_request_context(
     )
 
     # Resuelve los parametros de inferencia POR MODELO (ver AVAILABLE_MODELS),
-    # salvo que el caller los pase explicitos. Nemotron/Muse/DiffusionGemma
+    # salvo que el caller los pase explicitos. Los modelos configurados
     # esperan temperature=1.0 / top_p=0.95; usar 0.3 los degrada.
     if temperature is None:
         temperature = float(model_config.get("temperature", DEFAULT_TEMPERATURE))

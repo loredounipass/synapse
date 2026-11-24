@@ -37,12 +37,12 @@ logger = logging.getLogger(__name__)
 
 # Asignación de modelos optimizados por temporalidad para balancear carga
 TIMEFRAME_MODEL_ROUTING = {
-    "1m": "nvidia-nemotron-bolt",      # Ultrarrápido, no razonador para microestructura
-    "5m": "nvidia-nemotron",           # Rápido con razonamiento ligero
-    "15m": "nvidia-nemotron",          # Táctico intradía
-    "1h": "meta-muse",                 # Razonador intermedio para niveles de rango
-    "4h": "meta-muse",                 # Swing institucional
-    "1d": "nvidia-nemotron-ultra",     # Máxima capacidad para contexto secular
+    "1m": "nvidia-nemotron-bolt",       # Ultrarrápido, no razonador para microestructura
+    "5m": "nvidia-nemotron",            # Rápido con razonamiento ligero (30B)
+    "15m": "nvidia-nemotron",           # Táctico intradía (30B)
+    "1h": "nvidia-nemotron-super-vl",   # Razonador intermedio 120B para niveles de rango
+    "4h": "nvidia-nemotron-super-vl",   # Swing institucional 120B
+    "1d": "nvidia-nemotron-ultra",      # Máxima capacidad 550B para contexto secular
 }
 
 # Pesos de importancia según jerarquía temporal

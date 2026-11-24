@@ -121,7 +121,7 @@ def run_asymmetric_swarm(
                     bias="NEUTRAL",
                     score=0.0,
                     notes=f"Error en worker: {e}",
-                    model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nemotron-nano")
+                    model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron")
                 )
 
     # ─────────────────────────────────────────────────────────────────

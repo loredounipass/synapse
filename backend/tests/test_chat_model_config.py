@@ -127,6 +127,10 @@ class TestStreamModelConfig(unittest.TestCase):
         self.assertTrue(AVAILABLE_MODELS)
         self.assertTrue(all(isinstance(model.get("stream"), bool) for model in AVAILABLE_MODELS.values()))
 
+    def test_deprecated_models_are_removed(self):
+        self.assertNotIn("meta-muse", AVAILABLE_MODELS)
+        self.assertNotIn("google-diffusiongemma", AVAILABLE_MODELS)
+
 
 if __name__ == "__main__":
     unittest.main()

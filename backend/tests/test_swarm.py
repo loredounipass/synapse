@@ -3,6 +3,7 @@
 import pytest
 from unittest.mock import MagicMock, patch
 
+from services.chat.config import AVAILABLE_MODELS
 from services.chat.swarm.protocols import (
     TimeframeReport,
     AsymmetricHypothesis,
@@ -96,6 +97,9 @@ def test_analyze_timeframe_model_routing():
 
     rep_1d = analyze_timeframe("BTC/USDT", "1d", fetch_fn=mock_fetch)
     assert rep_1d.model_used == TIMEFRAME_MODEL_ROUTING["1d"]
+
+    for tf, model_key in TIMEFRAME_MODEL_ROUTING.items():
+        assert model_key in AVAILABLE_MODELS, f"Swarm routing for {tf} points to unknown model {model_key}"
 
 
 def test_formulate_targeted_queries():
