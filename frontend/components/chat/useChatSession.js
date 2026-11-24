@@ -59,6 +59,13 @@ export function useChatSession({
   const [subagentsRunning, setSubagentsRunning] = useState(false)
   const [isThinking, setIsThinking] = useState(false)
 
+  // ── Swarm Confirmation Gate ──
+  // Cuando el usuario envía un prompt que parece requerir análisis profundo,
+  // se pausa el envío y se muestra una tarjeta de confirmación en el chat.
+  // Solo si el usuario confirma se re-envía con confirmed_swarm: true.
+  const [pendingSwarmPrompt, setPendingSwarmPrompt] = useState(null)
+  const [pendingSwarmMeta, setPendingSwarmMeta] = useState(null)
+
   const typingRef = useRef(null)
   const abortRef = useRef(null)
   const streamRafRef = useRef(null)

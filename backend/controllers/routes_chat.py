@@ -211,10 +211,8 @@ def chat_endpoint():
             indicator_data['mtf_analysis'] = mtf_res
 
             # Enjambre Multiagente Asimétrico (Woody Swarm)
-            use_swarm = data.get('use_swarm', False) or any(
-                kw in prompt.lower() for kw in ('paralelo', 'enjambre', 'swarm', 'multitemporal', 'subagentes', 'asimetrico')
-            )
-            if use_swarm:
+            use_swarm = data.get('use_swarm', False) or data.get('confirmed_swarm', False)
+            if use_swarm and not data.get('skip_swarm', False):
                 try:
                     swarm_syn = run_asymmetric_swarm(
                         symbol=symbol,

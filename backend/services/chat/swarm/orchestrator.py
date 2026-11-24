@@ -181,6 +181,8 @@ def run_asymmetric_swarm(
         primary_timeframe=current_interval,
         dominant_bias=dominant_bias,
         confluence_score=confluence_score,
+        provider=provider,
+        market=market,
         timeframe_alignments=alignments,
         coiled_squeezes=coiled_squeezes,
         conflicts=conflicts,
@@ -225,8 +227,9 @@ def run_asymmetric_swarm(
     # Construcción de resumen estructurado en Markdown
     md_lines = [
         f"### 🛡️ Reporte del Enjambre Asimétrico Woody Prime",
-        f"- **Activo**: `{symbol}` ({current_interval}) | **Acción Recomendada**: `{recommended_action}`",
-        f"- **Confluencia Global**: `{final_confluence:+.1f}%` ({dominant_bias})",
+        f"- **Activo**: `{symbol}` | **Proveedor**: `{provider}` | **Mercado**: `{market}` ({current_interval})",
+        f"- **Acción Recomendada**: `{recommended_action}` | **Confluencia Global**: `{final_confluence:+.1f}%` ({dominant_bias})",
+        f"- **Auditoría Exhaustiva (19 Indicadores)**: EMA9/21/50/100/200, RSI, StochK/D, StochRSI, MACD(Line/Signal/Hist), Bollinger(%B), Squeeze, ADX, +DI/-DI, CCI, MFI, Volume L2, OrderFlow/CVD, Order Blocks, FVGs, Liquidity Swings, Pivots.",
         "",
         "#### ⏱️ Desglose de Especialistas por Temporalidad:",
     ]
@@ -248,6 +251,9 @@ def run_asymmetric_swarm(
         orchestrator_model=orchestrator_model,
         hypothesis=hypothesis,
         timeframe_reports=timeframe_reports,
+        provider=provider,
+        market=market,
+        current_interval=current_interval,
         web_report=web_report,
         recommended_action=recommended_action,
         final_confluence=final_confluence,

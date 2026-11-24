@@ -16,9 +16,13 @@ class TimeframeReport:
     timeframe: str
     bias: str  # "BULLISH" | "BEARISH" | "NEUTRAL"
     score: float  # -20.0 a +20.0
+    symbol: str = "BTC/USDT"
+    provider: str = "coinbase"
+    market: str = "crypto"
     price: Optional[float] = None
     key_levels: Dict[str, Any] = field(default_factory=dict)
     momentum: Dict[str, Any] = field(default_factory=dict)
+    indicator_matrix: Dict[str, Any] = field(default_factory=dict)
     notes: str = ""
     model_used: str = "nemotron-nano"
     timestamp: Optional[str] = None
@@ -38,6 +42,8 @@ class AsymmetricHypothesis:
     primary_timeframe: str
     dominant_bias: str  # "BULLISH" | "BEARISH" | "NEUTRAL"
     confluence_score: float  # -100.0 a +100.0
+    provider: str = "coinbase"
+    market: str = "crypto"
     timeframe_alignments: Dict[str, str] = field(default_factory=dict)
     coiled_squeezes: List[str] = field(default_factory=list)
     conflicts: List[str] = field(default_factory=list)
@@ -69,6 +75,9 @@ class SwarmSynthesis:
     orchestrator_model: str
     hypothesis: AsymmetricHypothesis
     timeframe_reports: Dict[str, TimeframeReport]
+    provider: str = "coinbase"
+    market: str = "crypto"
+    current_interval: str = "15m"
     web_report: Optional[WebIntelReport] = None
     recommended_action: str = "WAIT"  # "BUY" | "SELL" | "WAIT"
     final_confluence: float = 0.0
