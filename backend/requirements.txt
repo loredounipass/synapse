@@ -19,7 +19,7 @@ gunicorn==23.0.0
 eventlet==0.37.0
 
 # ─── Workers & Background Queues (BullMQ / Redis) ───
-bullmq==3.6.4
+bullmq==2.14.0
 
 # ─── Data Analysis & Quantitative Backtesting (Sandbox) ───
 numpy==2.2.0
