@@ -66,12 +66,16 @@ export default function AiChat({
     last_output: sandbox.output,
   }
 
+  const isSandboxOpenRef = useRef(isSandboxOpen)
+  isSandboxOpenRef.current = isSandboxOpen
+
   const handleAgentSandboxAction = (action) => {
     if (!action || typeof action !== "object") return
+    const wasPanelClosed = !isSandboxOpenRef.current
     if (typeof action.open_sandbox === "boolean") {
       setIsSandboxOpen(action.open_sandbox)
     }
-    sandbox.applyAgentAction(action)
+    sandbox.applyAgentAction(action, { wasPanelClosed })
   }
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { fetchSandboxTemplates, runSandboxCode } from "@/services/api/sandboxApi"
 
 const DEFAULT_PYTHON_CODE = `# Woody Agent - Algoritmo Cuantitativo de Backtesting
@@ -62,11 +62,41 @@ else:
 `
 
 export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market = "crypto", provider = "coinbase", enabled = true } = {}) {
-  const [code, setCode] = useState(DEFAULT_PYTHON_CODE)
+  const [code, setCodeState] = useState(DEFAULT_PYTHON_CODE)
   const [isRunning, setIsRunning] = useState(false)
+  const [isAgentWriting, setIsAgentWriting] = useState(false)
   const [activeTab, setActiveTab] = useState("terminal") // "terminal" | "editor" | "metrics"
   const [output, setOutput] = useState(null)
   const [templates, setTemplates] = useState([])
+
+  const animRafRef = useRef(null)
+  const animDelayRef = useRef(null)
+  const postDelayRef = useRef(null)
+
+  const cancelAgentAnimation = useCallback(() => {
+    if (animDelayRef.current) {
+      clearTimeout(animDelayRef.current)
+      animDelayRef.current = null
+    }
+    if (postDelayRef.current) {
+      clearTimeout(postDelayRef.current)
+      postDelayRef.current = null
+    }
+    if (animRafRef.current != null) {
+      cancelAnimationFrame(animRafRef.current)
+      animRafRef.current = null
+    }
+    setIsAgentWriting(false)
+  }, [])
+
+  useEffect(() => {
+    return () => cancelAgentAnimation()
+  }, [cancelAgentAnimation])
+
+  const setCode = useCallback((nextCode) => {
+    cancelAgentAnimation()
+    setCodeState(nextCode)
+  }, [cancelAgentAnimation])
 
   // Cargar plantillas desde el backend usando httpClient (API_BASE_URL + JWT)
   useEffect(() => {
@@ -87,6 +117,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
   }, [enabled, templates.length])
 
   const runCode = useCallback(async (customCode) => {
+    cancelAgentAnimation()
     const codeToRun = typeof customCode === "string" ? customCode : code
     if (!codeToRun || !codeToRun.trim()) return
 
@@ -117,15 +148,16 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     } finally {
       setIsRunning(false)
     }
-  }, [code, symbol, interval, market, provider])
+  }, [code, symbol, interval, market, provider, cancelAgentAnimation])
 
   const loadTemplate = useCallback((templateId) => {
+    cancelAgentAnimation()
     const found = templates.find((t) => t.id === templateId)
     if (found && found.code) {
-      setCode(found.code)
+      setCodeState(found.code)
       setOutput(null)
     }
-  }, [templates])
+  }, [templates, cancelAgentAnimation])
 
   const clearOutput = useCallback(() => {
     setOutput(null)
@@ -133,27 +165,74 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
 
   /**
    * Sincroniza acciones emitidas por Woody Agent vía MCP (SSE `sandbox_action`):
-   * actualiza código, salida, pestaña activa, etc. en tiempo real.
+   * si incluye código nuevo, abre el Editor Python con un breve delay de
+   * apertura, escribe el script progresivamente con animación tipo IDE y
+   * luego muestra la salida en Terminal/Métricas.
    */
-  const applyAgentAction = useCallback((action) => {
+  const applyAgentAction = useCallback((action, { wasPanelClosed = false } = {}) => {
     if (!action || typeof action !== "object") return
-    if (typeof action.code === "string") {
-      setCode(action.code)
-    }
+    cancelAgentAnimation()
+
     if (action.clear_output) {
       setOutput(null)
-    } else if (action.output && typeof action.output === "object") {
+    }
+
+    if (typeof action.code === "string" && action.code.length > 0) {
+      const fullCode = action.code
+      setActiveTab("editor")
+      setIsAgentWriting(true)
+      setCodeState("")
+
+      // Delay inicial suave para dejar que el panel se despliegue primero
+      const initialDelay = wasPanelClosed ? 420 : 140
+      animDelayRef.current = setTimeout(() => {
+        animDelayRef.current = null
+        let cursor = 0
+        // Velocidad adaptativa (~2.0s–3.2s total segun longitud del script)
+        const totalFrames = Math.min(180, Math.max(70, Math.ceil(fullCode.length / 18)))
+        const stepPerFrame = Math.max(4, Math.ceil(fullCode.length / totalFrames))
+
+        const tick = () => {
+          cursor = Math.min(fullCode.length, cursor + stepPerFrame)
+          setCodeState(fullCode.slice(0, cursor))
+
+          if (cursor < fullCode.length) {
+            animRafRef.current = requestAnimationFrame(tick)
+          } else {
+            animRafRef.current = null
+            setIsAgentWriting(false)
+            if (action.output && typeof action.output === "object") {
+              setOutput(action.output)
+              if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
+                postDelayRef.current = setTimeout(() => {
+                  postDelayRef.current = null
+                  setActiveTab(action.tab)
+                }, 550)
+              }
+            } else if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
+              setActiveTab(action.tab)
+            }
+          }
+        }
+
+        animRafRef.current = requestAnimationFrame(tick)
+      }, initialDelay)
+      return
+    }
+
+    if (action.output && typeof action.output === "object") {
       setOutput(action.output)
     }
     if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
       setActiveTab(action.tab)
     }
-  }, [])
+  }, [cancelAgentAnimation])
 
   return {
     code,
     setCode,
     isRunning,
+    isAgentWriting,
     activeTab,
     setActiveTab,
     output,

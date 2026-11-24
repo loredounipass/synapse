@@ -16,6 +16,7 @@ export default function CodeSandboxPanel({
     code,
     setCode,
     isRunning,
+    isAgentWriting,
     activeTab,
     setActiveTab,
     output,
@@ -28,7 +29,7 @@ export default function CodeSandboxPanel({
   const metricsCount = output?.metrics ? Object.keys(output.metrics).length : 0
 
   return (
-    <div className="flex flex-col h-full bg-[#050b0f] border-l border-emerald-500/20 select-none overflow-hidden font-sans">
+    <div className="sandbox-panel-enter flex flex-col h-full bg-[#050b0f] border-l border-emerald-500/20 select-none overflow-hidden font-sans">
       {/* 1. Header del Sandbox */}
       <div className="px-4 py-3 bg-[#07131a] border-b border-emerald-500/20 flex items-center justify-between gap-2 flex-shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -45,8 +46,22 @@ export default function CodeSandboxPanel({
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono">
-              <span className={`w-1.5 h-1.5 rounded-full ${isRunning ? "bg-cyan-400 animate-ping" : "bg-emerald-400"}`} />
-              <span>{isRunning ? "EJECUTANDO SCRIPT..." : "ENTORNO ACTIVO"}</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isAgentWriting
+                    ? "bg-[#00f5c4] animate-ping"
+                    : isRunning
+                      ? "bg-cyan-400 animate-ping"
+                      : "bg-emerald-400"
+                }`}
+              />
+              <span>
+                {isAgentWriting
+                  ? "WOODY ESCRIBIENDO CÓDIGO..."
+                  : isRunning
+                    ? "EJECUTANDO SCRIPT..."
+                    : "ENTORNO ACTIVO"}
+              </span>
             </div>
           </div>
         </div>
@@ -115,6 +130,7 @@ export default function CodeSandboxPanel({
             setCode={setCode}
             onRun={runCode}
             isRunning={isRunning}
+            isAgentWriting={isAgentWriting}
             templates={templates}
             onLoadTemplate={loadTemplate}
           />

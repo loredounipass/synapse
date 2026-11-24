@@ -59,7 +59,7 @@ export default function TerminalViewer({ output, isRunning, onClear }) {
       </div>
 
       {/* Terminal Content Area */}
-      <div className="flex-1 p-3 overflow-y-auto space-y-2 text-slate-200">
+      <div className="flex-1 p-3 overflow-y-auto scrollbar-hidden scroll-smooth space-y-2 text-slate-200">
         {isRunning ? (
           <div className="flex items-center gap-2 text-emerald-400 animate-pulse py-4">
             <Loader2 className="w-4 h-4 animate-spin text-[#00f5c4]" />

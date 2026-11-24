@@ -20,7 +20,7 @@ export default function MetricsVisualizer({ metrics }) {
   const entries = Object.entries(metrics)
 
   return (
-    <div className="h-full bg-[#050b0f] p-4 overflow-y-auto rounded-lg border border-emerald-500/20 space-y-4">
+    <div className="h-full bg-[#050b0f] p-4 overflow-y-auto scrollbar-hidden scroll-smooth rounded-lg border border-emerald-500/20 space-y-4">
       <div className="flex items-center gap-2 pb-2 border-b border-emerald-500/15">
         <Gauge className="w-4 h-4 text-[#00f5c4]" />
         <span className="text-white font-mono font-semibold text-xs tracking-wider">
