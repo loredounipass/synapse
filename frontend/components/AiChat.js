@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react"
 import { useChatSession } from "./chat/useChatSession"
 import ChatHeader from "./chat/ChatHeader"
+import AgentSwarmStatusBar from "./chat/AgentSwarmStatusBar"
 import ChatMessageList from "./chat/ChatMessageList"
 import ChatQuickActions from "./chat/ChatQuickActions"
 import ChatCommandBar from "./chat/ChatCommandBar"
@@ -175,6 +176,9 @@ export default function AiChat({
           symbol={symbol}
           interval={interval}
         >
+          {/* Barra compacta de estado en tiempo real de los agentes */}
+          <AgentSwarmStatusBar agentStatuses={chat.agentStatuses} />
+
           {/* 3. Área de Mensajes del Chat */}
           <ChatMessageList
             chatContainerRef={chat.chatContainerRef}

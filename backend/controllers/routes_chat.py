@@ -4,6 +4,8 @@ Endpoint del agente de trading AI con contexto multi-temporalidad.
 """
 
 import logging
+import queue
+import threading
 
 import json
 from uuid import UUID
@@ -213,11 +215,15 @@ def chat_endpoint():
 
             # Enjambre Multiagente Asimétrico (Woody Swarm)
             use_swarm = data.get('use_swarm', False) or data.get('confirmed_swarm', False)
-            if use_swarm and not data.get('skip_swarm', False):
+            run_swarm_here = bool(use_swarm and not data.get('skip_swarm', False))
+            swarm_include_web = data.get('include_web')
+            if swarm_include_web is None:
+                swarm_include_web = bool(web_search_enabled or data.get('confirmed_swarm', False))
+
+            # En streaming SSE diferimos el enjambre a generate_sse() para emitir
+            # eventos de estado en tiempo real conforme termina cada agente.
+            if run_swarm_here and not data.get('stream', False):
                 try:
-                    swarm_include_web = data.get('include_web')
-                    if swarm_include_web is None:
-                        swarm_include_web = bool(web_search_enabled or data.get('confirmed_swarm', False))
                     swarm_syn = run_asymmetric_swarm(
                         symbol=symbol,
                         current_interval=interval,
@@ -246,8 +252,51 @@ def chat_endpoint():
 
     # Si el cliente solicita streaming (SSE en tiempo real con pensamientos)
     if data.get('stream', False):
+        use_swarm_stream = bool(
+            intent in ('analysis', 'ambiguous')
+            and (data.get('use_swarm', False) or data.get('confirmed_swarm', False))
+            and not data.get('skip_swarm', False)
+        )
+        swarm_include_web_stream = data.get('include_web')
+        if swarm_include_web_stream is None:
+            swarm_include_web_stream = bool(web_search_enabled or data.get('confirmed_swarm', False))
+
         def generate_sse():
             try:
+                if use_swarm_stream and 'swarm_synthesis' not in indicator_data:
+                    evt_queue = queue.Queue()
+                    swarm_box = {}
+
+                    def _run_swarm():
+                        try:
+                            syn = run_asymmetric_swarm(
+                                symbol=symbol,
+                                current_interval=interval,
+                                market=market,
+                                provider=provider,
+                                fetch_fn=_get_cached_fn,
+                                include_web=bool(swarm_include_web_stream),
+                                progress_cb=evt_queue.put,
+                            )
+                            swarm_box['syn'] = syn
+                        except Exception as e_sw:
+                            swarm_box['err'] = e_sw
+                        finally:
+                            evt_queue.put(None)
+
+                    t = threading.Thread(target=_run_swarm, daemon=True)
+                    t.start()
+                    while True:
+                        ev = evt_queue.get()
+                        if ev is None:
+                            break
+                        yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    t.join(timeout=1.0)
+                    if 'syn' in swarm_box:
+                        indicator_data['swarm_synthesis'] = swarm_box['syn'].to_dict()
+                    elif 'err' in swarm_box:
+                        logger.warning(f"[Chat] Error en enjambre asimétrico SSE: {swarm_box['err']}")
+
                 for event in nvidia_chat_stream(
                     prompt=prompt,
                     model_key=model_key,
@@ -264,6 +313,7 @@ def chat_endpoint():
                 ):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as e:
+                yield f"data: {json.dumps({'type': 'agent_status', 'agent': 'prime', 'status': 'error'})}\n\n"
                 yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"
 
         return Response(

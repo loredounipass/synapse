@@ -25,6 +25,16 @@ export const INTERVAL_LABELS = {
   "1d": "1 día",
 }
 
+export const DEFAULT_AGENT_STATUSES = {
+  "1d": "idle",
+  "4h": "idle",
+  "1h": "idle",
+  "15m": "idle",
+  "1m": "idle",
+  web: "idle",
+  prime: "idle",
+}
+
 const DEFINITIONAL_QUESTION_RE =
   /^(qu[eé]\s+es|c[oó]mo\s+funciona|c[oó]mo\s+se\s+(calcula|usa|lee)|what\s+is|how\s+does|explain|expl[ií]came)\b/i
 
@@ -98,6 +108,18 @@ export function useChatSession({
   const [streamingThought, setStreamingThought] = useState("")
   const [subagentsRunning, setSubagentsRunning] = useState(false)
   const [isThinking, setIsThinking] = useState(false)
+  const [agentStatuses, setAgentStatuses] = useState(DEFAULT_AGENT_STATUSES)
+
+  const transitionRunningAgents = (nextStatus, { forcePrime = false } = {}) => {
+    setAgentStatuses((prev) => {
+      const next = { ...prev }
+      Object.keys(next).forEach((k) => {
+        if (next[k] === "running") next[k] = nextStatus
+      })
+      if (forcePrime && next.prime !== "done") next.prime = nextStatus
+      return next
+    })
+  }
 
   // ── Swarm Confirmation Gate ──
   // Cuando el usuario envía un prompt que parece requerir análisis profundo,
@@ -459,6 +481,7 @@ export function useChatSession({
     setTypingText("")
     setStreamingThought("")
     setSubagentsRunning(false)
+    setAgentStatuses(DEFAULT_AGENT_STATUSES)
     setPendingSwarmPrompt(null)
     setPendingSwarmMeta(null)
     pendingSwarmSaveRef.current = null
@@ -646,6 +669,15 @@ export function useChatSession({
     setStreamingThought("")
     setIsThinking(true)
     setSubagentsRunning(confirmedSwarm)
+    setAgentStatuses({
+      "1d": confirmedSwarm ? "running" : "idle",
+      "4h": confirmedSwarm ? "running" : "idle",
+      "1h": confirmedSwarm ? "running" : "idle",
+      "15m": confirmedSwarm ? "running" : "idle",
+      "1m": confirmedSwarm ? "running" : "idle",
+      web: "idle",
+      prime: confirmedSwarm ? "idle" : "running",
+    })
 
     try {
       // Armamos el watchdog ANTES del fetch: sin esto, un backend colgado que
@@ -685,6 +717,7 @@ export function useChatSession({
         }
         await saveChatMessage(activeSessionId, errorMessage)
         setMessages((prev) => [...prev, errorMessage])
+        transitionRunningAgents("error", { forcePrime: true })
         setLoading(false)
         setIsThinking(false)
         return
@@ -784,6 +817,12 @@ export function useChatSession({
               setIsTyping(true)
               targetContent += parsed.chunk
               accumulatedContent += parsed.chunk
+            } else if (parsed.type === "agent_status" && parsed.agent && parsed.status) {
+              const key = String(parsed.agent).toLowerCase()
+              setAgentStatuses((prev) => ({
+                ...prev,
+                [key]: parsed.status,
+              }))
             } else if (parsed.type === "tool") {
               memoryMeta.push(parsed)
             } else if (parsed.type === "sandbox_action") {
@@ -861,6 +900,7 @@ export function useChatSession({
       setIsTyping(false)
       setStreamingThought("")
       setIsThinking(false)
+      transitionRunningAgents("done", { forcePrime: true })
     } catch (err) {
       pacerActive = false
       if (streamRafRef.current != null) {
@@ -893,6 +933,7 @@ export function useChatSession({
         console.error("Could not save chat error message.", saveError)
       })
       setMessages((prev) => [...prev, errorMessage])
+      transitionRunningAgents("error", { forcePrime: true })
     } finally {
       clearStall()
       if (abortRef.current === controller) abortRef.current = null
@@ -993,6 +1034,8 @@ export function useChatSession({
     setIsTyping(false)
     setTypingText("")
     setLoading(false)
+    setSubagentsRunning(false)
+    transitionRunningAgents("stopped", { forcePrime: true })
     if (partial) {
       const partialMessage = {
         role: "assistant",
@@ -1050,6 +1093,7 @@ export function useChatSession({
     streamingThought,
     isThinking,
     subagentsRunning,
+    agentStatuses,
     marketTelemetry,
     inputRef,
     chatContainerRef,

@@ -88,9 +88,20 @@ def run_asymmetric_swarm(
     include_web: bool = True,
     orchestrator_model: str = "nvidia-nemotron-ultra",
     timeout_seconds: float = 4.0,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> SwarmSynthesis:
     """Ejecuta el protocolo completo del enjambre multiagente asimétrico."""
     logger.info(f"[WoodySwarm] Iniciando enjambre para {symbol} ({current_interval}) en {provider}")
+
+    def _emit(agent: str, status: str, detail: Optional[str] = None) -> None:
+        if progress_cb:
+            try:
+                evt: Dict[str, Any] = {"type": "agent_status", "agent": agent, "status": status}
+                if detail:
+                    evt["detail"] = detail
+                progress_cb(evt)
+            except Exception:
+                pass
 
     # ─────────────────────────────────────────────────────────────────
     # 1. Ejecución Concurrente de Especialistas por Temporalidad
@@ -106,20 +117,40 @@ def run_asymmetric_swarm(
             fetch_fn=fetch_fn,
         )
 
+    for tf in SWARM_TIMEFRAMES:
+        _emit(tf, "running")
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(SWARM_TIMEFRAMES)) as executor:
         future_map = {executor.submit(_worker, tf): tf for tf in SWARM_TIMEFRAMES}
-        done, not_done = concurrent.futures.wait(
-            future_map.keys(),
-            timeout=timeout_seconds,
-            return_when=concurrent.futures.ALL_COMPLETED,
-        )
-        for fut in done:
-            tf = future_map[fut]
-            try:
-                rep = fut.result()
-                timeframe_reports[rep.timeframe] = rep
-            except Exception as e:
-                logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
+        completed_futures = set()
+        try:
+            for fut in concurrent.futures.as_completed(future_map.keys(), timeout=timeout_seconds):
+                completed_futures.add(fut)
+                tf = future_map[fut]
+                try:
+                    rep = fut.result()
+                    timeframe_reports[rep.timeframe] = rep
+                    _emit(rep.timeframe, "done")
+                except Exception as e:
+                    logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
+                    timeframe_reports[tf] = TimeframeReport(
+                        timeframe=tf,
+                        bias="NEUTRAL",
+                        score=0.0,
+                        symbol=symbol,
+                        provider=provider,
+                        market=market,
+                        notes=f"Error en worker: {e}",
+                        model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
+                    )
+                    _emit(tf, "error", str(e))
+        except concurrent.futures.TimeoutError:
+            pass
+
+        for fut, tf in future_map.items():
+            if fut not in completed_futures:
+                fut.cancel()
+                logger.warning(f"[WoodySwarm] Timeout ({timeout_seconds}s) en especialista {tf}")
                 timeframe_reports[tf] = TimeframeReport(
                     timeframe=tf,
                     bias="NEUTRAL",
@@ -127,23 +158,10 @@ def run_asymmetric_swarm(
                     symbol=symbol,
                     provider=provider,
                     market=market,
-                    notes=f"Error en worker: {e}",
+                    notes=f"Timeout en especialista ({timeout_seconds}s)",
                     model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
                 )
-        for fut in not_done:
-            tf = future_map[fut]
-            fut.cancel()
-            logger.warning(f"[WoodySwarm] Timeout ({timeout_seconds}s) en especialista {tf}")
-            timeframe_reports[tf] = TimeframeReport(
-                timeframe=tf,
-                bias="NEUTRAL",
-                score=0.0,
-                symbol=symbol,
-                provider=provider,
-                market=market,
-                notes=f"Timeout en especialista ({timeout_seconds}s)",
-                model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
-            )
+                _emit(tf, "error", "timeout")
 
     # ─────────────────────────────────────────────────────────────────
     # 2. Síntesis Técnica Asimétrica (Asymmetric Hypothesis)
@@ -215,13 +233,16 @@ def run_asymmetric_swarm(
     # ─────────────────────────────────────────────────────────────────
     web_report = None
     if include_web:
+        _emit("web", "running")
         try:
             web_report = run_web_intelligence(
                 hypothesis=hypothesis,
                 search_fn=search_fn,
             )
+            _emit("web", "done")
         except Exception as e:
             logger.warning(f"[WoodySwarm] Error en Agente Web: {e}")
+            _emit("web", "error", str(e))
 
     # ─────────────────────────────────────────────────────────────────
     # 4. Decisión Final de Woody Prime y Ajuste de Confluencia

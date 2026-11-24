@@ -106,6 +106,8 @@ def nvidia_chat_stream(
     answered = False
 
     try:
+        yield {"type": "agent_status", "agent": "prime", "status": "running"}
+
         # Pensamiento inicial transparente: Contexto operativo y Concurrencia MTF
         if intent in ("analysis", "ambiguous") and indicator_data:
             m_type = str(indicator_data.get("market", "crypto")).upper()
@@ -366,6 +368,9 @@ def nvidia_chat_stream(
                 else:
                     yield {"type": "thought", "chunk": f"\n[Accediendo a memoria MCP: '{query}']\n"}
 
+                if fn_name in ("web_search", "fetch_web_page"):
+                    yield {"type": "agent_status", "agent": "web", "status": "running"}
+
                 result, meta = run_tool_call(
                     fn_name, args,
                     prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
@@ -373,6 +378,10 @@ def nvidia_chat_stream(
                     sandbox_state=sandbox_state,
                 )
                 tools_used.append(meta)
+
+                if fn_name in ("web_search", "fetch_web_page"):
+                    web_failed = bool(isinstance(result, dict) and result.get("error"))
+                    yield {"type": "agent_status", "agent": "web", "status": "error" if web_failed else "done"}
 
                 if fn_name == "web_search":
                     yield {
@@ -501,8 +510,10 @@ def nvidia_chat_stream(
                     except Exception:
                         pass
 
+        yield {"type": "agent_status", "agent": "prime", "status": "done"}
         yield {"type": "done", "model": model_key, "memory_accessed": tools_used}
 
     except Exception as e:
         logger.error(f"[NvidiaChatStream] Error: {e}")
+        yield {"type": "agent_status", "agent": "prime", "status": "error"}
         yield {"type": "error", "error": str(e), "error_code": "STREAM_ERROR"}

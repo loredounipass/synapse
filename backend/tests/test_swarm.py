@@ -341,3 +341,37 @@ def test_swarm_synthesis_is_injected_into_main_agent_prompt_and_stream():
     assert len(swarm_tools) == 1
     assert swarm_tools[0]["specialists_count"] == 5
     assert any(e.get("type") == "thought" and "Enjambre Asimétrico" in e.get("chunk", "") for e in events)
+
+
+def test_swarm_progress_callback_emits_live_agent_statuses():
+    import time
+
+    statuses = []
+
+    def fetch_fn(sym, tf, mkt, provider="coinbase"):
+        if tf == "1d":
+            time.sleep(0.25)
+        return {"precio": 2500.0, "rsi": 60.0}
+
+    def search_fn(query, max_results=3, search_type="news"):
+        return {"count": 1, "results": [{"title": "Rally", "snippet": "surge", "url": "https://x.com"}]}
+
+    run_asymmetric_swarm(
+        symbol="ETHUSDT",
+        current_interval="15m",
+        fetch_fn=fetch_fn,
+        search_fn=search_fn,
+        include_web=True,
+        timeout_seconds=0.1,
+        progress_cb=statuses.append,
+    )
+
+    assert all(s["type"] == "agent_status" for s in statuses)
+    by_agent = {}
+    for s in statuses:
+        by_agent.setdefault(s["agent"], []).append(s["status"])
+
+    for tf in ("4h", "1h", "15m", "1m"):
+        assert by_agent[tf] == ["running", "done"]
+    assert by_agent["1d"] == ["running", "error"]
+    assert by_agent["web"] == ["running", "done"]
