@@ -215,13 +215,16 @@ def chat_endpoint():
             use_swarm = data.get('use_swarm', False) or data.get('confirmed_swarm', False)
             if use_swarm and not data.get('skip_swarm', False):
                 try:
+                    swarm_include_web = data.get('include_web')
+                    if swarm_include_web is None:
+                        swarm_include_web = bool(web_search_enabled or data.get('confirmed_swarm', False))
                     swarm_syn = run_asymmetric_swarm(
                         symbol=symbol,
                         current_interval=interval,
                         market=market,
                         provider=provider,
                         fetch_fn=_get_cached_fn,
-                        include_web=web_search_enabled,
+                        include_web=bool(swarm_include_web),
                     )
                     indicator_data['swarm_synthesis'] = swarm_syn.to_dict()
                 except Exception as e_swarm:

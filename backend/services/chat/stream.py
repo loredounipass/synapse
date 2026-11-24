@@ -140,6 +140,32 @@ def nvidia_chat_stream(
                 tools_used.append(mtf_event)
                 yield mtf_event
 
+            swarm_syn = indicator_data.get("swarm_synthesis")
+            if isinstance(swarm_syn, dict) and swarm_syn:
+                tf_reps = swarm_syn.get("timeframe_reports") or {}
+                web_rep = swarm_syn.get("web_report") or {}
+                swarm_thought = (
+                    f"[🐝 Enjambre Asimétrico Woody Prime: {len(tf_reps)} especialistas MTF completados "
+                    f"→ Acción={swarm_syn.get('recommended_action', 'WAIT')} ({swarm_syn.get('final_confluence', 0.0):+.1f}%)]\n"
+                )
+                if isinstance(web_rep, dict) and web_rep.get("queries_executed"):
+                    swarm_thought += (
+                        f"[🌐 Agente Web Asimétrico: {len(web_rep.get('queries_executed', []))} búsquedas tras hipótesis "
+                        f"→ Sentimiento={web_rep.get('sentiment_bias', 'NEUTRAL')}]\n"
+                    )
+                yield {"type": "thought", "chunk": swarm_thought}
+                swarm_event = {
+                    "type": "tool",
+                    "tool": "woody_swarm",
+                    "name": "woody_swarm",
+                    "specialists_count": len(tf_reps),
+                    "recommended_action": swarm_syn.get("recommended_action"),
+                    "final_confluence": swarm_syn.get("final_confluence"),
+                    "web_sentiment": web_rep.get("sentiment_bias") if isinstance(web_rep, dict) else None,
+                }
+                tools_used.append(swarm_event)
+                yield swarm_event
+
         for round_index in range(MAX_TOOL_ROUNDS):
             tool_choice = "auto"
             if round_index == 0 and required_initial_tool:

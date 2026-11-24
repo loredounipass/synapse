@@ -108,21 +108,42 @@ def run_asymmetric_swarm(
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(SWARM_TIMEFRAMES)) as executor:
         future_map = {executor.submit(_worker, tf): tf for tf in SWARM_TIMEFRAMES}
-        done, _ = concurrent.futures.wait(future_map.keys(), timeout=timeout_seconds)
+        done, not_done = concurrent.futures.wait(
+            future_map.keys(),
+            timeout=timeout_seconds,
+            return_when=concurrent.futures.ALL_COMPLETED,
+        )
         for fut in done:
+            tf = future_map[fut]
             try:
                 rep = fut.result()
                 timeframe_reports[rep.timeframe] = rep
             except Exception as e:
-                tf = future_map[fut]
                 logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
                 timeframe_reports[tf] = TimeframeReport(
                     timeframe=tf,
                     bias="NEUTRAL",
                     score=0.0,
+                    symbol=symbol,
+                    provider=provider,
+                    market=market,
                     notes=f"Error en worker: {e}",
-                    model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron")
+                    model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
                 )
+        for fut in not_done:
+            tf = future_map[fut]
+            fut.cancel()
+            logger.warning(f"[WoodySwarm] Timeout ({timeout_seconds}s) en especialista {tf}")
+            timeframe_reports[tf] = TimeframeReport(
+                timeframe=tf,
+                bias="NEUTRAL",
+                score=0.0,
+                symbol=symbol,
+                provider=provider,
+                market=market,
+                notes=f"Timeout en especialista ({timeout_seconds}s)",
+                model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
+            )
 
     # ─────────────────────────────────────────────────────────────────
     # 2. Síntesis Técnica Asimétrica (Asymmetric Hypothesis)

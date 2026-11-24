@@ -20,8 +20,12 @@ logger = logging.getLogger(__name__)
 def formulate_targeted_queries(hypothesis: AsymmetricHypothesis) -> List[str]:
     """Genera consultas de búsqueda web precisas basadas en la hipótesis técnica previa."""
     symbol = hypothesis.symbol.upper()
-    # Limpiar sufijos como /USDT o /USD
+    # Limpiar sufijos como /USDT, /USD, -PERP o USDT pegado (ej. ETHUSDT -> ETH)
     clean_symbol = symbol.split("/")[0].split("-")[0]
+    if clean_symbol.endswith("USDT") and len(clean_symbol) > 4:
+        clean_symbol = clean_symbol[:-4]
+    elif clean_symbol.endswith("USD") and len(clean_symbol) > 3:
+        clean_symbol = clean_symbol[:-3]
     bias = hypothesis.dominant_bias
     
     queries = []

@@ -770,6 +770,32 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
                 )
             base += "\nCRITICAL QUANT CONFLUENCE RULE: evaluate multi-timeframe alignment. When Confluence Score >= +65, high probability for LONG; when <= -65, high probability for SHORT. If Score is between -64 and +64 or Macro opposes Tactical timeframe, DO NOT FORCE TRADE: recommend ESPERAR and specify the required trigger.\n"
 
+        # Síntesis completa del Enjambre Asimétrico (cuando el usuario lo confirmó):
+        # contiene los 5 reportes especialistas (1d, 4h, 1h, 15m, 1m) y la
+        # investigación dirigida del Agente de Inteligencia Web.
+        swarm_syn = indicator_data.get('swarm_synthesis')
+        if isinstance(swarm_syn, dict) and swarm_syn:
+            base += "\n=== WOODY PRIME ASYMMETRIC SWARM SYNTHESIS (CONFIRMED BY USER) ===\n"
+            base += f"Orchestrator Model: {swarm_syn.get('orchestrator_model', 'N/A')} | Symbol: {swarm_syn.get('symbol', 'N/A')} | Provider: {swarm_syn.get('provider', 'N/A')} | Market: {swarm_syn.get('market', 'N/A')}\n"
+            base += f"Swarm Action: {swarm_syn.get('recommended_action', 'WAIT')} | Final Confluence: {swarm_syn.get('final_confluence', 0.0):+.1f}%\n"
+            if swarm_syn.get('summary_markdown'):
+                base += f"{swarm_syn['summary_markdown']}\n"
+            web_rep = swarm_syn.get('web_report')
+            if isinstance(web_rep, dict) and web_rep.get('findings'):
+                base += "\nWeb Intelligence Findings (cite VERBATIM links if referenced):\n"
+                for item in web_rep.get('findings', [])[:6]:
+                    title = item.get('title', 'Fuente')
+                    url = item.get('url', '')
+                    snippet = item.get('snippet', '')
+                    if url:
+                        base += f"- [{title}]({url}): {snippet}\n"
+            base += (
+                "\nORCHESTRATION DIRECTIVE: All 5 timeframe specialists and the Asymmetric Web Intelligence Agent "
+                "have already completed and reported above. Consolidate their cross-timeframe consensus, divergences, "
+                "all 19 technical indicators, and web catalysts into your final analysis. If the user also asks to verify "
+                "probabilities or backtest in the Quant Sandbox, use `run_sandbox_code`.\n"
+            )
+
         # Series historicas recientes: el agente ve la EVOLUCION de cada
         # indicador (ultimos 30 candles, del mas antiguo al mas nuevo) para
         # detectar divergencias, cruces y direccion real del movimiento.

@@ -171,3 +171,173 @@ def test_run_asymmetric_swarm_synthesis():
     assert len(synthesis.timeframe_reports) == 5
     assert synthesis.suggested_backtest_code is not None
     assert "run_simulation" in synthesis.suggested_backtest_code
+
+
+def test_swarm_barrier_ordering_specialists_before_hypothesis_and_web_before_main():
+    """Verifica con delays reales que:
+    1) Todos los 5 especialistas corren concurrentemente y TODOS terminan ANTES del agente web.
+    2) El agente web recibe la hipótesis consolidada de los 5 especialistas (no espera al revés).
+    3) El orquestador principal (SwarmSynthesis) espera tanto a los 5 especialistas como al agente web.
+    """
+    import threading
+    import time
+
+    events_log = []
+    log_lock = threading.Lock()
+    observed_hypothesis = {}
+
+    delays = {"1d": 0.12, "4h": 0.08, "1h": 0.05, "15m": 0.03, "1m": 0.01}
+
+    def slow_fetch(sym, tf, mkt, provider="coinbase"):
+        time.sleep(delays.get(tf, 0.02))
+        with log_lock:
+            events_log.append(f"specialist_done:{tf}")
+        return {
+            "precio": 3000.0,
+            "ema50": 2900.0,
+            "ema200": 2800.0,
+            "rsi": 62.0,
+            "macdHistogram": 4.0,
+            "adx": 28.0,
+            "plusDi": 25.0,
+            "minusDi": 12.0,
+            "buySignals": 4,
+            "sellSignals": 0,
+        }
+
+    def tracked_search(query, max_results=3, search_type="news"):
+        with log_lock:
+            events_log.append(f"web_search:{query}")
+        time.sleep(0.05)
+        return {
+            "count": 1,
+            "results": [{"title": "ETH rally catalyst breakout", "snippet": "surge inflow", "url": "https://eth.news/1"}],
+        }
+
+    from services.chat.swarm import orchestrator as orch_mod
+
+    orig_web = orch_mod.run_web_intelligence
+
+    def wrapped_web(hypothesis, search_fn=None, **kwargs):
+        with log_lock:
+            events_log.append("web_start")
+            observed_hypothesis["alignments"] = dict(hypothesis.timeframe_alignments)
+            observed_hypothesis["confluence"] = hypothesis.confluence_score
+        res = orig_web(hypothesis=hypothesis, search_fn=search_fn, **kwargs)
+        with log_lock:
+            events_log.append("web_done")
+        return res
+
+    with patch.object(orch_mod, "run_web_intelligence", side_effect=wrapped_web):
+        synthesis = run_asymmetric_swarm(
+            symbol="ETHUSDT",
+            current_interval="15m",
+            market="crypto",
+            provider="binance",
+            fetch_fn=slow_fetch,
+            search_fn=tracked_search,
+            include_web=True,
+            timeout_seconds=4.0,
+        )
+
+    # 1) Los 5 especialistas debieron terminar ANTES de 'web_start' (incluido el más lento: 1d)
+    web_start_idx = events_log.index("web_start")
+    web_done_idx = events_log.index("web_done")
+    for tf in ("1d", "4h", "1h", "15m", "1m"):
+        spec_idx = events_log.index(f"specialist_done:{tf}")
+        assert spec_idx < web_start_idx, f"{tf} terminó después del arranque web: {events_log}"
+
+    # 2) El agente web recibió la hipótesis con los 5 marcos completos
+    assert set(observed_hypothesis["alignments"].keys()) == {"1d", "4h", "1h", "15m", "1m"}
+    assert observed_hypothesis["confluence"] > 0
+
+    # 3) El orquestador principal solo retorna DESPUÉS de que terminó el agente web
+    assert web_start_idx < web_done_idx
+    assert synthesis.web_report is not None
+    assert len(synthesis.web_report.findings) == 1
+    assert synthesis.final_confluence > observed_hypothesis["confluence"]  # +5 ajuste positivo web
+
+
+def test_swarm_timeout_marks_incomplete_specialists_cleanly():
+    import time
+
+    def stalled_fetch(sym, tf, mkt, provider="coinbase"):
+        if tf == "1d":
+            time.sleep(0.35)
+        return {"precio": 100.0, "rsi": 55.0}
+
+    synthesis = run_asymmetric_swarm(
+        symbol="BTCUSDT",
+        current_interval="15m",
+        fetch_fn=stalled_fetch,
+        include_web=False,
+        timeout_seconds=0.1,
+    )
+    assert set(synthesis.timeframe_reports.keys()) == {"1d", "4h", "1h", "15m", "1m"}
+    assert "Timeout" in synthesis.timeframe_reports["1d"].notes
+
+
+def test_swarm_synthesis_is_injected_into_main_agent_prompt_and_stream():
+    from services.chat.prompt import get_trading_system_prompt
+    from services.chat.stream import nvidia_chat_stream
+
+    def ok_fetch(sym, tf, mkt, provider="coinbase"):
+        return {"precio": 2000.0, "ema50": 1900.0, "rsi": 65.0, "adx": 30.0, "plusDi": 26.0, "minusDi": 12.0}
+
+    mock_search = MagicMock(return_value={
+        "count": 1,
+        "results": [{"title": "ETH breakout news", "snippet": "bullish rally surge", "url": "https://example.com/eth"}],
+    })
+
+    syn = run_asymmetric_swarm(
+        symbol="ETHUSDT",
+        current_interval="15m",
+        market="crypto",
+        provider="binance",
+        fetch_fn=ok_fetch,
+        search_fn=mock_search,
+        include_web=True,
+    )
+
+    indicator_data = {
+        "symbol": "ETHUSDT",
+        "timeframe": "15m",
+        "market": "crypto",
+        "provider": "binance",
+        "precio": 2000.0,
+        "swarm_synthesis": syn.to_dict(),
+    }
+
+    prompt_text = get_trading_system_prompt(indicator_data, intent="analysis")
+    assert "WOODY PRIME ASYMMETRIC SWARM SYNTHESIS" in prompt_text
+    assert "ETH breakout news" in prompt_text
+    assert "https://example.com/eth" in prompt_text
+
+    # Verifica que nvidia_chat_stream emita las trazas del enjambre al frontend
+    r1 = [b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_selected_market_data","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n']
+    r2 = [b'data: {"choices":[{"delta":{"content":"Analisis final consolidado."},"finish_reason":"stop"}]}\n']
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+        def __iter__(self):
+            return self._lines
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    with patch("services.chat.context.get_api_key", return_value="k"), \
+         patch("services.chat.stream.urlopen", side_effect=[_FakeResp(r1), _FakeResp(r2)]):
+        events = list(nvidia_chat_stream(
+            prompt="analiza ETHUSDT",
+            indicator_data=indicator_data,
+            intent="analysis",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    swarm_tools = [e for e in events if e.get("type") == "tool" and e.get("tool") == "woody_swarm"]
+    assert len(swarm_tools) == 1
+    assert swarm_tools[0]["specialists_count"] == 5
+    assert any(e.get("type") == "thought" and "Enjambre Asimétrico" in e.get("chunk", "") for e in events)
