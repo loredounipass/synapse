@@ -9,7 +9,7 @@ import {
   updateChatPreferences,
   openChatStream,
 } from "@/services/api/chatApi"
-import { INTERVAL_LABELS } from "@/components/chat/useChatSession"
+import { INTERVAL_LABELS, isDeepAnalysisPrompt } from "@/components/chat/useChatSession"
 import * as tokenManager from "@/services/auth/tokenManager"
 
 describe("AI Chat Agent Services & Telemetry", () => {
@@ -204,6 +204,20 @@ describe("AI Chat Agent Services & Telemetry", () => {
     expect(INTERVAL_LABELS["4h"]).toBe("4 horas")
     expect(INTERVAL_LABELS["6h"]).toBe("6 horas")
     expect(INTERVAL_LABELS["1d"]).toBe("1 día")
+  })
+
+  it("isDeepAnalysisPrompt triggers confirmation only for market analysis prompts, not casual or definitional questions", () => {
+    expect(isDeepAnalysisPrompt("hola")).toBe(false)
+    expect(isDeepAnalysisPrompt("hola como estas")).toBe(false)
+    expect(isDeepAnalysisPrompt("gracias")).toBe(false)
+    expect(isDeepAnalysisPrompt("qué es un order block?")).toBe(false)
+    expect(isDeepAnalysisPrompt("cómo funciona el RSI?")).toBe(false)
+
+    expect(isDeepAnalysisPrompt("analiza el mercado de BTCUSDT")).toBe(true)
+    expect(isDeepAnalysisPrompt("vamos a hacer un análisis en paralelo de entradas")).toBe(true)
+    expect(isDeepAnalysisPrompt("dame un setup long o short")).toBe(true)
+    expect(isDeepAnalysisPrompt("ejecuta el enjambre multiagente")).toBe(true)
+    expect(isDeepAnalysisPrompt("Lectura rápida", { category: "Análisis Técnico" })).toBe(true)
   })
 })
 

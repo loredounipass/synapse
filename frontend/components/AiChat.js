@@ -151,6 +151,8 @@ export default function AiChat({
             messages={chat.messages}
             symbol={symbol}
             interval={interval}
+            market={market}
+            provider={chat.activeProvider || provider}
             models={chat.models}
             selectedModel={chat.selectedModel}
             isTyping={chat.isTyping}
@@ -160,6 +162,8 @@ export default function AiChat({
             isThinking={chat.isThinking}
             subagentsRunning={chat.subagentsRunning}
             geoContext={chat.geoContext || geoContext}
+            onConfirmSwarm={chat.confirmSwarm}
+            onDeclineSwarm={chat.declineSwarm}
           />
 
           {/* 4. Barra de Acciones Rápidas */}

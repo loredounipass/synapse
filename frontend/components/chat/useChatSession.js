@@ -25,6 +25,35 @@ export const INTERVAL_LABELS = {
   "1d": "1 día",
 }
 
+const DEFINITIONAL_QUESTION_RE =
+  /^(qu[eé]\s+es|c[oó]mo\s+funciona|c[oó]mo\s+se\s+(calcula|usa|lee)|what\s+is|how\s+does|explain|expl[ií]came)\b/i
+
+const EXPLICIT_SWARM_RE =
+  /\b(enjambre|swarm|subagentes?|multiagente|multitemporal|mtf|en\s+paralelo|paralelo|an[aá]lisis\s+profundo|analisis\s+profundo|deep\s+analysis|audita|auditor[ií]a|backtest(?:ing)?)\b/i
+
+const MARKET_ANALYSIS_RE =
+  /\b(anali[zs](?:a|ar|is)?|an[aá]lisis|analy[sz](?:e|is)|evalua|eval[uú]a|escenario|setup|trade|opera(?:r|ci[oó]n)?|entradas?|salidas?|stop\s*loss|take\s*profit|acumulaci[oó]n(?:es)?|order\s*blocks?|fvgs?|fair\s*value\s*gaps?|liquidez|order\s*flow|squeeze|confluencia|reporte|predicci[oó]n|pron[oó]stico|comprar\s+o\s+vender|long\s+o\s+short|qu[eé]\s+ves\s+en|c[oó]mo\s+ves\s+(?:el|la|al))\b/i
+
+/**
+ * Determina si un mensaje solicita un análisis de mercado que amerita pedir
+ * confirmación antes de activar el enjambre multiagente asimétrico.
+ */
+export function isDeepAnalysisPrompt(prompt, meta = null) {
+  const cleaned = typeof prompt === "string" ? prompt.trim() : ""
+  if (cleaned.length < 4 && !meta) return false
+
+  if (EXPLICIT_SWARM_RE.test(cleaned)) return true
+
+  // Preguntas puramente conceptuales ("qué es un order block?") no requieren enjambre
+  if (DEFINITIONAL_QUESTION_RE.test(cleaned)) return false
+
+  if (meta && typeof meta === "object" && meta.category) {
+    return true
+  }
+
+  return MARKET_ANALYSIS_RE.test(cleaned)
+}
+
 /**
  * Custom hook que centraliza toda la lógica de estado, sesiones,
  * streaming, telemetría y llamadas al backend para el agente Woody.
@@ -65,6 +94,7 @@ export function useChatSession({
   // Solo si el usuario confirma se re-envía con confirmed_swarm: true.
   const [pendingSwarmPrompt, setPendingSwarmPrompt] = useState(null)
   const [pendingSwarmMeta, setPendingSwarmMeta] = useState(null)
+  const pendingSwarmSaveRef = useRef(null)
 
   const typingRef = useRef(null)
   const abortRef = useRef(null)
@@ -420,6 +450,9 @@ export function useChatSession({
     setTypingText("")
     setStreamingThought("")
     setSubagentsRunning(false)
+    setPendingSwarmPrompt(null)
+    setPendingSwarmMeta(null)
+    pendingSwarmSaveRef.current = null
   }
 
   // Crear nueva sesión con el saludo inicial estilizado y datos actualizados
@@ -556,18 +589,19 @@ export function useChatSession({
     timeframe: interval,
   }
 
-  const sendMessage = async (customPrompt, meta = null) => {
-    const textToSend = typeof customPrompt === "string" ? customPrompt : ""
-    const trimmed = textToSend.trim()
-    if (!trimmed || loading || !chatReady || !activeSessionId) return
-
+  const executeChatStream = async (trimmed, meta = null, { confirmedSwarm = false, skipUserAppend = false } = {}) => {
     const userMsg = {
       role: "user",
       content: trimmed,
       timestamp: Date.now(),
       meta: typeof meta === "object" && meta ? meta : null,
     }
-    setMessages((prev) => [...prev, userMsg])
+    if (!skipUserAppend) {
+      setMessages((prev) => [
+        ...prev.filter((m) => m.type !== "swarm_confirmation"),
+        userMsg,
+      ])
+    }
     setLoading(true)
     // Marca el modelo de la respuesta en curso: si el usuario interrumpe el
     // stream (stopGeneration), el mensaje parcial queda etiquetado correctamente.
@@ -602,14 +636,16 @@ export function useChatSession({
 
     setStreamingThought("")
     setIsThinking(true)
-    setSubagentsRunning(true)
+    setSubagentsRunning(confirmedSwarm)
 
     try {
       // Armamos el watchdog ANTES del fetch: sin esto, un backend colgado que
       // nunca devuelve cabeceras dejaría el `await` trabado indefinidamente
       // (el reader y su resetStall solo existen una vez recibida la Response).
       resetStall()
-      await saveChatMessage(activeSessionId, userMsg)
+      if (!skipUserAppend) {
+        await saveChatMessage(activeSessionId, userMsg)
+      }
       const res = await openChatStream(
         {
           prompt: trimmed,
@@ -621,6 +657,8 @@ export function useChatSession({
           provider: activeFeed.provider,
           indicator_data: datos,
           geo_context: geoContext,
+          confirmed_swarm: confirmedSwarm,
+          skip_swarm: !confirmedSwarm,
           stream: true,
         },
         controller.signal
@@ -848,7 +886,84 @@ export function useChatSession({
       if (abortRef.current === controller) abortRef.current = null
       setLoading(false)
       setIsThinking(false)
+      setSubagentsRunning(false)
     }
+  }
+
+  const resolvePendingSwarm = async (confirmedSwarm) => {
+    if (!pendingSwarmPrompt || loading || !chatReady || !activeSessionId) return
+    const promptToRun = pendingSwarmPrompt
+    const metaToRun = pendingSwarmMeta
+    const savePromise = pendingSwarmSaveRef.current
+    pendingSwarmSaveRef.current = null
+    setPendingSwarmPrompt(null)
+    setPendingSwarmMeta(null)
+    setMessages((prev) => prev.filter((m) => m.type !== "swarm_confirmation"))
+    if (savePromise) {
+      await savePromise.catch(() => {})
+    }
+    await executeChatStream(promptToRun, metaToRun, {
+      confirmedSwarm,
+      skipUserAppend: true,
+    })
+  }
+
+  const confirmSwarm = () => resolvePendingSwarm(true)
+
+  const declineSwarm = () => resolvePendingSwarm(false)
+
+  const sendMessage = async (customPrompt, meta = null) => {
+    const textToSend = typeof customPrompt === "string" ? customPrompt : ""
+    const trimmed = textToSend.trim()
+    if (!trimmed || loading || !chatReady || !activeSessionId) return
+
+    // Permitir responder yes/no por texto cuando hay una confirmación pendiente
+    if (pendingSwarmPrompt && !meta) {
+      if (/^(s[ií]|yes|dale|confirmo|ok|ejecuta|adelante)[!.]*$/i.test(trimmed)) {
+        await confirmSwarm()
+        return
+      }
+      if (/^(no|nel|cancelar|cancela|normal|sin\s+enjambre)[!.]*$/i.test(trimmed)) {
+        await declineSwarm()
+        return
+      }
+    }
+
+    if (isDeepAnalysisPrompt(trimmed, meta)) {
+      const userMsg = {
+        role: "user",
+        content: trimmed,
+        timestamp: Date.now(),
+        meta: typeof meta === "object" && meta ? meta : null,
+      }
+      const confirmMsg = {
+        role: "assistant",
+        type: "swarm_confirmation",
+        content: "",
+        timestamp: Date.now(),
+      }
+      setMessages((prev) => [
+        ...prev.filter((m) => m.type !== "swarm_confirmation"),
+        userMsg,
+        confirmMsg,
+      ])
+      setPendingSwarmPrompt(trimmed)
+      setPendingSwarmMeta(userMsg.meta)
+      pendingSwarmSaveRef.current = saveChatMessage(activeSessionId, userMsg).catch((err) => {
+        console.error("Could not save user prompt before confirmation.", err)
+      })
+      isAutoScrollPausedRef.current = false
+      setTimeout(() => scrollChatToBottom(), 50)
+      return
+    }
+
+    pendingSwarmSaveRef.current = null
+    setPendingSwarmPrompt(null)
+    setPendingSwarmMeta(null)
+    await executeChatStream(trimmed, meta, {
+      confirmedSwarm: false,
+      skipUserAppend: false,
+    })
   }
 
   const stopGeneration = () => {
@@ -936,6 +1051,10 @@ export function useChatSession({
     deleteCurrentSession,
     clearChat: deleteCurrentSession,
     sendMessage,
+    confirmSwarm,
+    declineSwarm,
+    pendingSwarmPrompt,
+    activeProvider: activeFeed.provider,
     stopGeneration,
     handleScroll,
     geoContext,

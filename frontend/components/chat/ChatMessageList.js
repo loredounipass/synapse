@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState, useRef } from "react"
 import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
+import SwarmConfirmationCard from "./SwarmConfirmationCard"
 import { INTERVAL_LABELS } from "./useChatSession"
 
 function formatTime(timestamp) {
@@ -159,6 +160,8 @@ export default function ChatMessageList({
   messages,
   symbol,
   interval,
+  market = "crypto",
+  provider = "coinbase",
   isTyping,
   typingText,
   loading,
@@ -168,6 +171,8 @@ export default function ChatMessageList({
   models = [],
   selectedModel,
   geoContext,
+  onConfirmSwarm,
+  onDeclineSwarm,
 }) {
   const intervalLabel = INTERVAL_LABELS[interval] || interval
   const thoughtBoxRef = useRef(null)
@@ -274,6 +279,21 @@ export default function ChatMessageList({
                 </div>
               </div>
             </div>
+          )
+        }
+
+        if (msg.type === "swarm_confirmation") {
+          return (
+            <SwarmConfirmationCard
+              key={idx}
+              symbol={symbol}
+              provider={provider}
+              market={market}
+              interval={interval}
+              onConfirm={onConfirmSwarm}
+              onDecline={onDeclineSwarm}
+              disabled={loading || isTyping}
+            />
           )
         }
 
@@ -591,7 +611,7 @@ export default function ChatMessageList({
             )}
           </div>
         )
-      }), [messages, symbol, interval, intervalLabel])}
+      }), [messages, symbol, interval, intervalLabel, market, provider, loading, isTyping, onConfirmSwarm, onDeclineSwarm])}
 
       {/* Efecto de Escritura en Vivo: tipografía 100% idéntica al mensaje final
           para evitar cualquier salto de layout o temblor al completar la respuesta. */}
