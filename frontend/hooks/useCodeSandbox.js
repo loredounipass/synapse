@@ -61,7 +61,7 @@ else:
     results = run_simulation(None)
 `
 
-export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market = "crypto", provider = "coinbase" } = {}) {
+export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market = "crypto", provider = "coinbase", enabled = true } = {}) {
   const [code, setCode] = useState(DEFAULT_PYTHON_CODE)
   const [isRunning, setIsRunning] = useState(false)
   const [activeTab, setActiveTab] = useState("terminal") // "terminal" | "editor" | "metrics"
@@ -70,6 +70,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
 
   // Cargar plantillas desde el backend usando httpClient (API_BASE_URL + JWT)
   useEffect(() => {
+    if (!enabled || templates.length > 0) return
     let isMounted = true
     const loadTemplates = async () => {
       try {
@@ -83,7 +84,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     }
     loadTemplates()
     return () => { isMounted = false }
-  }, [])
+  }, [enabled, templates.length])
 
   const runCode = useCallback(async (customCode) => {
     const codeToRun = typeof customCode === "string" ? customCode : code

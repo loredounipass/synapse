@@ -10,6 +10,7 @@ import ChatSessionsDrawer from "./chat/ChatSessionsDrawer"
 import ChatLauncherButton from "./chat/ChatLauncherButton"
 import ChatSplitLayout from "./chat/ChatSplitLayout"
 import { useCodeSandbox } from "../hooks/useCodeSandbox"
+import { getStockDataProvider } from "@/services/api/tradingApi"
 
 // Clave de localStorage para recordar si el terminal estaba abierto.
 const CHAT_OPEN_KEY = "trading_terminal_open"
@@ -42,11 +43,19 @@ export default function AiChat({
   const [chatHydrated, setChatHydrated] = useState(false)
   const [isSandboxOpen, setIsSandboxOpen] = useState(false)
 
+  const resolvedSandboxProvider =
+    market === "stock"
+      ? getStockDataProvider(symbol)
+      : market === "crypto_perp"
+        ? "kraken"
+        : provider
+
   const sandbox = useCodeSandbox({
     symbol,
     interval,
     market,
-    provider,
+    provider: resolvedSandboxProvider,
+    enabled: isOpen || isSandboxOpen,
   })
 
   const sandboxStateRef = useRef(null)

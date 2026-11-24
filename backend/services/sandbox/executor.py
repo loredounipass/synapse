@@ -71,14 +71,21 @@ def execute_python_code(
             "timeout": False,
         }
 
-    # Preparar datos del DataFrame para inyección (OHLCV + indicadores alineados)
+    # Preparar datos del DataFrame para inyección (OHLCV + TODOS los indicadores alineados)
     history_data = {}
     market_meta = {}
     if context_data and isinstance(context_data, dict):
         for k in (
             "symbol", "timeframe", "interval", "market", "provider",
-            "precio", "rsi", "adx", "macdHistogram", "buyerPercent",
-            "s1", "r1", "pivot", "ema50", "ema100", "ema200",
+            "precio", "rsi", "stochK", "stochD", "rsiStoch", "rsiStochD",
+            "macdValue", "macdSignal", "macdHistogram",
+            "bbUpper", "bbMiddle", "bbLower",
+            "squeezeState", "squeezeMomentum",
+            "adx", "plusDi", "minusDi", "cci", "mfi",
+            "buyerPercent", "bidVolume", "askVolume",
+            "s1", "s2", "s3", "r1", "r2", "r3", "pivot",
+            "ema50", "ema100", "ema200",
+            "buySignals", "sellSignals", "neutralSignals",
         ):
             if context_data.get(k) is not None:
                 market_meta[k] = context_data.get(k)
@@ -94,11 +101,27 @@ def execute_python_code(
                     "high": hist.get("highs") or [],
                     "low": hist.get("lows") or [],
                     "volume": hist.get("volumes") or [],
+                    "timestamp": hist.get("times") or [],
                     "rsi": hist.get("rsi") or [],
                     "macd": hist.get("macd_hist") or hist.get("macdHistogram") or [],
+                    "macd_line": hist.get("macd") or [],
+                    "macd_signal": hist.get("macd_signal") or [],
+                    "bb_upper": hist.get("bb_upper") or [],
+                    "bb_middle": hist.get("bb_middle") or [],
+                    "bb_lower": hist.get("bb_lower") or [],
                     "ema50": hist.get("ema50") or [],
+                    "ema100": hist.get("ema100") or [],
                     "ema200": hist.get("ema200") or [],
+                    "stoch_k": hist.get("stochK") or [],
+                    "stoch_d": hist.get("stochD") or [],
+                    "rsi_stoch": hist.get("rsiStoch") or [],
+                    "cci": hist.get("cci") or [],
+                    "mfi": hist.get("mfi") or [],
                     "adx": hist.get("adx") or [],
+                    "plus_di": hist.get("plusDi") or [],
+                    "minus_di": hist.get("minusDi") or [],
+                    "squeeze_momentum": hist.get("squeezeMomentum") or [],
+                    "squeeze_state": hist.get("squeezeState") or [],
                 }
                 history_data["close"] = closes
                 for col_name, col_vals in candidate_cols.items():

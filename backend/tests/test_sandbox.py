@@ -262,3 +262,68 @@ def test_stream_emits_sandbox_action_event():
     assert sandbox_events[0]["output"]["metrics"]["edge"] == 1.5
     assert any(e.get("type") == "content" and "Listo" in e.get("chunk", "") for e in events)
 
+
+def test_executor_injects_full_indicator_columns_and_timestamp():
+    context_data = {
+        "symbol": "ETH-PERP",
+        "timeframe": "15m",
+        "market": "crypto_perp",
+        "provider": "kraken",
+        "precio": 1673.6,
+        "history": {
+            "opens": [1670.0, 1671.0],
+            "highs": [1675.0, 1680.0],
+            "lows": [1668.0, 1669.0],
+            "closes": [1672.0, 1673.6],
+            "volumes": [500.0, 750.0],
+            "times": [1732420000, 1732420900],
+            "squeezeMomentum": [-0.5, -0.8],
+            "squeezeState": ["on", "on"],
+            "bb_upper": [1685.0, 1686.0],
+            "bb_middle": [1672.0, 1673.0],
+            "bb_lower": [1659.0, 1660.0],
+            "plusDi": [18.0, 19.0],
+            "minusDi": [25.0, 26.0],
+        },
+    }
+    code = """
+for col in ("timestamp", "squeeze_momentum", "squeeze_state", "bb_upper", "plus_di", "minus_di"):
+    assert col in df.columns, f"Missing {col}"
+print(f"[RESULT] Sqz State: {list(df['squeeze_state'])[-1]}")
+print(f"[RESULT] First Ts: {list(df['timestamp'])[0]}")
+"""
+    res = execute_python_code(code=code, context_data=context_data, timeout=5.0)
+    assert res["success"] is True, res["stderr"]
+    assert res["metrics"]["sqz_state"] == "on"
+    assert res["metrics"]["first_ts"] == 1732420000
+
+
+def test_sandbox_tools_resilient_arg_parsing_and_casual_token_limit():
+    from services.chat.tools_sandbox import handle_run_sandbox_code
+    from services.chat.context import resolve_request_context
+
+    # String "false" debe interpretarse como False, y timeout inválido debe usar default 5.0
+    res, meta = handle_run_sandbox_code(
+        {"code": "print(1)", "execute": "false", "timeout": "invalid"}
+    )
+    assert res["success"] is True
+    assert res["executed"] is False
+    assert meta["sandbox_action"]["action"] == "write"
+
+    # Un prompt de backtest clasificado como 'casual' NO debe limitarse a 512 tokens
+    with patch("services.chat.context.get_trading_system_prompt", return_value="sys"), \
+         patch("services.chat.context.get_api_key", return_value="k"):
+        ctx = resolve_request_context(
+            prompt="abre el sandbox y haz un backtest de squeeze",
+            model_key="nvidia-nemotron",
+            temperature=None,
+            max_tokens=None,
+            history=None,
+            global_context=None,
+            indicator_data=None,
+            intent="casual",
+            web_search_enabled=False,
+            streaming=True,
+        )
+    assert ctx["effective_max_tokens"] > 512
+

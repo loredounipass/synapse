@@ -22,7 +22,7 @@ from services.chat.tools import run_tool_call
 logger = logging.getLogger(__name__)
 
 # Maximo de rondas de tool-calling y de continuaciones por longitud.
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 7
 MAX_CONTINUATIONS = 6
 
 

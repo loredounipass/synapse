@@ -13,6 +13,7 @@ conservando exactamente los mismos mensajes y codigos que antes.
 """
 
 import logging
+import re
 
 from services.chat.config import (
     NVIDIA_API_BASE,
@@ -136,7 +137,10 @@ def resolve_request_context(
     if temperature is None:
         temperature = float(model_config.get("temperature", DEFAULT_TEMPERATURE))
     cfg_max = int(model_config.get("max_tokens", DEFAULT_MAX_TOKENS))
-    if intent == "casual":
+    is_sandbox_prompt = bool(
+        re.search(r"\b(sandbox|backtest|python|script|simulaci[oó]n|kelly|monte\s*carlo)\b", prompt or "", re.IGNORECASE)
+    )
+    if intent == "casual" and not is_sandbox_prompt:
         effective_max_tokens = int(model_config.get("casual_max_tokens", CASUAL_MAX_TOKENS))
     else:
         effective_max_tokens = int(max_tokens) if max_tokens else cfg_max

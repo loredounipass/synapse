@@ -6,6 +6,7 @@ de probabilidades en tiempo real con inyección de datos de mercado del activo a
 
 import logging
 from flask import Blueprint, jsonify, request, g
+from common.cache import get_stock_provider
 from services.sandbox import execute_python_code, get_all_templates, get_template_by_id
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,14 @@ def run_code():
     interval = data.get("interval", "15m")
     market = data.get("market", "crypto")
     provider = data.get("provider", "coinbase")
-    timeout = float(data.get("timeout", 5.0))
+    if market == "stock":
+        provider = get_stock_provider(str(symbol).upper())
+    elif market == "crypto_perp":
+        provider = "kraken"
+    try:
+        timeout = float(data.get("timeout", 5.0))
+    except (TypeError, ValueError):
+        timeout = 5.0
     # Limitar el timeout máximo por seguridad a 10 segundos
     timeout = min(10.0, max(1.0, timeout))
 

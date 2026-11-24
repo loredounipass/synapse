@@ -17,6 +17,28 @@ def _normalize_tab(tab: Optional[str], default: str = "terminal") -> str:
     return default
 
 
+def _parse_bool(val: Any, default: bool = True) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("false", "0", "no", "off"):
+            return False
+        if low in ("true", "1", "yes", "on"):
+            return True
+    return bool(val)
+
+
+def _parse_timeout(val: Any, default: float = 5.0) -> float:
+    try:
+        parsed = float(val if val is not None else default)
+    except (TypeError, ValueError):
+        parsed = default
+    return min(10.0, max(1.0, parsed))
+
+
 def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Abre, cierra o cambia de pestaña el panel Quant Sandbox en el frontend."""
     action = str(args.get("action") or "open").strip().lower()
@@ -74,7 +96,7 @@ def handle_get_sandbox_state(sandbox_state: Optional[Dict[str, Any]]) -> Tuple[D
 def handle_list_sandbox_templates(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Lista las plantillas cuantitativas o carga una plantilla en el editor del Sandbox."""
     template_id = args.get("template_id")
-    load_into_editor = bool(args.get("load_into_editor", False))
+    load_into_editor = _parse_bool(args.get("load_into_editor"), default=False)
 
     if isinstance(template_id, str) and template_id.strip():
         tpl = get_template_by_id(template_id.strip())
@@ -123,10 +145,9 @@ def handle_run_sandbox_code(
             {"tool": "run_sandbox_code", "success": False},
         )
 
-    execute = bool(args.get("execute", True))
-    open_ui = bool(args.get("open_ui", True))
-    timeout = float(args.get("timeout", 5.0) or 5.0)
-    timeout = min(10.0, max(1.0, timeout))
+    execute = _parse_bool(args.get("execute"), default=True)
+    open_ui = _parse_bool(args.get("open_ui"), default=True)
+    timeout = _parse_timeout(args.get("timeout"), default=5.0)
 
     if not execute:
         tab = _normalize_tab(args.get("tab"), default="editor")
