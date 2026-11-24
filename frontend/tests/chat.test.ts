@@ -10,6 +10,7 @@ import {
   openChatStream,
 } from "@/services/api/chatApi"
 import { INTERVAL_LABELS, isDeepAnalysisPrompt } from "@/components/chat/useChatSession"
+import { fetchSandboxTemplates, runSandboxCode } from "@/services/api/sandboxApi"
 import * as tokenManager from "@/services/auth/tokenManager"
 
 describe("AI Chat Agent Services & Telemetry", () => {
@@ -218,6 +219,40 @@ describe("AI Chat Agent Services & Telemetry", () => {
     expect(isDeepAnalysisPrompt("dame un setup long o short")).toBe(true)
     expect(isDeepAnalysisPrompt("ejecuta el enjambre multiagente")).toBe(true)
     expect(isDeepAnalysisPrompt("Lectura rápida", { category: "Análisis Técnico" })).toBe(true)
+    expect(isDeepAnalysisPrompt("abre el sandbox y haz un backtest de RSI")).toBe(false)
+  })
+
+  it("sandboxApi calls backend API_BASE_URL with Bearer JWT (never Next.js HTML origin) and preserves execution errors", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ templates: [{ id: "kelly_criterion" }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            success: false,
+            stdout: "",
+            stderr: "SyntaxError: invalid syntax",
+            execution_time_ms: 4.2,
+            metrics: {},
+            error: "SyntaxError: invalid syntax",
+          }),
+      })
+    globalThis.fetch = fetchMock
+
+    const tplRes = await fetchSandboxTemplates()
+    expect(tplRes.templates[0].id).toBe("kelly_criterion")
+    expect(fetchMock.mock.calls[0][0]).toMatch(/^https?:\/\/.+\/sandbox\/templates$/)
+    expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer jwt-chat-token-999")
+
+    const runRes = await runSandboxCode({ code: "def bad(:", symbol: "BTCUSDT" })
+    expect(runRes.success).toBe(false)
+    expect(runRes.stderr).toContain("SyntaxError")
+    expect(fetchMock.mock.calls[1][0]).toMatch(/^https?:\/\/.+\/sandbox\/run$/)
   })
 })
 

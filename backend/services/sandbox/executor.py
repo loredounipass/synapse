@@ -71,25 +71,50 @@ def execute_python_code(
             "timeout": False,
         }
 
-    # Preparar datos del DataFrame para inyección
+    # Preparar datos del DataFrame para inyección (OHLCV + indicadores alineados)
     history_data = {}
+    market_meta = {}
     if context_data and isinstance(context_data, dict):
+        for k in (
+            "symbol", "timeframe", "interval", "market", "provider",
+            "precio", "rsi", "adx", "macdHistogram", "buyerPercent",
+            "s1", "r1", "pivot", "ema50", "ema100", "ema200",
+        ):
+            if context_data.get(k) is not None:
+                market_meta[k] = context_data.get(k)
+
         hist = context_data.get("history") or {}
         if isinstance(hist, dict):
-            history_data = {
-                "close": hist.get("closes") or hist.get("prices") or [],
-                "volume": hist.get("volumes") or [],
-                "rsi": hist.get("rsi") or [],
-                "macd": hist.get("macdHistogram") or [],
-            }
+            closes = hist.get("closes") or hist.get("prices") or []
+            n_closes = len(closes) if isinstance(closes, list) else 0
+            if n_closes > 0:
+                candidate_cols = {
+                    "close": closes,
+                    "open": hist.get("opens") or [],
+                    "high": hist.get("highs") or [],
+                    "low": hist.get("lows") or [],
+                    "volume": hist.get("volumes") or [],
+                    "rsi": hist.get("rsi") or [],
+                    "macd": hist.get("macd_hist") or hist.get("macdHistogram") or [],
+                    "ema50": hist.get("ema50") or [],
+                    "ema200": hist.get("ema200") or [],
+                    "adx": hist.get("adx") or [],
+                }
+                history_data["close"] = closes
+                for col_name, col_vals in candidate_cols.items():
+                    if col_name == "close":
+                        continue
+                    if isinstance(col_vals, list) and len(col_vals) == n_closes:
+                        history_data[col_name] = col_vals
 
-    # Script wrapper que inyecta df y ejecuta el código
+    # Script wrapper que inyecta df, MARKET_CONTEXT y ejecuta el código
     wrapper_header = """
 import sys
 import json
 
 # Inyección de DataFrame y utilidades cuantitativas
 _hist = %s
+MARKET_CONTEXT = %s
 if not _hist.get("close"):
     _hist = {"close": [100.0, 101.5, 102.0, 101.0, 103.5], "volume": [1000, 1200, 950, 1100, 1500]}
 
@@ -121,7 +146,7 @@ except Exception:
     df = None
 
 # Código del usuario
-""" % repr(history_data)
+""" % (repr(history_data), repr(market_meta))
     clean_code = textwrap.dedent(code).strip()
     full_script = wrapper_header + "\n" + clean_code
 

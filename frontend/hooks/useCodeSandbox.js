@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import { fetchSandboxTemplates, runSandboxCode } from "@/services/api/sandboxApi"
 
 const DEFAULT_PYTHON_CODE = `# Woody Agent - Algoritmo Cuantitativo de Backtesting
 import numpy as np
@@ -67,67 +68,49 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
   const [output, setOutput] = useState(null)
   const [templates, setTemplates] = useState([])
 
-  // Cargar plantillas desde el backend al montar
+  // Cargar plantillas desde el backend usando httpClient (API_BASE_URL + JWT)
   useEffect(() => {
     let isMounted = true
-    const fetchTemplates = async () => {
+    const loadTemplates = async () => {
       try {
-        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null
-        const headers = token ? { Authorization: `Bearer ${token}` } : {}
-        const res = await fetch("/api/sandbox/templates", { headers })
-        if (res.ok) {
-          const data = await res.json()
-          if (isMounted && data.templates) {
-            setTemplates(data.templates)
-          }
+        const data = await fetchSandboxTemplates()
+        if (isMounted && data?.templates) {
+          setTemplates(data.templates)
         }
       } catch (err) {
         console.warn("[useCodeSandbox] No se pudieron cargar plantillas:", err)
       }
     }
-    fetchTemplates()
+    loadTemplates()
     return () => { isMounted = false }
   }, [])
 
   const runCode = useCallback(async (customCode) => {
-    const codeToRun = customCode || code
+    const codeToRun = typeof customCode === "string" ? customCode : code
     if (!codeToRun || !codeToRun.trim()) return
 
     setIsRunning(true)
     setOutput(null)
 
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null
-      const headers = {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      }
-
-      const res = await fetch("/api/sandbox/run", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          code: codeToRun,
-          symbol,
-          interval,
-          market,
-          provider,
-          timeout: 5.0,
-        }),
+      const data = await runSandboxCode({
+        code: codeToRun,
+        symbol,
+        interval,
+        market,
+        provider,
+        timeout: 5.0,
       })
-
-      const data = await res.json()
       setOutput(data)
-      // Si la ejecución fue exitosa y hay métricas, cambiar a terminal
       setActiveTab("terminal")
     } catch (err) {
       setOutput({
         success: false,
         stdout: "",
-        stderr: err.message || "Error de red al ejecutar en el sandbox.",
+        stderr: err?.message || "Error de red al ejecutar en el sandbox.",
         execution_time_ms: 0,
         metrics: {},
-        error: String(err),
+        error: String(err?.message || err),
       })
       setActiveTab("terminal")
     } finally {
@@ -147,6 +130,25 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     setOutput(null)
   }, [])
 
+  /**
+   * Sincroniza acciones emitidas por Woody Agent vía MCP (SSE `sandbox_action`):
+   * actualiza código, salida, pestaña activa, etc. en tiempo real.
+   */
+  const applyAgentAction = useCallback((action) => {
+    if (!action || typeof action !== "object") return
+    if (typeof action.code === "string") {
+      setCode(action.code)
+    }
+    if (action.clear_output) {
+      setOutput(null)
+    } else if (action.output && typeof action.output === "object") {
+      setOutput(action.output)
+    }
+    if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
+      setActiveTab(action.tab)
+    }
+  }, [])
+
   return {
     code,
     setCode,
@@ -158,5 +160,6 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     runCode,
     loadTemplate,
     clearOutput,
+    applyAgentAction,
   }
 }

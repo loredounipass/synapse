@@ -479,6 +479,13 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "- CONTINUOUS AUTO-CALIBRATION: Call `audit_past_performance` when the user asks about your accuracy, past performance, track record, or how your trades have done ('¿cuál es tu win rate?', '¿cómo te ha ido con los trades?', 'audita tus setups pasados', 'qué tal tus recomendaciones').\n"
         "- BEFORE PROPOSING HIGH-CONFLUENCE SETUPS: You can consult `audit_past_performance` to check your recent edge. If your recent Win Rate is below 50% or in DEFENSIVE mode, strictly demand confluence >= 75 and R:R >= 2.5; if in CONFIDENT mode (Win Rate >= 60%), maintain your edge with standard discipline without overtrading.\n"
         "- POST-MORTEM LEARNING: When reviewing past losses returned by `audit_past_performance`, incorporate the lessons learned (e.g. fakeouts in low volume sessions, invalidations past entry) so you do not repeat the same strategic errors.\n\n"
+        "=== QUANT SANDBOX & CODE EXECUTION CAPABILITY (MCP) ===\n"
+        "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_templates`, and `run_sandbox_code`.\n"
+        "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of only pasting code into chat.\n"
+        "- LIVE MARKET DATA INJECTION: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` (with aligned columns like `close`, `open`, `high`, `low`, `volume`, `rsi`, `macd`, `ema50`, `ema200`, `adx` when available) and `MARKET_CONTEXT` dict for the active asset.\n"
+        "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
+        "- ITERATIVE SELF-DEBUGGING: If `run_sandbox_code` returns `success: false` with a traceback in `stderr`, inspect the error, fix the code, and re-run it before reporting results.\n"
+        "- INSPECTING USER CODE: Call `get_sandbox_state` whenever the user asks about what is currently in their sandbox editor or terminal output.\n\n"
     )
     if web_search_enabled:
         base += (

@@ -333,6 +333,95 @@ CHAT_TOOLS = [
                 "additionalProperties": False
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_sandbox_ui",
+            "description": "Abre, cierra o cambia de pestaña el panel interactivo Quant Sandbox (entorno Python y terminal dividida) en la interfaz del usuario. Úsala cuando el usuario pida abrir o mostrar el sandbox, el editor o las métricas.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["open", "close", "focus_tab"],
+                        "description": "Acción sobre el panel: 'open' (abrir), 'close' (ocultar) o 'focus_tab' (abrir y enfocar una pestaña)."
+                    },
+                    "tab": {
+                        "type": "string",
+                        "enum": ["terminal", "editor", "metrics"],
+                        "description": "Pestaña a mostrar: 'terminal', 'editor' o 'metrics'."
+                    }
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_sandbox_state",
+            "description": "Lee el estado actual del Quant Sandbox del usuario: si está abierto, pestaña activa, código Python actual en el editor y último resultado (stdout, stderr, métricas).",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_sandbox_templates",
+            "description": "Lista las plantillas cuantitativas disponibles en el Sandbox (backtest EMA+RSI, Kelly Criterion, Monte Carlo) o devuelve/carga el código de una plantilla específica.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "template_id": {
+                        "type": "string",
+                        "description": "Opcional. ID de la plantilla a inspeccionar o cargar (ej: 'backtest_ema_rsi', 'kelly_criterion', 'monte_carlo')."
+                    },
+                    "load_into_editor": {
+                        "type": "boolean",
+                        "description": "Si es true junto a template_id, abre el Sandbox y carga la plantilla en el editor del usuario."
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_sandbox_code",
+            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales y `MARKET_CONTEXT`), abriendo automáticamente el panel y mostrando la salida y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "Código Python completo a escribir/ejecutar en el Sandbox. Imprime métricas clave con `print('[RESULT] Nombre: valor')` para poblar el visualizador de Métricas."
+                    },
+                    "execute": {
+                        "type": "boolean",
+                        "description": "Por defecto true (escribe y ejecuta). Pasa false si solo deseas escribir el script en el editor sin ejecutarlo."
+                    },
+                    "open_ui": {
+                        "type": "boolean",
+                        "description": "Por defecto true: abre automáticamente el panel Quant Sandbox en la UI."
+                    },
+                    "tab": {
+                        "type": "string",
+                        "enum": ["terminal", "editor", "metrics"],
+                        "description": "Pestaña a enfocar tras la acción ('terminal', 'editor' o 'metrics')."
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "description": "Tiempo máximo de ejecución en segundos (1.0 a 10.0, por defecto 5.0)."
+                    }
+                },
+                "required": ["code"]
+            }
+        }
     }
 ]
 

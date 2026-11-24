@@ -42,7 +42,13 @@ export function isDeepAnalysisPrompt(prompt, meta = null) {
   const cleaned = typeof prompt === "string" ? prompt.trim() : ""
   if (cleaned.length < 4 && !meta) return false
 
-  if (EXPLICIT_SWARM_RE.test(cleaned)) return true
+  if (EXPLICIT_SWARM_RE.test(cleaned)) {
+    // Si pide explícitamente usar el sandbox sin pedir el enjambre, dejar pasar directo al MCP Sandbox
+    if (/\bsandbox\b/i.test(cleaned) && !/\b(enjambre|swarm|subagentes?|multiagente|en\s+paralelo|paralelo)\b/i.test(cleaned)) {
+      return false
+    }
+    return true
+  }
 
   // Preguntas puramente conceptuales ("qué es un order block?") no requieren enjambre
   if (DEFINITIONAL_QUESTION_RE.test(cleaned)) return false
@@ -50,6 +56,9 @@ export function isDeepAnalysisPrompt(prompt, meta = null) {
   if (meta && typeof meta === "object" && meta.category) {
     return true
   }
+
+  // Peticiones directas para manipular el sandbox van directo al agente sin gate de enjambre
+  if (/\bsandbox\b/i.test(cleaned)) return false
 
   return MARKET_ANALYSIS_RE.test(cleaned)
 }
@@ -67,6 +76,8 @@ export function useChatSession({
   onAnalysisChange,
   isOpen,
   geoContext,
+  sandboxStateRef,
+  onSandboxAction,
 }) {
   const [sessions, setSessions] = useState([])
   const [activeSessionId, setActiveSessionId] = useState(null)
@@ -655,6 +666,7 @@ export function useChatSession({
           provider: activeFeed.provider,
           indicator_data: datos,
           geo_context: geoContext,
+          sandbox_state: sandboxStateRef?.current || null,
           confirmed_swarm: confirmedSwarm,
           skip_swarm: !confirmedSwarm,
           stream: true,
@@ -774,6 +786,8 @@ export function useChatSession({
               accumulatedContent += parsed.chunk
             } else if (parsed.type === "tool") {
               memoryMeta.push(parsed)
+            } else if (parsed.type === "sandbox_action") {
+              onSandboxAction?.(parsed)
             } else if (parsed.type === "session_renamed") {
               setSessions((prev) => prev.map((session) =>
                 session.id === parsed.session_id

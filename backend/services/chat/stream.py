@@ -75,6 +75,7 @@ def nvidia_chat_stream(
     current_session_id: str | None = None,
     web_search_enabled: bool = False,
     geo_context: dict | None = None,
+    sandbox_state: dict | None = None,
 ):
     """Generates real-time SSE events for model reasoning (thoughts) and response content."""
     try:
@@ -325,6 +326,17 @@ def nvidia_chat_stream(
                         "type": "thought",
                         "chunk": f"\n[Verificando el feed de mercado seleccionado mediante MCP: {provider}]\n",
                     }
+                elif fn_name == "control_sandbox_ui":
+                    act = args.get("action", "open")
+                    yield {"type": "thought", "chunk": f"\n[🖥️ Controlando interfaz Quant Sandbox ({act})]\n"}
+                elif fn_name == "get_sandbox_state":
+                    yield {"type": "thought", "chunk": "\n[🔎 Inspeccionando código y terminal actual del Quant Sandbox]\n"}
+                elif fn_name == "list_sandbox_templates":
+                    yield {"type": "thought", "chunk": "\n[📚 Consultando plantillas cuantitativas del Quant Sandbox]\n"}
+                elif fn_name == "run_sandbox_code":
+                    exec_flag = args.get("execute", True)
+                    msg_txt = "Escribiendo y ejecutando script Python en el Quant Sandbox" if exec_flag else "Escribiendo script Python en el editor del Quant Sandbox"
+                    yield {"type": "thought", "chunk": f"\n[⚡ {msg_txt}...]\n"}
                 else:
                     yield {"type": "thought", "chunk": f"\n[Accediendo a memoria MCP: '{query}']\n"}
 
@@ -332,6 +344,7 @@ def nvidia_chat_stream(
                     fn_name, args,
                     prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
                     indicator_data=indicator_data,
+                    sandbox_state=sandbox_state,
                 )
                 tools_used.append(meta)
 
@@ -404,6 +417,20 @@ def nvidia_chat_stream(
                         "provider": result.get("provider"),
                         "symbol": result.get("symbol"),
                         "available": result.get("available"),
+                    }
+                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "run_sandbox_code"):
+                    if meta.get("sandbox_action"):
+                        yield {
+                            "type": "sandbox_action",
+                            **meta["sandbox_action"],
+                        }
+                    yield {
+                        "type": "tool",
+                        "tool": fn_name,
+                        "name": fn_name,
+                        "success": result.get("success", True),
+                        "execution_time_ms": meta.get("execution_time_ms"),
+                        "metrics_count": meta.get("metrics_count"),
                     }
                 else:
                     yield {

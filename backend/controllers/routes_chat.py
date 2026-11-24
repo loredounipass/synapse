@@ -152,6 +152,7 @@ def chat_endpoint():
     temperature = data.get('temperature')  # None -> usa el default por modelo
     web_search_enabled = state['web_search_enabled']
     geo_context = data.get('geo_context') if isinstance(data.get('geo_context'), dict) else None
+    sandbox_state = data.get('sandbox_state') if isinstance(data.get('sandbox_state'), dict) else None
 
     # ── Intent classification: decide if we need market data ──
     intent = classify_intent(prompt)
@@ -256,6 +257,7 @@ def chat_endpoint():
                     current_session_id=current_session_id,
                     web_search_enabled=web_search_enabled,
                     geo_context=geo_context,
+                    sandbox_state=sandbox_state,
                 ):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as e:
@@ -285,6 +287,7 @@ def chat_endpoint():
             current_session_id=current_session_id,
             web_search_enabled=web_search_enabled,
             geo_context=geo_context,
+            sandbox_state=sandbox_state,
         )
         return jsonify({
             'response': response,
@@ -310,6 +313,7 @@ def chat_endpoint():
                     current_session_id=current_session_id,
                     web_search_enabled=web_search_enabled,
                     geo_context=geo_context,
+                    sandbox_state=sandbox_state,
                 )
                 return jsonify({
                     'response': response,

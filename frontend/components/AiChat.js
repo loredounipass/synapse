@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useChatSession } from "./chat/useChatSession"
 import ChatHeader from "./chat/ChatHeader"
 import ChatMessageList from "./chat/ChatMessageList"
@@ -49,6 +49,22 @@ export default function AiChat({
     provider,
   })
 
+  const sandboxStateRef = useRef(null)
+  sandboxStateRef.current = {
+    is_open: isSandboxOpen,
+    active_tab: sandbox.activeTab,
+    code: sandbox.code,
+    last_output: sandbox.output,
+  }
+
+  const handleAgentSandboxAction = (action) => {
+    if (!action || typeof action !== "object") return
+    if (typeof action.open_sandbox === "boolean") {
+      setIsSandboxOpen(action.open_sandbox)
+    }
+    sandbox.applyAgentAction(action)
+  }
+
   useEffect(() => {
     try {
       if (localStorage.getItem(CHAT_OPEN_KEY) === "true") setIsOpen(true)
@@ -80,6 +96,8 @@ export default function AiChat({
     onAnalysisChange,
     isOpen,
     geoContext,
+    sandboxStateRef,
+    onSandboxAction: handleAgentSandboxAction,
   })
 
   // Si el terminal está minimizado, mostrar solo el botón lanzador flotante

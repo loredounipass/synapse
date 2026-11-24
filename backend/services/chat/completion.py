@@ -35,6 +35,7 @@ def nvidia_chat(
     current_session_id: str | None = None,
     web_search_enabled: bool = False,
     geo_context: dict | None = None,
+    sandbox_state: dict | None = None,
 ) -> tuple[str, list]:
     """Call the NVIDIA API with MCP-style tool calling support for memory recall.
     Returns (response_text, tools_used). Raises NvidiaChatError on failure."""
@@ -113,6 +114,7 @@ def nvidia_chat(
                     fn_name, args,
                     prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
                     indicator_data=indicator_data,
+                    sandbox_state=sandbox_state,
                 )
                 tools_used.append(meta)
                 messages.append({

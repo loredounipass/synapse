@@ -128,3 +128,137 @@ class TestSandboxRoutes:
         assert "templates" in data
         assert len(data["templates"]) >= 3
 
+
+def test_execute_python_code_injects_ohlcv_and_market_context():
+    context_data = {
+        "symbol": "ETHUSDT",
+        "timeframe": "1h",
+        "market": "crypto",
+        "provider": "binance",
+        "precio": 3250.0,
+        "history": {
+            "opens": [3100.0, 3150.0, 3200.0],
+            "highs": [3180.0, 3220.0, 3270.0],
+            "lows": [3090.0, 3140.0, 3190.0],
+            "closes": [3150.0, 3200.0, 3250.0],
+            "volumes": [100.0, 150.0, 200.0],
+            "rsi": [52.0, 58.0, 64.0],
+            "macd_hist": [1.0, 2.0, 3.0],
+            "ema50": [3050.0, 3060.0],  # mismatch length must be safely ignored
+        },
+    }
+    code = """
+assert "open" in df.columns and "high" in df.columns and "low" in df.columns
+assert "ema50" not in df.columns
+print(f"[RESULT] Market Symbol: {MARKET_CONTEXT['symbol']}")
+print(f"[RESULT] Last Close: {df['close'][-1] if hasattr(df['close'], '__getitem__') else df['close'].iloc[-1]}")
+"""
+    res = execute_python_code(code=code, context_data=context_data, timeout=5.0)
+    assert res["success"] is True, res["stderr"]
+    assert res["metrics"]["market_symbol"] == "ETHUSDT"
+    assert res["metrics"]["last_close"] == 3250.0
+
+
+def test_mcp_sandbox_tools_dispatch():
+    from services.chat.tools import run_tool_call
+    from services.chat.config import CHAT_TOOLS
+
+    tool_names = {t["function"]["name"] for t in CHAT_TOOLS}
+    assert {"control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "run_sandbox_code"} <= tool_names
+
+    # 1. control_sandbox_ui
+    res_ui, meta_ui = run_tool_call(
+        "control_sandbox_ui",
+        {"action": "open", "tab": "metrics"},
+        prompt="abre el sandbox",
+        owner_id="u1",
+        current_session_id="s1",
+    )
+    assert res_ui["success"] is True
+    assert meta_ui["sandbox_action"]["open_sandbox"] is True
+    assert meta_ui["sandbox_action"]["tab"] == "metrics"
+
+    # 2. get_sandbox_state
+    res_state, _ = run_tool_call(
+        "get_sandbox_state",
+        {},
+        prompt="lee el sandbox",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state={"is_open": True, "active_tab": "editor", "code": "print(42)"},
+    )
+    assert res_state["is_open"] is True
+    assert res_state["code"] == "print(42)"
+
+    # 3. list_sandbox_templates with load_into_editor
+    res_tpl, meta_tpl = run_tool_call(
+        "list_sandbox_templates",
+        {"template_id": "kelly_criterion", "load_into_editor": True},
+        prompt="carga kelly",
+        owner_id="u1",
+        current_session_id="s1",
+    )
+    assert res_tpl["success"] is True
+    assert meta_tpl["sandbox_action"]["open_sandbox"] is True
+    assert "calculate_kelly" in meta_tpl["sandbox_action"]["code"]
+
+    # 4. run_sandbox_code execute=True
+    res_run, meta_run = run_tool_call(
+        "run_sandbox_code",
+        {"code": "print('[RESULT] Score: 99.5')", "execute": True},
+        prompt="corre script",
+        owner_id="u1",
+        current_session_id="s1",
+        indicator_data={
+            "symbol": "BTCUSDT",
+            "timeframe": "15m",
+            "market": "crypto",
+            "provider": "coinbase",
+            "precio": 90000.0,
+            "history": {"closes": [89000.0, 90000.0]},
+        },
+    )
+    assert res_run["success"] is True
+    assert res_run["metrics"]["score"] == 99.5
+    assert meta_run["sandbox_action"]["open_sandbox"] is True
+    assert meta_run["sandbox_action"]["output"]["metrics"]["score"] == 99.5
+
+
+def test_stream_emits_sandbox_action_event():
+    import json
+    from unittest.mock import MagicMock
+    from services.chat.stream import nvidia_chat_stream
+
+    # Simula ronda 1: tool_call run_sandbox_code; ronda 2: respuesta final
+    r1_chunks = [
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_sb","function":{"name":"run_sandbox_code","arguments":"{\\"code\\": \\"print(\\\\\\"[RESULT] Edge: 1.5\\\\\\")\\"}"}}]},"finish_reason":"tool_calls"}]}\n',
+    ]
+    r2_chunks = [
+        b'data: {"choices":[{"delta":{"content":"Listo, ejecutado."},"finish_reason":"stop"}]}\n',
+    ]
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+        def __iter__(self):
+            return self._lines
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    with patch("services.chat.context.get_api_key", return_value="test-key"), \
+         patch("services.chat.stream.urlopen", side_effect=[_FakeResp(r1_chunks), _FakeResp(r2_chunks)]):
+        events = list(nvidia_chat_stream(
+            prompt="abre el sandbox y calcula edge",
+            intent="casual",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    sandbox_events = [e for e in events if e.get("type") == "sandbox_action"]
+    assert len(sandbox_events) == 1
+    assert sandbox_events[0]["open_sandbox"] is True
+    assert sandbox_events[0]["output"]["metrics"]["edge"] == 1.5
+    assert any(e.get("type") == "content" and "Listo" in e.get("chunk", "") for e in events)
+

@@ -18,6 +18,12 @@ from services.chat.tools_setups import (
     handle_delete_trading_setup,
     handle_audit_past_performance,
 )
+from services.chat.tools_sandbox import (
+    handle_control_sandbox_ui,
+    handle_get_sandbox_state,
+    handle_list_sandbox_templates,
+    handle_run_sandbox_code,
+)
 from common.cache import get_stock_provider
 from database import chat_store
 
@@ -86,7 +92,7 @@ def _resolve_feed_snapshot(data):
 
 
 def run_tool_call(
-    fn_name, args, *, prompt, owner_id, current_session_id, indicator_data=None
+    fn_name, args, *, prompt, owner_id, current_session_id, indicator_data=None, sandbox_state=None
 ):
     """Ejecuta una tool-call del modelo. Devuelve (resultado_para_el_modelo, meta_de_telemetria)."""
     args = args if isinstance(args, dict) else {}
@@ -194,6 +200,16 @@ def run_tool_call(
         result, meta = handle_delete_trading_setup(args, owner_id=owner_id)
     elif fn_name == "audit_past_performance":
         result, meta = handle_audit_past_performance(args, owner_id=owner_id)
+    elif fn_name == "control_sandbox_ui":
+        result, meta = handle_control_sandbox_ui(args)
+    elif fn_name == "get_sandbox_state":
+        result, meta = handle_get_sandbox_state(sandbox_state)
+    elif fn_name == "list_sandbox_templates":
+        result, meta = handle_list_sandbox_templates(args)
+    elif fn_name == "run_sandbox_code":
+        data = indicator_data if isinstance(indicator_data, dict) else {}
+        resolved_data, _, _ = _resolve_feed_snapshot(data)
+        result, meta = handle_run_sandbox_code(args, context_data=resolved_data)
     elif fn_name == "web_search":
         query = args.get("query", prompt)
         result = web_search(

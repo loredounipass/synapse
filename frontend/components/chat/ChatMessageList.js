@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin, Terminal } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
 import SwarmConfirmationCard from "./SwarmConfirmationCard"
@@ -308,6 +308,9 @@ export default function ChatMessageList({
               const pages = tools.filter((m) => m.tool === "fetch_web_page" || m.name === "fetch_web_page")
               const setups = tools.filter((m) => (m.tool === "create_trading_setup" || m.name === "create_trading_setup") && m.setup)
               const mtfTool = tools.find((m) => m.tool === "mtf_analysis" || m.name === "mtf_analysis")
+              const sandboxTools = tools.filter((m) =>
+                ["control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "run_sandbox_code"].includes(m.tool || m.name)
+              )
               const seen = new Set()
               const sources = []
               web.forEach((w) =>
@@ -339,6 +342,31 @@ export default function ChatMessageList({
                           </span>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {sandboxTools.length > 0 && (
+                    <div className="mb-2.5 flex flex-wrap gap-2">
+                      {sandboxTools.map((sb, sbIdx) => {
+                        const toolName = sb.tool || sb.name
+                        const label =
+                          toolName === "run_sandbox_code"
+                            ? `MCP Sandbox: Ejecutó script Python${sb.execution_time_ms ? ` (${sb.execution_time_ms}ms)` : ""}`
+                            : toolName === "control_sandbox_ui"
+                              ? "MCP Sandbox: Actualizó panel UI"
+                              : toolName === "list_sandbox_templates"
+                                ? "MCP Sandbox: Consultó plantillas"
+                                : "MCP Sandbox: Inspeccionó estado"
+                        return (
+                          <div
+                            key={sbIdx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10.5px] font-mono shadow-[0_0_8px_rgba(16,185,129,0.1)]"
+                          >
+                            <Terminal className="w-3.5 h-3.5 text-[#00f5c4]" />
+                            <span>{label}</span>
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
 
