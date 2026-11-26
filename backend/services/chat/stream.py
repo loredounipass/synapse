@@ -18,11 +18,12 @@ from urllib.request import Request, urlopen
 from services.chat.config import NvidiaChatError
 from services.chat.context import resolve_request_context
 from services.chat.tools import run_tool_call
+from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
 logger = logging.getLogger(__name__)
 
 # Maximo de rondas de tool-calling y de continuaciones por longitud.
-MAX_TOOL_ROUNDS = 7
+MAX_TOOL_ROUNDS = 10
 MAX_CONTINUATIONS = 6
 
 
@@ -78,11 +79,12 @@ def nvidia_chat_stream(
     sandbox_state: dict | None = None,
 ):
     """Generates real-time SSE events for model reasoning (thoughts) and response content."""
+    live_sandbox_state = dict(sandbox_state) if isinstance(sandbox_state, dict) else {}
     try:
         ctx = resolve_request_context(
             prompt, model_key, temperature, max_tokens, history,
             global_context, indicator_data, intent, web_search_enabled, streaming=True,
-            geo_context=geo_context,
+            geo_context=geo_context, owner_id=owner_id, sandbox_state=live_sandbox_state,
         )
     except NvidiaChatError as e:
         yield {"type": "error", "error": str(e), "error_code": e.code}
@@ -142,12 +144,22 @@ def nvidia_chat_stream(
                 tools_used.append(mtf_event)
                 yield mtf_event
 
+            swarm_err = indicator_data.get("swarm_error")
+            if swarm_err:
+                yield {"type": "thought", "chunk": f"[⚠️ Enjambre Asimétrico reportó error: {swarm_err}. Continuando con análisis directo de Woody Prime]\n"}
+
             swarm_syn = indicator_data.get("swarm_synthesis")
             if isinstance(swarm_syn, dict) and swarm_syn:
                 tf_reps = swarm_syn.get("timeframe_reports") or {}
                 web_rep = swarm_syn.get("web_report") or {}
+                manifest = swarm_syn.get("handoff_manifest") or {}
+                comp_list = manifest.get("specialists_completed") or list(tf_reps.keys())
+                fail_list = manifest.get("specialists_failed") or []
+                web_ok = manifest.get("web_completed", bool(isinstance(web_rep, dict) and web_rep.get("queries_executed")))
+                web_cnt = manifest.get("web_findings_count", len(web_rep.get("findings", [])) if isinstance(web_rep, dict) else 0)
+
                 swarm_thought = (
-                    f"[🐝 Enjambre Asimétrico Woody Prime: {len(tf_reps)} especialistas MTF completados "
+                    f"[🐝 Enjambre Asimétrico Woody Prime: {len(comp_list)} especialistas MTF completados "
                     f"→ Acción={swarm_syn.get('recommended_action', 'WAIT')} ({swarm_syn.get('final_confluence', 0.0):+.1f}%)]\n"
                 )
                 if isinstance(web_rep, dict) and web_rep.get("queries_executed"):
@@ -155,18 +167,39 @@ def nvidia_chat_stream(
                         f"[🌐 Agente Web Asimétrico: {len(web_rep.get('queries_executed', []))} búsquedas tras hipótesis "
                         f"→ Sentimiento={web_rep.get('sentiment_bias', 'NEUTRAL')}]\n"
                     )
+                swarm_thought += (
+                    f"[📥 Handoff Verificado → Prime ({swarm_syn.get('orchestrator_model', model_key)}): "
+                    f"{len(comp_list)}/{len(tf_reps) or 5} especialistas"
+                    f"{f', {len(fail_list)} fallidos' if fail_list else ''} | "
+                    f"Web: {'OK (' + str(web_cnt) + ' hallazgos)' if web_ok else 'Omitido/Sin datos'}]\n"
+                )
                 yield {"type": "thought", "chunk": swarm_thought}
+
                 swarm_event = {
                     "type": "tool",
                     "tool": "woody_swarm",
                     "name": "woody_swarm",
                     "specialists_count": len(tf_reps),
+                    "specialists_completed": comp_list,
+                    "specialists_failed": fail_list,
                     "recommended_action": swarm_syn.get("recommended_action"),
                     "final_confluence": swarm_syn.get("final_confluence"),
                     "web_sentiment": web_rep.get("sentiment_bias") if isinstance(web_rep, dict) else None,
+                    "web_completed": web_ok,
+                    "web_findings_count": web_cnt,
+                    "models_used": manifest.get("models_used", {}),
                 }
                 tools_used.append(swarm_event)
                 yield swarm_event
+                yield {
+                    "type": "swarm_handoff",
+                    "specialists_completed": comp_list,
+                    "specialists_failed": fail_list,
+                    "web_completed": web_ok,
+                    "web_findings_count": web_cnt,
+                    "prime_model": swarm_syn.get("orchestrator_model", model_key),
+                    "models_used": manifest.get("models_used", {}),
+                }
 
         for round_index in range(MAX_TOOL_ROUNDS):
             tool_choice = "auto"
@@ -230,6 +263,7 @@ def nvidia_chat_stream(
             # Sin tool_calls => la respuesta final fue streamiada en esta ronda.
             if not tool_calls_acc:
                 if round_index == 0 and required_initial_tool:
+                    yield {"type": "agent_status", "agent": "prime", "status": "error"}
                     yield {
                         "type": "error",
                         "error": (
@@ -361,10 +395,16 @@ def nvidia_chat_stream(
                     yield {"type": "thought", "chunk": "\n[🔎 Inspeccionando código y terminal actual del Quant Sandbox]\n"}
                 elif fn_name == "list_sandbox_templates":
                     yield {"type": "thought", "chunk": "\n[📚 Consultando plantillas cuantitativas del Quant Sandbox]\n"}
+                elif fn_name == "list_sandbox_libraries":
+                    yield {"type": "thought", "chunk": "\n[📦 Abriendo menú de librerías científicas y de backtesting del Quant Sandbox]\n"}
                 elif fn_name == "run_sandbox_code":
                     exec_flag = args.get("execute", True)
                     msg_txt = "Escribiendo y ejecutando script Python en el Quant Sandbox" if exec_flag else "Escribiendo script Python en el editor del Quant Sandbox"
                     yield {"type": "thought", "chunk": f"\n[⚡ {msg_txt}...]\n"}
+                elif fn_name == "get_user_setup_parameters":
+                    yield {"type": "thought", "chunk": "\n[🎛️ Consultando tu perfil y parámetros activos de setup]\n"}
+                elif fn_name == "update_user_setup_parameters":
+                    yield {"type": "thought", "chunk": "\n[⚙️ Actualizando tus parámetros y toggles de indicadores de setup en la base de datos]\n"}
                 else:
                     yield {"type": "thought", "chunk": f"\n[Accediendo a memoria MCP: '{query}']\n"}
 
@@ -375,8 +415,11 @@ def nvidia_chat_stream(
                     fn_name, args,
                     prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
                     indicator_data=indicator_data,
-                    sandbox_state=sandbox_state,
+                    sandbox_state=live_sandbox_state,
                 )
+                if isinstance(meta, dict) and meta.get("sandbox_action"):
+                    merge_sandbox_state_from_action(live_sandbox_state, meta["sandbox_action"])
+                updated_setup_profile = meta.pop("profile", None) if isinstance(meta, dict) else None
                 tools_used.append(meta)
 
                 if fn_name in ("web_search", "fetch_web_page"):
@@ -453,7 +496,7 @@ def nvidia_chat_stream(
                         "symbol": result.get("symbol"),
                         "available": result.get("available"),
                     }
-                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "run_sandbox_code"):
+                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "run_sandbox_code"):
                     if meta.get("sandbox_action"):
                         yield {
                             "type": "sandbox_action",
@@ -466,6 +509,40 @@ def nvidia_chat_stream(
                         "success": result.get("success", True),
                         "execution_time_ms": meta.get("execution_time_ms"),
                         "metrics_count": meta.get("metrics_count"),
+                        "installed_count": meta.get("installed_count"),
+                        "total_count": meta.get("total_count"),
+                    }
+                elif fn_name == "get_user_setup_parameters":
+                    yield {
+                        "type": "tool",
+                        "tool": "get_user_setup_parameters",
+                        "name": "get_user_setup_parameters",
+                        "preset_name": result.get("preset_name"),
+                        "active_count": result.get("active_count"),
+                        "total_count": result.get("total_count"),
+                    }
+                elif fn_name == "update_user_setup_parameters":
+                    if updated_setup_profile:
+                        yield {
+                            "type": "setup_params_updated",
+                            "profile": updated_setup_profile,
+                        }
+                    yield {
+                        "type": "tool",
+                        "tool": "update_user_setup_parameters",
+                        "name": "update_user_setup_parameters",
+                        "success": result.get("success"),
+                        "preset_name": result.get("preset_name"),
+                        "active_count": result.get("active_count"),
+                        "total_count": result.get("total_count"),
+                    }
+                elif fn_name == "audit_past_performance":
+                    yield {
+                        "type": "tool",
+                        "tool": "audit_past_performance",
+                        "name": "audit_past_performance",
+                        "total_setups": meta.get("total_setups"),
+                        "win_rate": meta.get("win_rate"),
                     }
                 else:
                     yield {

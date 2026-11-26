@@ -10,7 +10,12 @@ import {
   openChatStream,
 } from "@/services/api/chatApi"
 import { INTERVAL_LABELS, isDeepAnalysisPrompt } from "@/components/chat/useChatSession"
-import { fetchSandboxTemplates, runSandboxCode } from "@/services/api/sandboxApi"
+import { fetchSandboxTemplates, fetchSandboxLibraries, runSandboxCode } from "@/services/api/sandboxApi"
+import {
+  fetchSetupParameters,
+  saveSetupParameters,
+  resetSetupParameters,
+} from "@/services/api/setupParametersApi"
 import * as tokenManager from "@/services/auth/tokenManager"
 
 describe("AI Chat Agent Services & Telemetry", () => {
@@ -253,6 +258,91 @@ describe("AI Chat Agent Services & Telemetry", () => {
     expect(runRes.success).toBe(false)
     expect(runRes.stderr).toContain("SyntaxError")
     expect(fetchMock.mock.calls[1][0]).toMatch(/^https?:\/\/.+\/sandbox\/run$/)
+  })
+
+  it("setupParametersApi calls /setups/parameters with JWT Bearer token", async () => {
+    const mockProfile = {
+      preset_name: "Custom",
+      active_count: 14,
+      total_count: 19,
+      global_rules: { min_rr_ratio: 2.5 },
+      indicators_config: { rsi: { enabled: true, oversold: 30, overbought: 70 } },
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(mockProfile),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ...mockProfile, active_count: 13 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(mockProfile),
+      })
+    globalThis.fetch = fetchMock
+
+    const got = await fetchSetupParameters()
+    expect(got.total_count).toBe(19)
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/setups\/parameters$/)
+    expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer jwt-chat-token-999")
+
+    const saved = await saveSetupParameters({ global_rules: { min_rr_ratio: 3.0 } })
+    expect(saved.active_count).toBe(13)
+    expect(fetchMock.mock.calls[1][1].method).toBe("PATCH")
+    expect(fetchMock.mock.calls[1][1].headers["Content-Type"]).toBe("application/json")
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ global_rules: { min_rr_ratio: 3.0 } })
+
+    const reset = await resetSetupParameters()
+    expect(reset.preset_name).toBe("Custom")
+    expect(fetchMock.mock.calls[2][0]).toMatch(/\/setups\/parameters\/reset$/)
+    expect(fetchMock.mock.calls[2][1].method).toBe("POST")
+    expect(fetchMock.mock.calls[2][1].headers["Content-Type"]).toBe("application/json")
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({})
+  })
+
+  it("updateChatPreferences persists per-agent swarm models via PATCH /chat/preferences", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          selected_model: "nvidia-nemotron",
+          agent_models: { "1d": "nvidia-nemotron-bolt", prime: "nvidia-nemotron-super-vl" },
+        }),
+    })
+    globalThis.fetch = fetchMock
+
+    const res = await updateChatPreferences({
+      agent_models: { "1d": "nvidia-nemotron-bolt", prime: "nvidia-nemotron-super-vl" },
+    })
+    expect(res.agent_models["1d"]).toBe("nvidia-nemotron-bolt")
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toContain("/chat/preferences")
+    expect(init.method).toBe("PATCH")
+    expect(JSON.parse(init.body).agent_models.prime).toBe("nvidia-nemotron-super-vl")
+  })
+
+  it("fetchSandboxLibraries calls GET /sandbox/libraries with Bearer JWT", async () => {
+    const mockCatalog = {
+      libraries: [{ id: "scipy", name: "SciPy", installed: true }],
+      summary: { total_count: 1, installed_count: 1 },
+    }
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(mockCatalog),
+    })
+    globalThis.fetch = fetchMock
+
+    const res = await fetchSandboxLibraries()
+    expect(res.libraries[0].id).toBe("scipy")
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/sandbox\/libraries$/)
+    expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer jwt-chat-token-999")
   })
 })
 

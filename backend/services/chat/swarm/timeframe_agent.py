@@ -1,48 +1,46 @@
 """Agente Especialista por Temporalidad (Timeframe Specialist Agent).
 
-Auditoría cuantitativa exhaustiva sobre TODOS los 19 indicadores y conceptos técnicos del sistema:
+Auditoría cuantitativa exhaustiva sobre los 19 indicadores reales de Synapse
+calibrados dinámicamente según la política configurada por el usuario:
 
- 1. EMA 9  — Media Móvil Exponencial rápida (scalping/microestructura)
- 2. EMA 21 — Media Móvil Exponencial de corto plazo
- 3. EMA 50 — Media Móvil Exponencial de medio plazo
- 4. EMA 100 — Media Móvil Exponencial institucional intermedia
- 5. EMA 200 — Media Móvil Exponencial de largo plazo (macro)
- 6. RSI (14) — Relative Strength Index
- 7. Stochastic RSI (stochK, stochD) — Cruces de momentum estocástico
- 8. MACD (macdValue/Line, macdSignal, macdHistogram) — Convergencia/Divergencia
- 9. Bandas de Bollinger (bbUpper, bbMiddle, bbLower) — Volatilidad y posición %B
-10. Squeeze Momentum (squeezeState, squeezeMomentum) — Compresión TTM
-11. ADX — Fuerza de Tendencia
-12. +DI / -DI — Movimiento Direccional (plusDi, minusDi)
-13. CCI — Commodity Channel Index (impulsos y sobrecompra/sobreventa)
-14. MFI — Money Flow Index (volumen ponderado)
-15. Presión de Volumen Real (buyerPercent, sellerPercent, bidVolume, askVolume)
-16. Order Flow y CVD (orderFlow: netDelta, delta, buy_volume, sell_volume)
-17. Smart Money: Order Blocks (orderBlocks — bloques alcistas y bajistas activos)
-18. Smart Money: Fair Value Gaps (fairValueGaps — desbalances y llenado)
-19. Smart Money: Liquidity Swings (liquiditySwings — piscinas buy-side/sell-side)
-
-Indicadores contextuales adicionales leídos:
-- Pivot Points (pivot, s1, s2, s3, r1, r2, r3)
-- Volumen 24h y por vela (volumen, volCandle, volCandleBase)
-- Señales algorítmicas (buySignals, sellSignals, neutralSignals)
-- rsiStoch / rsiStochD (Stochastic RSI adicional del builder)
+ 1. RSI (14) — Relative Strength Index
+ 2. Stochastic Oscillator (stochK, stochD) — Momentum estocástico clásico
+ 3. Stochastic RSI (rsiStoch, rsiStochD) — Sensibilidad estocástica sobre RSI
+ 4. MACD (macdValue, macdSignal, macdHistogram) — Convergencia/Divergencia
+ 5. CCI (20) — Commodity Channel Index
+ 6. MFI (14) — Money Flow Index ponderado por volumen
+ 7. ADX (14) — Fuerza de Tendencia
+ 8. Movimiento Direccional (+DI / -DI) — Dominancia alcista/bajista
+ 9. Squeeze Momentum (squeezeState, squeezeMomentum) — Compresión TTM
+10. Bandas de Bollinger (bbUpper, bbMiddle, bbLower) — Volatilidad y %B
+11. Medias Móviles (ema50, ema100, ema200) — Alineación estructural
+12. Volumen por Vela & 24H (volCandle, volCandleBase, volumen)
+13. Liquidity Bubble Map L2 (buyerPercent, bidVolume, askVolume, spread)
+14. Order Flow y CVD (orderFlow: delta, deltaPercent, buyVolume, sellVolume)
+15. Smart Money: Order Blocks (orderBlocks)
+16. Smart Money: Fair Value Gaps (fairValueGaps)
+17. Smart Money: Liquidity Swings (liquiditySwings)
+18. VPVR (vpvr: poc, vah, val) — Volume Profile Visible Range
+19. Pivot Points (pivot, s1-s3, r1-r3) — Soportes y resistencias dinámicas
 """
 
+import json
 import logging
 from typing import Any, Callable, Dict, Optional
+from services.chat.config import DEFAULT_AGENT_MODELS
+from services.chat.swarm.llm_runner import run_agent_llm_step
 from services.chat.swarm.protocols import TimeframeReport
 
 logger = logging.getLogger(__name__)
 
-# Asignación de modelos optimizados por temporalidad para balancear carga
+# Mapeo por defecto derivado del catálogo central (sobrescribible por usuario desde el cliente)
 TIMEFRAME_MODEL_ROUTING = {
-    "1m": "nvidia-nemotron-bolt",       # Ultrarrápido, no razonador para microestructura
-    "5m": "nvidia-nemotron",            # Rápido con razonamiento ligero (30B)
-    "15m": "nvidia-nemotron",           # Táctico intradía (30B)
-    "1h": "nvidia-nemotron-super-vl",   # Razonador intermedio 120B para niveles de rango
-    "4h": "nvidia-nemotron-super-vl",   # Swing institucional 120B
-    "1d": "nvidia-nemotron-ultra",      # Máxima capacidad 550B para contexto secular
+    "1m": DEFAULT_AGENT_MODELS["1m"],
+    "5m": DEFAULT_AGENT_MODELS["15m"],
+    "15m": DEFAULT_AGENT_MODELS["15m"],
+    "1h": DEFAULT_AGENT_MODELS["1h"],
+    "4h": DEFAULT_AGENT_MODELS["4h"],
+    "1d": DEFAULT_AGENT_MODELS["1d"],
 }
 
 # Pesos de importancia según jerarquía temporal
@@ -66,18 +64,35 @@ def _safe_float(val):
         return None
 
 
-def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Evalúa exhaustivamente los 19 indicadores cuantitativos y emite matriz estructurada."""
+def evaluate_timeframe_indicators(
+    data: Dict[str, Any],
+    setup_policy: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Evalúa los indicadores cuantitativos de Synapse respetando el perfil del usuario."""
+    active_map = (
+        {
+            item["id"]: (item.get("parameters") or {})
+            for item in (setup_policy.get("active_indicators") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+        if isinstance(setup_policy, dict) and setup_policy
+        else None
+    )
+
+    def _is_on(ind_id: str) -> bool:
+        return True if active_map is None else (ind_id in active_map)
+
+    def _cfg(ind_id: str, key: str, default: Any) -> Any:
+        if active_map is None or ind_id not in active_map:
+            return default
+        return active_map[ind_id].get(key, default)
+
     tf = data.get("timeframe", "?")
     price = _safe_float(data.get("precio"))
 
     # ═══════════════════════════════════════════════════════════════════
-    # LECTURA DE TODOS LOS 19 INDICADORES + CONTEXTUALES
+    # LECTURA DE TODOS LOS 19 INDICADORES REALES DE SYNAPSE
     # ═══════════════════════════════════════════════════════════════════
-
-    # 1–5. EMAs (5 medias móviles exponenciales)
-    ema9 = _safe_float(data.get("ema9"))
-    ema21 = _safe_float(data.get("ema21"))
     ema50 = _safe_float(data.get("ema50"))
     ema100 = _safe_float(data.get("ema100"))
     ema200 = _safe_float(data.get("ema200"))
@@ -163,83 +178,80 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── 1. AUDITORÍA DE EMAS (Hasta ±5.0 puntos) ──
     ema_alignment = "MIXED"
-    if price and ema50:
-        if price > ema50:
-            score += 2.0
-        else:
-            score -= 2.0
+    if _is_on("moving_averages"):
+        ma_w = float(_cfg("moving_averages", "weight", 1.5)) / 1.5
+        if price and ema50:
+            score += (2.0 * ma_w) if price > ema50 else -(2.0 * ma_w)
 
-    if ema50 and ema200:
-        if ema50 > ema200:
-            score += 2.0
-            ema_alignment = "GOLDEN_CROSS"
-        else:
-            score -= 2.0
-            ema_alignment = "DEATH_CROSS"
+        if ema50 and ema200:
+            if ema50 > ema200:
+                score += 2.0 * ma_w
+                ema_alignment = "GOLDEN_CROSS"
+            else:
+                score -= 2.0 * ma_w
+                ema_alignment = "DEATH_CROSS"
 
-    # Stack completo de 5 EMAs
-    if price and ema9 and ema21 and ema50 and ema100 and ema200:
-        if price > ema9 > ema21 > ema50 > ema100 > ema200:
-            score += 1.5
-            ema_alignment = "FULL_BULLISH_STACK"
-        elif price < ema9 < ema21 < ema50 < ema100 < ema200:
-            score -= 1.5
-            ema_alignment = "FULL_BEARISH_STACK"
-    elif price and ema9 and ema21 and ema50 and ema200:
-        if price > ema9 > ema21 > ema50 > ema200:
-            score += 1.0
-            ema_alignment = "BULLISH_STACK_4"
-        elif price < ema9 < ema21 < ema50 < ema200:
-            score -= 1.0
-            ema_alignment = "BEARISH_STACK_4"
+        if price and ema50 and ema100 and ema200:
+            if price > ema50 > ema100 > ema200:
+                score += 1.5 * ma_w
+                ema_alignment = "FULL_BULLISH_STACK"
+            elif price < ema50 < ema100 < ema200:
+                score -= 1.5 * ma_w
+                ema_alignment = "FULL_BEARISH_STACK"
 
     # ── 2. RSI (Hasta ±1.5 puntos) ──
-    if rsi is not None:
+    if _is_on("rsi") and rsi is not None:
+        rsi_w = float(_cfg("rsi", "weight", 1.0))
+        rsi_low = float(_cfg("rsi", "oversold", 30.0))
+        rsi_high = float(_cfg("rsi", "overbought", 70.0))
         if rsi > 55.0:
-            score += 1.5
+            score += 1.5 * rsi_w
         elif rsi < 45.0:
-            score -= 1.5
-        # Penalización por extremos (sobreventa/sobrecompra → posible reversal)
-        if rsi > 75.0 or rsi < 25.0:
+            score -= 1.5 * rsi_w
+        if rsi > max(rsi_high, 75.0) or rsi < min(rsi_low, 25.0):
             score *= 0.85
 
     # ── 3. STOCHASTIC (Hasta ±1.0 puntos) ──
-    if stoch_k is not None and stoch_d is not None:
-        if stoch_k > stoch_d and stoch_k < 80.0:
+    if _is_on("stoch") and stoch_k is not None and stoch_d is not None:
+        st_low = float(_cfg("stoch", "oversold", 20.0))
+        st_high = float(_cfg("stoch", "overbought", 80.0))
+        if stoch_k > stoch_d and stoch_k < st_high:
             score += 1.0
-        elif stoch_k < stoch_d and stoch_k > 20.0:
+        elif stoch_k < stoch_d and stoch_k > st_low:
             score -= 1.0
 
     # Stochastic RSI adicional (bonus ±0.5)
-    if rsi_stoch is not None:
+    if _is_on("stoch_rsi") and rsi_stoch is not None:
         if rsi_stoch > 60.0:
             score += 0.5
         elif rsi_stoch < 40.0:
             score -= 0.5
 
     # ── 4. MACD (Hasta ±1.5 puntos) ──
-    if macd_hist is not None:
+    if _is_on("macd") and macd_hist is not None:
         if macd_hist > 0:
             score += 1.5
         elif macd_hist < 0:
             score -= 1.5
 
     # Cruce MACD Line/Signal (bonus ±0.5)
-    if macd_line is not None and macd_signal is not None:
+    if _is_on("macd") and macd_line is not None and macd_signal is not None:
         if macd_line > macd_signal and macd_hist is not None and macd_hist > 0:
             score += 0.5
         elif macd_line < macd_signal and macd_hist is not None and macd_hist < 0:
             score -= 0.5
 
     # ── 5. CCI (Hasta ±0.5 puntos) ──
-    if cci is not None:
-        if cci > 100.0:
+    if _is_on("cci") and cci is not None:
+        cci_low = float(_cfg("cci", "oversold", -100.0))
+        cci_high = float(_cfg("cci", "overbought", 100.0))
+        if cci > cci_high:
             score += 0.5
-        elif cci < -100.0:
+        elif cci < cci_low:
             score -= 0.5
 
     # ── 6. MFI (Hasta ±0.5 puntos) ──
-    if mfi is not None:
+    if _is_on("mfi") and mfi is not None:
         if mfi > 55.0:
             score += 0.5
         elif mfi < 45.0:
@@ -247,18 +259,18 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── 7. BANDAS DE BOLLINGER (Hasta ±1.5 puntos) ──
     bb_position = None
-    if price and bb_upper and bb_lower:
+    if _is_on("bollinger") and price and bb_upper and bb_lower:
         bb_range = bb_upper - bb_lower
         if bb_range > 0:
-            bb_position = (price - bb_lower) / bb_range  # 0.0 = lower, 1.0 = upper
+            bb_position = (price - bb_lower) / bb_range
             if bb_position > 0.8:
-                score -= 0.5  # Cerca del upper → sobreextendido
+                score -= 0.5
                 notes_parts.append(f"Precio en %B={bb_position:.2f} (cerca upper BB)")
             elif bb_position < 0.2:
-                score += 0.5  # Cerca del lower → potencial rebote
+                score += 0.5
                 notes_parts.append(f"Precio en %B={bb_position:.2f} (cerca lower BB)")
 
-    if price and bb_middle:
+    if _is_on("bollinger") and price and bb_middle:
         if price > bb_middle:
             score += 0.5
         else:
@@ -266,7 +278,7 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── 8. SQUEEZE MOMENTUM (Hasta ±1.5 puntos) ──
     is_squeezing = False
-    if squeeze_state in ("on", "coiled", "compressed"):
+    if _is_on("squeeze_momentum") and squeeze_state in ("on", "coiled", "compressed"):
         is_squeezing = True
         notes_parts.append(f"Compresión Squeeze activa en {tf}")
         if squeeze_momentum is not None:
@@ -279,10 +291,11 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── 9. FUERZA DE TENDENCIA ADX / +DI / -DI (Hasta ±3.0 puntos) ──
     is_trending = False
-    if adx is not None:
-        if adx >= 25.0:
+    if _is_on("adx") and adx is not None:
+        min_adx = float(_cfg("adx", "min_adx", 25.0))
+        if adx >= min_adx:
             is_trending = True
-            if plus_di is not None and minus_di is not None:
+            if _is_on("dmi") and plus_di is not None and minus_di is not None:
                 if plus_di > minus_di:
                     score += 3.0
                 else:
@@ -290,17 +303,17 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 score *= 1.15
         else:
-            score *= 0.7  # Rango / chop → reduce confianza
+            score *= 0.7
 
     # ── 10. PRESIÓN DE VOLUMEN REAL L2 (Hasta ±1.5 puntos) ──
-    if buyer_pct is not None:
-        if buyer_pct >= 55.0:
+    if _is_on("liquidity_book") and buyer_pct is not None:
+        min_dom = float(_cfg("liquidity_book", "min_dominance_pct", 55.0))
+        if buyer_pct >= min_dom:
             score += 1.5
-        elif buyer_pct <= 45.0:
+        elif buyer_pct <= (100.0 - min_dom):
             score -= 1.5
 
-    # Profundidad bid/ask como confirmación
-    if bid_volume is not None and ask_volume is not None and (bid_volume + ask_volume) > 0:
+    if _is_on("liquidity_book") and bid_volume is not None and ask_volume is not None and (bid_volume + ask_volume) > 0:
         depth_ratio = bid_volume / (bid_volume + ask_volume)
         if depth_ratio > 0.6:
             score += 0.3
@@ -313,7 +326,7 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
         net_delta = order_flow.get("netDelta") or order_flow.get("delta")
         if net_delta is not None:
             of_net_delta = _safe_float(net_delta)
-            if of_net_delta is not None:
+            if _is_on("order_flow") and of_net_delta is not None:
                 if of_net_delta > 0:
                     score += 1.0
                 elif of_net_delta < 0:
@@ -331,15 +344,15 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
                 elif "BEAR" in side or "SELL" in side:
                     active_ob_bear += 1
 
-    if active_ob_bull > active_ob_bear:
-        score += 1.0
-    elif active_ob_bear > active_ob_bull:
-        score -= 1.0
+    if _is_on("order_blocks"):
+        if active_ob_bull > active_ob_bear:
+            score += 1.0
+        elif active_ob_bear > active_ob_bull:
+            score -= 1.0
 
     # ── 13. SMART MONEY: FAIR VALUE GAPS (Contexto) ──
     active_fvgs = len(fair_value_gaps) if isinstance(fair_value_gaps, list) else 0
-    if active_fvgs > 0:
-        # Evaluar dirección de FVGs
+    if _is_on("fair_value_gaps") and active_fvgs > 0:
         bull_fvgs = sum(1 for f in fair_value_gaps if str(f.get("side", "")).upper() in ("BULL", "BULLISH", "BUY", "UP"))
         bear_fvgs = active_fvgs - bull_fvgs
         if bull_fvgs > bear_fvgs:
@@ -354,10 +367,12 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
     pivot_position = None
     if price and pivot:
         if price > pivot:
-            score += 0.5
+            if _is_on("pivot_points"):
+                score += 0.5
             pivot_position = "ABOVE_PIVOT"
         else:
-            score -= 0.5
+            if _is_on("pivot_points"):
+                score -= 0.5
             pivot_position = "BELOW_PIVOT"
 
     # ── 16. SEÑALES ALGORÍTMICAS (Hasta ±1.0 punto) ──
@@ -404,8 +419,6 @@ def evaluate_timeframe_indicators(data: Dict[str, Any]) -> Dict[str, Any]:
     # ═══════════════════════════════════════════════════════════════════
     indicator_matrix = {
         "emas": {
-            "ema9": ema9,
-            "ema21": ema21,
             "ema50": ema50,
             "ema100": ema100,
             "ema200": ema200,
@@ -521,9 +534,12 @@ def analyze_timeframe(
     data: Optional[Dict[str, Any]] = None,
     fetch_fn: Optional[Callable[..., Any]] = None,
     model_override: Optional[str] = None,
+    setup_policy: Optional[Dict[str, Any]] = None,
+    use_llm: bool = True,
+    llm_timeout: float = 60.0,
 ) -> TimeframeReport:
-    """Ejecuta la auditoría técnica exhaustiva de un marco de tiempo preservando symbol, provider y market."""
-    model_name = model_override or TIMEFRAME_MODEL_ROUTING.get(timeframe, "nvidia-nemotron")
+    """Ejecuta la auditoría técnica de un marco e invoca el modelo asignado al especialista."""
+    model_name = model_override or TIMEFRAME_MODEL_ROUTING.get(timeframe, DEFAULT_AGENT_MODELS.get(timeframe, "nvidia-nemotron"))
 
     # Si no se pasó data explícitamente, intentar obtenerla con fetch_fn respetando provider y market
     if data is None and fetch_fn:
@@ -546,6 +562,7 @@ def analyze_timeframe(
             price=None,
             notes=f"Sin datos disponibles para {provider}:{symbol} en {timeframe}",
             model_used=model_name,
+            execution_mode="no_data",
         )
 
     # Forzar identidad del feed en data si no viniera
@@ -555,7 +572,40 @@ def analyze_timeframe(
     data_eval["provider"] = provider
     data_eval["market"] = market
 
-    eval_result = evaluate_timeframe_indicators(data_eval)
+    eval_result = evaluate_timeframe_indicators(data_eval, setup_policy=setup_policy)
+
+    llm_analysis = ""
+    execution_mode = "quant"
+    if use_llm:
+        compact_payload = {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "market": market,
+            "provider": provider,
+            "price": eval_result.get("price"),
+            "quant_bias": eval_result["bias"],
+            "quant_score": eval_result["score"],
+            "key_levels": eval_result["key_levels"],
+            "momentum": eval_result["momentum"],
+            "smart_money": eval_result["indicator_matrix"].get("smart_money"),
+            "order_flow_delta": eval_result["indicator_matrix"].get("order_flow", {}).get("netDelta"),
+            "quant_notes": eval_result["notes"],
+        }
+        llm_res = run_agent_llm_step(
+            model_key=model_name,
+            system_prompt=(
+                f"You are the {timeframe.upper()} Timeframe Specialist Agent inside SYNAPSE. "
+                "Produce a concise 2-3 bullet technical micro-briefing in Spanish ONLY from the JSON telemetry supplied. "
+                "Highlight structure/EMAs, momentum/squeeze, key S/R or liquidity levels, and invalidation risk. "
+                "Never invent prices or indicators not in the JSON."
+            ),
+            user_prompt=f"Telemetría real {symbol} ({timeframe}, {provider}):\n{json.dumps(compact_payload, ensure_ascii=False)}",
+            timeout=llm_timeout,
+            max_tokens=500,
+        )
+        if llm_res.get("ok") and llm_res.get("text"):
+            llm_analysis = llm_res["text"]
+            execution_mode = "llm"
 
     return TimeframeReport(
         timeframe=timeframe,
@@ -570,5 +620,7 @@ def analyze_timeframe(
         indicator_matrix=eval_result["indicator_matrix"],
         notes=eval_result["notes"],
         model_used=model_name,
+        llm_analysis=llm_analysis,
+        execution_mode=execution_mode,
         timestamp=str(eval_result.get("ts")) if eval_result.get("ts") else None,
     )

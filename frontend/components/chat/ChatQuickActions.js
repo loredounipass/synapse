@@ -27,6 +27,8 @@ export default function ChatQuickActions({
   models = [],
   selectedModel,
   setSelectedModel,
+  agentModels,
+  setAgentModels,
   currentModelName = "Nemotron 3 Nano Omni",
   webSearchEnabled = false,
   onToggleWebSearch,
@@ -124,6 +126,8 @@ export default function ChatQuickActions({
           setSelectedModel(key)
           setIsModelOpen(false)
         }}
+        agentModels={agentModels}
+        onUpdateAgentModels={setAgentModels}
         onClose={() => setIsModelOpen(false)}
       />
     </>

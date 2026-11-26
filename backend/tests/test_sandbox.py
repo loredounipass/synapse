@@ -126,7 +126,53 @@ class TestSandboxRoutes:
         assert res.status_code == 200
         data = res.get_json()
         assert "templates" in data
-        assert len(data["templates"]) >= 3
+        assert len(data["templates"]) >= 6
+
+    def test_sandbox_libraries_requires_auth(self):
+        res = self.client.get("/api/sandbox/libraries")
+        assert res.status_code == 401
+
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
+    def test_sandbox_libraries_endpoint(self, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        res = self.client.get("/api/sandbox/libraries", headers=self.auth_headers)
+        assert res.status_code == 200
+        data = res.get_json()
+        assert "libraries" in data
+        assert "summary" in data
+        assert "categories" in data
+        ids = {lib["id"] for lib in data["libraries"]}
+        assert {"numpy", "pandas", "scipy", "sympy", "statsmodels", "scikit_learn", "ta", "math_stdlib"} <= ids
+        assert data["summary"]["total_count"] == len(data["libraries"])
+
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
+    def test_sandbox_run_empty_code_returns_400(self, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        res = self.client.post(
+            "/api/sandbox/run",
+            json={"code": "   \n\t  "},
+            headers=self.auth_headers,
+        )
+        assert res.status_code == 400
+        assert "obligatorio" in res.get_json().get("error", "")
+
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
+    def test_sandbox_run_runtime_error_returns_200_with_failed_result(self, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        res = self.client.post(
+            "/api/sandbox/run",
+            json={"code": "raise RuntimeError('Error simulado en sandbox')"},
+            headers=self.auth_headers,
+        )
+        assert res.status_code == 200
+        data = res.get_json()
+        assert data["success"] is False
+        assert "RuntimeError" in data["stderr"]
+        assert data["execution_time_ms"] > 0
+
 
 
 def test_execute_python_code_injects_ohlcv_and_market_context():
@@ -326,4 +372,444 @@ def test_sandbox_tools_resilient_arg_parsing_and_casual_token_limit():
             streaming=True,
         )
     assert ctx["effective_max_tokens"] > 512
+
+
+def test_templates_include_scientific_models():
+    ids = {t["id"] for t in get_all_templates()}
+    assert {
+        "backtest_ema_rsi",
+        "kelly_criterion",
+        "monte_carlo",
+        "scipy_ornstein_uhlenbeck_fft",
+        "statsmodels_arima_adf",
+        "sklearn_timeseries_ml",
+    } <= ids
+
+
+def test_list_sandbox_libraries_mcp_and_timeout_caps():
+    from services.chat.tools import run_tool_call
+    from services.chat.config import CHAT_TOOLS
+    from services.chat.tools_sandbox import _parse_timeout
+
+    tool_names = {t["function"]["name"] for t in CHAT_TOOLS}
+    assert "list_sandbox_libraries" in tool_names
+
+    assert _parse_timeout(None) == 10.0
+    assert _parse_timeout(999) == 20.0
+    assert _parse_timeout(0.1) == 1.0
+
+    res, meta = run_tool_call(
+        "list_sandbox_libraries",
+        {"category": "Estadísticas", "open_menu": True},
+        prompt="abre menu de librerias de estadisticas",
+        owner_id="u1",
+        current_session_id="s1",
+    )
+    assert res["success"] is True
+    assert len(res["libraries"]) >= 1
+    assert meta["sandbox_action"]["action"] == "open_libraries_menu"
+    assert meta["sandbox_action"]["open_sandbox"] is True
+    assert meta["sandbox_action"]["open_libraries_menu"] is True
+    assert meta["sandbox_action"]["tab"] == "editor"
+
+
+def test_executor_utf8_fallback_50_candles_and_flexible_metrics():
+    code = """
+assert df is not None
+assert len(df) == 50
+for col in ("open", "high", "low", "close", "volume", "timestamp"):
+    assert col in df.columns
+print("Flujo → Análisis ═ OK")
+print("[RESULT] Profit Factor: 1.85x")
+print("[RESULT] Net Return: +12.4%")
+print("[RESULT] Win Rate: 68.5% (12/18)")
+"""
+    res = execute_python_code(code=code, context_data=None, timeout=10.0)
+    assert res["success"] is True, res["stderr"]
+    assert "Flujo → Análisis ═ OK" in res["stdout"]
+    assert res["metrics"]["profit_factor"] == 1.85
+    assert res["metrics"]["net_return"] == 12.4
+    assert res["metrics"]["win_rate"] == 68.5
+
+
+def test_stream_emits_sandbox_action_for_list_libraries():
+    from services.chat.stream import nvidia_chat_stream
+
+    r1_chunks = [
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_lib","function":{"name":"list_sandbox_libraries","arguments":"{\\"open_menu\\": true}"}}]},"finish_reason":"tool_calls"}]}\n',
+    ]
+    r2_chunks = [
+        'data: {"choices":[{"delta":{"content":"Menú de librerías abierto."},"finish_reason":"stop"}]}\n'.encode("utf-8"),
+    ]
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+        def __iter__(self):
+            return self._lines
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    with patch("services.chat.context.get_api_key", return_value="test-key"), \
+         patch("services.chat.stream.urlopen", side_effect=[_FakeResp(r1_chunks), _FakeResp(r2_chunks)]):
+        events = list(nvidia_chat_stream(
+            prompt="abre el menú de librerías del sandbox",
+            intent="casual",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    sandbox_events = [e for e in events if e.get("type") == "sandbox_action"]
+    assert len(sandbox_events) == 1
+    assert sandbox_events[0]["action"] == "open_libraries_menu"
+    assert sandbox_events[0]["open_libraries_menu"] is True
+    assert sandbox_events[0]["open_sandbox"] is True
+
+
+def test_sandbox_self_healing_loop_receives_terminal_log_and_fixes_error():
+    import json
+    from services.chat.stream import nvidia_chat_stream
+
+    recorded_tool_msgs = []
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+        def __iter__(self):
+            return self._lines
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    round_counter = {"n": 0}
+
+    def fake_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        for msg in body.get("messages", []):
+            if msg.get("role") == "tool" and msg not in recorded_tool_msgs:
+                recorded_tool_msgs.append(msg)
+
+        round_counter["n"] += 1
+        if round_counter["n"] == 1:
+            return _FakeResp([
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_fail","function":{"name":"run_sandbox_code","arguments":"{\\"code\\": \\"print(\\\\\\"step1\\\\\\")\\\\nprint(undefined_var)\\"}"}}]},"finish_reason":"tool_calls"}]}\n',
+            ])
+        if round_counter["n"] == 2:
+            return _FakeResp([
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_state","function":{"name":"get_sandbox_state","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n',
+            ])
+        if round_counter["n"] == 3:
+            return _FakeResp([
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_fix","function":{"name":"run_sandbox_code","arguments":"{\\"code\\": \\"print(\\\\\\"[RESULT] Win Rate: 72.0%\\\\\\")\\"}"}}]},"finish_reason":"tool_calls"}]}\n',
+            ])
+        return _FakeResp([
+            b'data: {"choices":[{"delta":{"content":"Error corregido y backtest ejecutado con Win Rate 72.0%."},"finish_reason":"stop"}]}\n',
+        ])
+
+    with patch("services.chat.context.get_api_key", return_value="test-key"), \
+         patch("services.chat.stream.urlopen", side_effect=fake_urlopen):
+        events = list(nvidia_chat_stream(
+            prompt="haz un backtest y corrige si hay errores",
+            intent="casual",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    # 1) Tool 1 (run_sandbox_code fallido): entregó stdout + stderr + terminal_log + self_debug_instruction
+    fail_payload = json.loads(recorded_tool_msgs[0]["content"])
+    assert fail_payload["success"] is False
+    assert "NameError" in fail_payload["stderr"]
+    assert fail_payload["terminal_log"]["exit_code"] == 1
+    assert fail_payload["terminal_log"]["has_error"] is True
+    assert "step1" in fail_payload["terminal_log"]["stdout"]
+    assert "self_debug_instruction" in fail_payload
+
+    # 2) Tool 2 (get_sandbox_state en el mismo turno): vio el estado vivo actualizado con el error
+    state_payload = json.loads(recorded_tool_msgs[1]["content"])
+    assert state_payload["is_open"] is True
+    assert state_payload["terminal_log"]["has_error"] is True
+    assert "NameError" in state_payload["terminal_log"]["stderr"]
+
+    # 3) Tool 3 (run_sandbox_code corregido): EXIT 0 + métrica recuperada
+    fix_payload = json.loads(recorded_tool_msgs[2]["content"])
+    assert fix_payload["success"] is True
+    assert fix_payload["terminal_log"]["exit_code"] == 0
+    assert fix_payload["metrics"]["win_rate"] == 72.0
+
+    sb_actions = [e for e in events if e.get("type") == "sandbox_action"]
+    assert len(sb_actions) == 2
+    assert sb_actions[0]["output"]["success"] is False
+    assert sb_actions[1]["output"]["success"] is True
+    assert any(e.get("type") == "content" and "72.0%" in e.get("chunk", "") for e in events)
+
+
+def test_casual_error_prompt_receives_active_sandbox_terminal_log():
+    from services.chat.context import resolve_request_context
+
+    with patch("services.chat.context.get_api_key", return_value="k"):
+        ctx = resolve_request_context(
+            prompt="corrige ese error por favor",
+            model_key="nvidia-nemotron",
+            temperature=None,
+            max_tokens=None,
+            history=None,
+            global_context=None,
+            indicator_data=None,
+            intent="casual",
+            web_search_enabled=False,
+            streaming=True,
+            sandbox_state={
+                "is_open": True,
+                "active_tab": "terminal",
+                "code": "ret = 1 / 0",
+                "last_output": {
+                    "success": False,
+                    "stdout": "Iniciando backtest...",
+                    "stderr": "ZeroDivisionError: division by zero",
+                    "execution_time_ms": 12.0,
+                },
+            },
+        )
+
+    assert "ACTIVE QUANT SANDBOX TERMINAL LOG (ERROR DETECTED)" in ctx["system_prompt"]
+    assert "ZeroDivisionError: division by zero" in ctx["system_prompt"]
+    assert "Iniciando backtest..." in ctx["system_prompt"]
+    assert "SELF-HEALING REQUIRED" in ctx["system_prompt"]
+    assert ctx["effective_max_tokens"] > 512
+
+
+def test_parse_metrics_advanced_edge_cases():
+    stdout = """
+    Calculando métricas del sistema...
+    [RESULT] Max Drawdown: -14.85%
+    [RESULT] Return: +24.12%
+    [RESULT] Profit Factor: 2.35x
+    [RESULT] Avg Slippage: 15bps
+    [RESULT] Latency: 22.5ms
+    [RESULT] Win Rate: 68.4% (35/51)
+    [RESULT] Net Profit: $14,250.80
+    [RESULT] Market Regime: High Volatility Bullish
+    [RESULT] Kelly Criterion (Half): 0.125
+    [RESULT] Total Trades: 51
+    [RESULT] Sharpe Ratio: -0.45
+    """
+    m = _parse_metrics_from_output(stdout)
+    assert m["max_drawdown"] == -14.85
+    assert m["return"] == 24.12
+    assert m["profit_factor"] == 2.35
+    assert m["avg_slippage"] == 15
+    assert m["latency"] == 22.5
+    assert m["win_rate"] == 68.4
+    assert m["net_profit"] == 14250.8
+    assert m["market_regime"] == "High Volatility Bullish"
+    assert m["kelly_criterion_half"] == 0.125
+    assert m["total_trades"] == 51
+    assert m["sharpe_ratio"] == -0.45
+
+
+def test_execute_python_code_stdout_truncation_when_exceeding_limit():
+    code = """
+print("A" * 20000)
+print("[RESULT] Truncated Edge: 3.5")
+"""
+    res = execute_python_code(code=code, timeout=5.0)
+    assert res["success"] is True
+    assert "[Salida truncada]" in res["stdout"]
+    assert len(res["stdout"]) <= 16100
+
+
+def test_execute_python_code_empty_and_whitespace_validation():
+    for empty_val in ("", "   \n\t  ", None):
+        res = execute_python_code(code=empty_val, timeout=5.0)
+        assert res["success"] is False
+        assert res["stderr"] == "Código vacío."
+        assert res["execution_time_ms"] == 0.0
+        assert res["metrics"] == {}
+
+
+def test_execute_python_code_runtime_exceptions_capture():
+    res_div = execute_python_code(code="val = 10 / 0", timeout=5.0)
+    assert res_div["success"] is False
+    assert "ZeroDivisionError" in res_div["stderr"]
+    assert res_div["execution_time_ms"] > 0
+
+    res_name = execute_python_code(code="print(var_que_no_existe_123)", timeout=5.0)
+    assert res_name["success"] is False
+    assert "NameError" in res_name["stderr"]
+
+
+def test_sandbox_libraries_search_and_query_filtering():
+    from services.chat.tools_sandbox import handle_list_sandbox_libraries
+
+    # Filtrar por Machine Learning
+    res_ml, _ = handle_list_sandbox_libraries({"category": "Machine Learning"})
+    assert res_ml["success"] is True
+    ml_ids = [l["id"] for l in res_ml["libraries"]]
+    assert "scikit_learn" in ml_ids
+
+    # Filtrar por Estadística (normalización de acento)
+    res_stats, _ = handle_list_sandbox_libraries({"category": "Estadística"})
+    assert res_stats["success"] is True
+    stat_ids = [l["id"] for l in res_stats["libraries"]]
+    assert "statsmodels" in stat_ids
+
+    # Filtrar por categoría inexistente
+    res_none, _ = handle_list_sandbox_libraries({"category": "inexistente_xyz_categoria"})
+    assert res_none["success"] is True
+    assert len(res_none["libraries"]) == 0
+
+
+def test_executor_custom_market_meta_and_ohlcv_resilience():
+    context_data = {
+        "symbol": "SOLUSDT",
+        "timeframe": "5m",
+        "market": "crypto",
+        "provider": "binance",
+        "precio": 195.5,
+        "adx": 34.2,
+        "mfi": 61.5,
+        "buyerPercent": 58.0,
+        "history": {
+            "closes": [190.0, 192.0, 195.5],
+            "adx": [30.0, 32.0, 34.2],
+            "mfi": [55.0, 58.0, 61.5],
+        },
+    }
+    code = """
+assert MARKET_CONTEXT.get("buyerPercent") == 58.0
+assert MARKET_CONTEXT.get("adx") == 34.2
+assert "adx" in df.columns
+assert "mfi" in df.columns
+print(f"[RESULT] Mean ADX: {df['adx'].mean():.2f}")
+print(f"[RESULT] Buyer Pct: {MARKET_CONTEXT['buyerPercent']}")
+"""
+    res = execute_python_code(code=code, context_data=context_data, timeout=5.0)
+    assert res["success"] is True, res["stderr"]
+    assert res["metrics"]["mean_adx"] == 32.07
+    assert res["metrics"]["buyer_pct"] == 58
+
+
+def test_completion_non_streaming_sandbox_self_healing_loop():
+    import json
+    from services.chat.completion import nvidia_chat
+
+    class _FakeResp:
+        def __init__(self, data_dict):
+            self._raw = json.dumps(data_dict).encode("utf-8")
+        def read(self):
+            return self._raw
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    resp_round1 = _FakeResp({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "c_fail_ns",
+                    "type": "function",
+                    "function": {
+                        "name": "run_sandbox_code",
+                        "arguments": json.dumps({"code": "raise ValueError('fallo simulado en test')"})
+                    }
+                }]
+            }
+        }]
+    })
+
+    resp_round2 = _FakeResp({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": "c_fix_ns",
+                    "type": "function",
+                    "function": {
+                        "name": "run_sandbox_code",
+                        "arguments": json.dumps({
+                            "code": "print('[RESULT] Sharpe Ratio: 2.15')\nprint('[RESULT] Sortino: 3.10')"
+                        })
+                    }
+                }]
+            }
+        }]
+    })
+
+    resp_round3 = _FakeResp({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "Backtest corregido y ejecutado exitosamente con Sharpe Ratio 2.15 y Sortino 3.10.",
+                "tool_calls": []
+            }
+        }]
+    })
+
+    with patch("services.chat.context.get_api_key", return_value="test-key"), \
+         patch("services.chat.completion.urlopen", side_effect=[resp_round1, resp_round2, resp_round3]):
+        content, tools_used = nvidia_chat(
+            prompt="ejecuta el backtest y si falla corrígelo",
+            intent="casual",
+            owner_id="u1",
+            current_session_id="s1",
+        )
+
+    assert "Backtest corregido" in content
+    assert len(tools_used) == 2
+    assert tools_used[0]["success"] is False
+    assert tools_used[1]["success"] is True
+    assert tools_used[1]["metrics_count"] == 2
+    assert tools_used[1]["sandbox_action"]["output"]["metrics"]["sharpe_ratio"] == 2.15
+    assert tools_used[1]["sandbox_action"]["output"]["metrics"]["sortino"] == 3.1
+
+
+def test_stream_parallel_sandbox_tool_calls_in_single_turn():
+    from services.chat.stream import nvidia_chat_stream
+
+    r1_chunks = [
+        b'data: {"choices":[{"delta":{"tool_calls":['
+        b'{"index":0,"id":"c_ui_p","function":{"name":"control_sandbox_ui","arguments":"{\\"action\\": \\"open\\", \\"tab\\": \\"editor\\"}"}},'
+        b'{"index":1,"id":"c_run_p","function":{"name":"run_sandbox_code","arguments":"{\\"code\\": \\"print(\\\\\\"[RESULT] Alpha: 4.8%\\\\\\")\\"}"}}'
+        b']},"finish_reason":"tool_calls"}]}\n',
+    ]
+    r2_chunks = [
+        b'data: {"choices":[{"delta":{"content":"Sandbox configurado y ejecutado con Alpha 4.8%."},"finish_reason":"stop"}]}\n',
+    ]
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+        def __iter__(self):
+            return self._lines
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    with patch("services.chat.context.get_api_key", return_value="test-key"), \
+         patch("services.chat.stream.urlopen", side_effect=[_FakeResp(r1_chunks), _FakeResp(r2_chunks)]):
+        events = list(nvidia_chat_stream(
+            prompt="abre el sandbox y calcula el alpha",
+            intent="casual",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    sb_actions = [e for e in events if e.get("type") == "sandbox_action"]
+    assert len(sb_actions) == 2
+    assert sb_actions[0]["action"] == "open"
+    assert sb_actions[0]["tab"] == "editor"
+    assert sb_actions[1]["action"] == "run"
+    assert sb_actions[1]["output"]["metrics"]["alpha"] == 4.8
+    assert any("Alpha 4.8%" in e.get("chunk", "") for e in events if e.get("type") == "content")
+
+
+
 

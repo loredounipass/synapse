@@ -11,8 +11,11 @@ import json
 from uuid import UUID
 from flask import Blueprint, jsonify, request, Response, stream_with_context, g
 from services.chat import nvidia_chat, nvidia_chat_stream, NvidiaChatError, AVAILABLE_MODELS, classify_intent
+from services.chat.config import normalize_agent_models
+from services.chat.intent import requires_swarm_confirmation
 from services.chat.mtf_orchestrator import analyze_multi_timeframe_concurrently
 from services.chat.swarm import run_asymmetric_swarm
+from services.setups.parameters_service import build_active_setup_policy
 from common.cache import rate_limited
 from common.cache import get_stock_provider
 from database import chat_store
@@ -156,9 +159,52 @@ def chat_endpoint():
     geo_context = data.get('geo_context') if isinstance(data.get('geo_context'), dict) else None
     sandbox_state = data.get('sandbox_state') if isinstance(data.get('sandbox_state'), dict) else None
 
-    # ── Intent classification: decide if we need market data ──
+    # ── Intent classification & Backend Authoritative Swarm Gate ──
     intent = classify_intent(prompt)
-    logger.info(f"[Chat] Intent: {intent} | web_search={web_search_enabled} | model={model_key} | Prompt: {prompt[:80]}")
+    raw_decision = str(data.get('swarm_decision') or '').strip().lower()
+    raw_confirmed = bool(data.get('confirmed_swarm', False))
+    raw_skip = bool(data.get('skip_swarm', False))
+    raw_use_swarm = bool(data.get('use_swarm', False))
+
+    is_declined = (raw_decision == 'declined') or (raw_skip and not raw_confirmed)
+    is_confirmed_swarm = (
+        not is_declined
+        and (raw_decision == 'confirmed' or raw_confirmed or raw_use_swarm)
+    )
+    enforce_gate = bool(data.get('enforce_backend_swarm_gate', False)) or raw_decision == 'auto'
+    if (
+        enforce_gate
+        and not is_declined
+        and not is_confirmed_swarm
+        and requires_swarm_confirmation(prompt, data.get('meta'))
+    ):
+        gate_payload = {
+            'type': 'swarm_confirmation_required',
+            'requires_swarm_confirmation': True,
+            'symbol': symbol,
+            'interval': interval,
+            'market': market,
+            'provider': provider,
+        }
+        if data.get('stream', False):
+            def _gate_sse():
+                yield f"data: {json.dumps(gate_payload, ensure_ascii=False)}\n\n"
+            return Response(stream_with_context(_gate_sse()), mimetype='text/event-stream')
+        return jsonify(gate_payload), 200
+
+    user_agent_models = normalize_agent_models(
+        data.get('agent_models'),
+        base_models=state.get('agent_models'),
+    )
+    effective_model_key = (
+        user_agent_models.get('prime') or model_key
+        if is_confirmed_swarm
+        else model_key
+    )
+    logger.info(
+        f"[Chat] Intent: {intent} | swarm_confirmed={is_confirmed_swarm} | swarm_declined={is_declined} "
+        f"| web_search={web_search_enabled} | model={effective_model_key} | Prompt: {prompt[:80]}"
+    )
 
     # Snapshot del feed seleccionado: SIEMPRE se construye, sin depender de la
     # intencion. La tool MCP get_selected_market_data lo usa como fuente, y el
@@ -204,37 +250,42 @@ def chat_endpoint():
                 )
                 indicator_data['orderFlow'] = None
 
-        # Multi-timeframe context concurrente: orquesta en paralelo las demas
-        # temporalidades para calcular la Matriz de Confluencia (-100 a +100).
-        if intent in ('analysis', 'ambiguous'):
+        # Multi-timeframe context & Enjambre Asimétrico:
+        # SOLO se ejecutan cuando el usuario confirmó explícitamente el enjambre.
+        # Si el usuario dijo "No" (is_declined o not is_confirmed_swarm), NO se lanzan
+        # hilos MTF ni especialistas: se analiza únicamente el timeframe actual.
+        setup_policy = build_active_setup_policy(owner_id) if intent in ('analysis', 'ambiguous') else None
+        run_swarm_here = bool(intent in ('analysis', 'ambiguous') and is_confirmed_swarm and not is_declined)
+        swarm_include_web = data.get('include_web')
+        if swarm_include_web is None:
+            swarm_include_web = bool(web_search_enabled or is_confirmed_swarm)
+
+        if run_swarm_here and not data.get('stream', False):
             mtf_res = analyze_multi_timeframe_concurrently(
-                _get_cached_fn, symbol, interval, market, provider=provider
+                _get_cached_fn, symbol, interval, market, provider=provider,
+                setup_policy=setup_policy,
             )
             indicator_data['multi_timeframe'] = mtf_res.get('snapshots', [])
             indicator_data['mtf_analysis'] = mtf_res
 
-            # Enjambre Multiagente Asimétrico (Woody Swarm)
-            use_swarm = data.get('use_swarm', False) or data.get('confirmed_swarm', False)
-            run_swarm_here = bool(use_swarm and not data.get('skip_swarm', False))
-            swarm_include_web = data.get('include_web')
-            if swarm_include_web is None:
-                swarm_include_web = bool(web_search_enabled or data.get('confirmed_swarm', False))
-
-            # En streaming SSE diferimos el enjambre a generate_sse() para emitir
-            # eventos de estado en tiempo real conforme termina cada agente.
-            if run_swarm_here and not data.get('stream', False):
-                try:
-                    swarm_syn = run_asymmetric_swarm(
-                        symbol=symbol,
-                        current_interval=interval,
-                        market=market,
-                        provider=provider,
-                        fetch_fn=_get_cached_fn,
-                        include_web=bool(swarm_include_web),
-                    )
-                    indicator_data['swarm_synthesis'] = swarm_syn.to_dict()
-                except Exception as e_swarm:
-                    logger.warning(f"[Chat] Error en enjambre asimétrico: {e_swarm}")
+            # En streaming SSE diferimos MTF + enjambre a generate_sse() para abrir
+            # el stream al instante, emitir progreso en vivo y mantener keepalive.
+            try:
+                swarm_syn = run_asymmetric_swarm(
+                    symbol=symbol,
+                    current_interval=interval,
+                    market=market,
+                    provider=provider,
+                    fetch_fn=_get_cached_fn,
+                    include_web=bool(swarm_include_web),
+                    orchestrator_model=effective_model_key,
+                    agent_models=user_agent_models,
+                    setup_policy=setup_policy,
+                )
+                indicator_data['swarm_synthesis'] = swarm_syn.to_dict()
+            except Exception as e_swarm:
+                logger.warning(f"[Chat] Error en enjambre asimétrico: {e_swarm}")
+                indicator_data['swarm_error'] = str(e_swarm)
     except Exception as e:
         logger.warning(f"[Chat] Error obteniendo indicator_data: {e}")
         if not isinstance(indicator_data, dict):
@@ -254,12 +305,12 @@ def chat_endpoint():
     if data.get('stream', False):
         use_swarm_stream = bool(
             intent in ('analysis', 'ambiguous')
-            and (data.get('use_swarm', False) or data.get('confirmed_swarm', False))
-            and not data.get('skip_swarm', False)
+            and is_confirmed_swarm
+            and not is_declined
         )
         swarm_include_web_stream = data.get('include_web')
         if swarm_include_web_stream is None:
-            swarm_include_web_stream = bool(web_search_enabled or data.get('confirmed_swarm', False))
+            swarm_include_web_stream = bool(web_search_enabled or is_confirmed_swarm)
 
         def generate_sse():
             try:
@@ -269,6 +320,13 @@ def chat_endpoint():
 
                     def _run_swarm():
                         try:
+                            if 'mtf_analysis' not in indicator_data:
+                                mtf_res = analyze_multi_timeframe_concurrently(
+                                    _get_cached_fn, symbol, interval, market, provider=provider,
+                                    setup_policy=setup_policy,
+                                )
+                                indicator_data['multi_timeframe'] = mtf_res.get('snapshots', [])
+                                indicator_data['mtf_analysis'] = mtf_res
                             syn = run_asymmetric_swarm(
                                 symbol=symbol,
                                 current_interval=interval,
@@ -276,7 +334,10 @@ def chat_endpoint():
                                 provider=provider,
                                 fetch_fn=_get_cached_fn,
                                 include_web=bool(swarm_include_web_stream),
+                                orchestrator_model=effective_model_key,
+                                agent_models=user_agent_models,
                                 progress_cb=evt_queue.put,
+                                setup_policy=setup_policy,
                             )
                             swarm_box['syn'] = syn
                         except Exception as e_sw:
@@ -287,19 +348,26 @@ def chat_endpoint():
                     t = threading.Thread(target=_run_swarm, daemon=True)
                     t.start()
                     while True:
-                        ev = evt_queue.get()
+                        try:
+                            ev = evt_queue.get(timeout=8.0)
+                        except queue.Empty:
+                            # Keepalive SSE estándar: evita timeout de proxy / watchdog cliente
+                            # mientras especialistas lentos o búsqueda web siguen ejecutándose.
+                            yield ": keepalive\n\n"
+                            continue
                         if ev is None:
                             break
                         yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-                    t.join(timeout=1.0)
+                    t.join(timeout=2.0)
                     if 'syn' in swarm_box:
                         indicator_data['swarm_synthesis'] = swarm_box['syn'].to_dict()
                     elif 'err' in swarm_box:
                         logger.warning(f"[Chat] Error en enjambre asimétrico SSE: {swarm_box['err']}")
+                        indicator_data['swarm_error'] = str(swarm_box['err'])
 
                 for event in nvidia_chat_stream(
                     prompt=prompt,
-                    model_key=model_key,
+                    model_key=effective_model_key,
                     temperature=temperature,
                     history=history,
                     global_context=global_context,
@@ -330,7 +398,7 @@ def chat_endpoint():
     try:
         response, memory_accessed = nvidia_chat(
             prompt=prompt,
-            model_key=model_key,
+            model_key=effective_model_key,
             temperature=temperature,
             history=history,
             global_context=global_context,
@@ -356,7 +424,7 @@ def chat_endpoint():
             try:
                 response, memory_accessed = nvidia_chat(
                     prompt=prompt,
-                    model_key=model_key,
+                    model_key=effective_model_key,
                     temperature=temperature,
                     history=None,
                     global_context=global_context,
@@ -453,6 +521,7 @@ def chat_swarm_endpoint():
     market = data.get('market', 'crypto')
     provider = data.get('provider', 'coinbase')
     include_web = bool(data.get('include_web', True))
+    agent_models = normalize_agent_models(data.get('agent_models'))
 
     synthesis = run_asymmetric_swarm(
         symbol=symbol,
@@ -461,6 +530,7 @@ def chat_swarm_endpoint():
         provider=provider,
         fetch_fn=_get_cached_fn,
         include_web=include_web,
+        agent_models=agent_models,
     )
     return jsonify(synthesis.to_dict()), 200
 

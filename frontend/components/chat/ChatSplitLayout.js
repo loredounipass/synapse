@@ -23,19 +23,19 @@ export default function ChatSplitLayout({
   }
 
   return (
-    <PanelGroup direction="horizontal" className="flex-1 overflow-hidden">
+    <PanelGroup direction="horizontal" className="flex-1 overflow-hidden transition-all duration-300 ease-out">
       {/* Panel Izquierdo: Chat Conversacional */}
-      <Panel defaultSize={52} minSize={35} className="flex flex-col overflow-hidden">
+      <Panel defaultSize={52} minSize={35} className="flex flex-col overflow-hidden transition-[flex-basis] duration-200 ease-out">
         {children}
       </Panel>
 
       {/* Agarre de Redimensionamiento Cyberpunk */}
-      <PanelResizeHandle className="w-1.5 bg-[#061017] hover:bg-emerald-500/40 active:bg-[#00f5c4] transition-colors cursor-col-resize flex items-center justify-center relative z-20 border-x border-emerald-500/10">
-        <div className="h-6 w-0.5 bg-emerald-500/40 rounded-full" />
+      <PanelResizeHandle className="group w-1.5 bg-[#061017] hover:bg-emerald-500/35 active:bg-[#00f5c4]/70 transition-all duration-150 cursor-col-resize flex items-center justify-center relative z-20 border-x border-emerald-500/15">
+        <div className="h-8 w-0.5 bg-emerald-500/35 group-hover:bg-[#00f5c4] group-hover:h-12 transition-all duration-150 rounded-full" />
       </PanelResizeHandle>
 
       {/* Panel Derecho: Code Sandbox & Web Terminal */}
-      <Panel defaultSize={48} minSize={30} className="flex flex-col overflow-hidden">
+      <Panel defaultSize={48} minSize={30} className="flex flex-col overflow-hidden transition-[flex-basis] duration-200 ease-out">
         <CodeSandboxPanel
           sandbox={sandbox}
           symbol={symbol}

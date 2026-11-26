@@ -106,7 +106,7 @@ def _migrate_legacy_constraints(connection):
 
 
 def _migrate_setup_columns(connection):
-    """Garantiza que las columnas de outcome y post-mortem existan en trading_setups."""
+    """Garantiza que las columnas de outcome/post-mortem y tabla user_setup_parameters existan."""
     statements = [
         "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'PENDING'",
         "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS actual_exit_price DOUBLE PRECISION",
@@ -114,6 +114,16 @@ def _migrate_setup_columns(connection):
         "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION",
         "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ",
         "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb",
+        """CREATE TABLE IF NOT EXISTS user_setup_parameters (
+            owner_id UUID PRIMARY KEY,
+            preset_name TEXT NOT NULL DEFAULT 'Estándar Institucional',
+            schema_version INTEGER NOT NULL DEFAULT 1,
+            global_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+            indicators_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )""",
+        "ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS agent_models JSONB NOT NULL DEFAULT '{}'::jsonb",
     ]
     for stmt in statements:
         try:
@@ -158,7 +168,7 @@ def get_state(owner_id):
         _ensure_preferences(cursor, owner_id)
         cursor.execute(
             """
-            SELECT selected_model, web_search_enabled
+            SELECT selected_model, web_search_enabled, agent_models
             FROM chat_preferences
             WHERE owner_id = %s
             """,
@@ -203,9 +213,16 @@ def get_state(owner_id):
                 del session["created_at"]
                 del session["updated_at"]
 
+        raw_agent_models = preferences.get("agent_models")
+        if isinstance(raw_agent_models, str):
+            try:
+                raw_agent_models = json.loads(raw_agent_models)
+            except Exception:
+                raw_agent_models = {}
         return {
             "selected_model": preferences["selected_model"],
             "web_search_enabled": preferences["web_search_enabled"],
+            "agent_models": raw_agent_models if isinstance(raw_agent_models, dict) else {},
             "sessions": sessions,
         }
 
@@ -259,7 +276,7 @@ def update_session_title(owner_id, session_id, title):
         return cursor.rowcount > 0
 
 
-def update_preferences(owner_id, selected_model=None, web_search_enabled=None):
+def update_preferences(owner_id, selected_model=None, web_search_enabled=None, agent_models=None):
     with get_connection() as connection, connection.cursor() as cursor:
         _ensure_preferences(cursor, owner_id)
         if selected_model is not None:
@@ -279,6 +296,15 @@ def update_preferences(owner_id, selected_model=None, web_search_enabled=None):
                 WHERE owner_id = %s
                 """,
                 (web_search_enabled, owner_id),
+            )
+        if isinstance(agent_models, dict):
+            cursor.execute(
+                """
+                UPDATE chat_preferences
+                SET agent_models = %s::jsonb, updated_at = NOW()
+                WHERE owner_id = %s
+                """,
+                (json.dumps(agent_models), owner_id),
             )
 
 

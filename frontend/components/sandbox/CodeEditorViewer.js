@@ -1,7 +1,8 @@
 "use client"
 
-import React, { useState, useMemo, useRef, useEffect } from "react"
-import { Play, Copy, Check, Code2, Loader2, Sparkles } from "lucide-react"
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
+import { Play, Copy, Check, Code2, Loader2, Sparkles, BookOpen } from "lucide-react"
+import SandboxLibrariesMenu from "./SandboxLibrariesMenu"
 
 const PYTHON_KEYWORDS = new Set([
   "import", "from", "as", "def", "class", "return", "if", "elif", "else",
@@ -17,7 +18,7 @@ const PYTHON_BUILTINS = new Set([
   "enumerate", "zip", "sorted", "reversed", "any", "all", "map", "filter",
   "list", "dict", "set", "tuple", "float", "int", "str", "bool",
   "isinstance", "hasattr", "getattr", "open", "type",
-  "pd", "np", "df", "MARKET_CONTEXT",
+  "pd", "np", "sp", "sm", "scipy", "sympy", "statsmodels", "sklearn", "ta", "df", "MARKET_CONTEXT",
 ])
 
 // Tokenizador Python de una sola pasada (seguro contra XSS, sin innerHTML)
@@ -111,9 +112,15 @@ export default function CodeEditorViewer({
   isAgentWriting = false,
   templates = [],
   onLoadTemplate,
+  libraries = [],
+  librariesSummary = null,
+  isLibrariesMenuOpen = false,
+  setIsLibrariesMenuOpen = null,
 }) {
   const [copied, setCopied] = useState(false)
   const scrollContainerRef = useRef(null)
+  const textareaRef = useRef(null)
+  const scrollRafRef = useRef(null)
   const userPausedScrollRef = useRef(false)
   const lastLineCountRef = useRef(0)
 
@@ -122,6 +129,11 @@ export default function CodeEditorViewer({
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
+
+  const installedLibsCount = useMemo(
+    () => librariesSummary?.installed_count ?? libraries.filter((l) => l.installed).length,
+    [librariesSummary, libraries]
+  )
 
   const lineCount = code ? code.split("\n").length : 1
   const lineNumbers = useMemo(
@@ -139,24 +151,109 @@ export default function CodeEditorViewer({
     }
   }, [isAgentWriting])
 
-  // Auto-scroll smooth siguiendo las líneas mientras Woody escribe el script
+  // Auto-scroll rAF sin saltos mientras Woody escribe el script
   useEffect(() => {
     const el = scrollContainerRef.current
     if (!el || !isAgentWriting || userPausedScrollRef.current) return
     if (lineCount !== lastLineCountRef.current) {
       lastLineCountRef.current = lineCount
-      el.scrollTo({
-        top: el.scrollHeight,
-        behavior: "smooth",
+      if (scrollRafRef.current != null) {
+        cancelAnimationFrame(scrollRafRef.current)
+      }
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null
+        el.scrollTop = el.scrollHeight
       })
     }
   }, [code, lineCount, isAgentWriting])
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current != null) {
+        cancelAnimationFrame(scrollRafRef.current)
+      }
+    }
+  }, [])
 
   const handleEditorScroll = () => {
     const el = scrollContainerRef.current
     if (!el || !isAgentWriting) return
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
     userPausedScrollRef.current = distanceFromBottom > 60
+  }
+
+  const handleInsertLibrarySnippet = useCallback(
+    (snippet) => {
+      if (!snippet || typeof snippet !== "string") return
+      const current = code || ""
+      const existingLines = new Set(current.split("\n").map((l) => l.trim()))
+      const missingLines = snippet
+        .split("\n")
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim() && !existingLines.has(l.trim()))
+
+      if (missingLines.length === 0) return
+
+      const block = missingLines.join("\n")
+      if (!current.trim()) {
+        setCode(block + "\n")
+        return
+      }
+      setCode(block + "\n" + current)
+    },
+    [code, setCode]
+  )
+
+  const handleKeyDown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault()
+      if (!isRunning && !isAgentWriting) onRun()
+      return
+    }
+
+    if (e.key !== "Tab") return
+    e.preventDefault()
+
+    const textarea = textareaRef.current
+    if (!textarea) return
+    const start = textarea.selectionStart
+    const end = textarea.selectionEnd
+    const value = code || ""
+
+    if (e.shiftKey) {
+      const lineStart = value.lastIndexOf("\n", start - 1) + 1
+      const segment = value.slice(lineStart, end)
+      let removedBeforeStart = 0
+      const updated = segment
+        .split("\n")
+        .map((line, idx) => {
+          const match = line.match(/^( {1,4}|\t)/)
+          if (!match) return line
+          if (idx === 0) {
+            removedBeforeStart = Math.min(match[0].length, Math.max(0, start - lineStart))
+          }
+          return line.slice(match[0].length)
+        })
+        .join("\n")
+
+      const nextCode = value.slice(0, lineStart) + updated + value.slice(end)
+      setCode(nextCode)
+      const delta = segment.length - updated.length
+      requestAnimationFrame(() => {
+        if (!textareaRef.current) return
+        textareaRef.current.selectionStart = Math.max(lineStart, start - removedBeforeStart)
+        textareaRef.current.selectionEnd = Math.max(lineStart, end - delta)
+      })
+      return
+    }
+
+    const nextCode = value.slice(0, start) + "    " + value.slice(end)
+    setCode(nextCode)
+    requestAnimationFrame(() => {
+      if (!textareaRef.current) return
+      textareaRef.current.selectionStart = start + 4
+      textareaRef.current.selectionEnd = start + 4
+    })
   }
 
   return (
@@ -195,6 +292,25 @@ export default function CodeEditorViewer({
         </div>
 
         <div className="flex items-center gap-2">
+          {libraries.length > 0 && setIsLibrariesMenuOpen && (
+            <button
+              type="button"
+              onClick={() => setIsLibrariesMenuOpen((prev) => !prev)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-mono transition-colors ${
+                isLibrariesMenuOpen
+                  ? "bg-emerald-500/20 text-[#00f5c4] border-emerald-500/50"
+                  : "bg-[#0e1c24] hover:border-emerald-500/45 text-emerald-300 border-emerald-500/25"
+              }`}
+              title="Abrir menú de librerías científicas y de backtesting"
+            >
+              <BookOpen className="w-3 h-3" />
+              <span>Librerías</span>
+              <span className="px-1 rounded bg-emerald-500/15 text-[#00f5c4] text-[9px] font-bold">
+                {installedLibsCount}/{libraries.length}
+              </span>
+            </button>
+          )}
+
           <button
             onClick={handleCopy}
             className="p-1 hover:bg-emerald-500/10 rounded text-slate-400 hover:text-emerald-300 transition-colors"
@@ -207,6 +323,7 @@ export default function CodeEditorViewer({
             onClick={() => onRun()}
             disabled={isRunning || isAgentWriting}
             className="flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-[#00f5c4] border border-emerald-500/50 rounded font-semibold text-xs shadow-[0_0_10px_rgba(0,245,196,0.15)] transition-all disabled:opacity-50"
+            title="Ejecutar script (Ctrl+Enter)"
           >
             {isRunning ? (
               <>
@@ -223,11 +340,20 @@ export default function CodeEditorViewer({
         </div>
       </div>
 
+      {/* Menú colapsable de Librerías Científicas & Backtesting */}
+      <SandboxLibrariesMenu
+        libraries={libraries}
+        summary={librariesSummary}
+        isOpen={isLibrariesMenuOpen}
+        onClose={() => setIsLibrariesMenuOpen && setIsLibrariesMenuOpen(false)}
+        onInsertSnippet={handleInsertLibrarySnippet}
+      />
+
       {/* Viewport unificado con scroll funcional pero scrollbar oculto */}
       <div
         ref={scrollContainerRef}
         onScroll={handleEditorScroll}
-        className="flex-1 overflow-auto scrollbar-hidden scroll-smooth relative"
+        className="flex-1 overflow-auto scrollbar-hidden relative"
       >
         <div className="flex min-h-full min-w-full w-max">
           {/* Numeración de líneas alineada con el scroll del código */}
@@ -252,8 +378,10 @@ export default function CodeEditorViewer({
             </pre>
 
             <textarea
+              ref={textareaRef}
               value={code}
               onChange={(e) => setCode(e.target.value)}
+              onKeyDown={handleKeyDown}
               spellCheck={false}
               wrap="off"
               autoCapitalize="off"

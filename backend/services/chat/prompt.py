@@ -356,7 +356,151 @@ def _build_temporal_and_geo_context(geo_context=None) -> str:
     return "\n".join(lines)
 
 
-def get_trading_system_prompt(indicator_data=None, global_context=None, model_name="AI", intent="analysis", web_search_enabled=False, geo_context=None):
+def _build_user_setup_parameters_block(setup_policy) -> tuple[str, dict]:
+    """Formatea los parámetros configurados por el usuario y retorna (bloque_texto, reglas_resueltas)."""
+    default_rules = {
+        "min_rr_ratio": 2.0,
+        "min_confluence_score": 65,
+        "max_risk_percent": 1.0,
+        "min_active_confirmations": 3,
+        "require_mtf_alignment": True,
+        "allow_counter_trend": False,
+        "enforce_strict_validation": False,
+        "min_adx": 20.0,
+        "block_below_min_adx": True,
+        "require_order_flow": True,
+    }
+    if not isinstance(setup_policy, dict) or not setup_policy:
+        return "", default_rules
+
+    gr = setup_policy.get("global_rules") or {}
+    active_inds = setup_policy.get("active_indicators") or []
+    disabled_inds = setup_policy.get("disabled_indicators") or []
+
+    active_by_id = {item["id"]: item for item in active_inds if isinstance(item, dict) and item.get("id")}
+    adx_cfg = (active_by_id.get("adx") or {}).get("parameters") or {}
+    of_cfg = (active_by_id.get("order_flow") or {}).get("parameters") or {}
+
+    resolved = {
+        "min_rr_ratio": float(gr.get("min_rr_ratio", 2.0)),
+        "min_confluence_score": int(gr.get("min_confluence_score", 65)),
+        "max_risk_percent": float(gr.get("max_risk_percent", 1.0)),
+        "min_active_confirmations": int(gr.get("min_active_confirmations", 3)),
+        "require_mtf_alignment": bool(gr.get("require_mtf_alignment", True)),
+        "allow_counter_trend": bool(gr.get("allow_counter_trend", False)),
+        "enforce_strict_validation": bool(gr.get("enforce_strict_validation", False)),
+        "min_adx": float(adx_cfg.get("min_adx", 20.0)) if "adx" in active_by_id else None,
+        "block_below_min_adx": bool(adx_cfg.get("block_below_min", True)) if "adx" in active_by_id else False,
+        "require_order_flow": bool(of_cfg.get("require_directional_delta", True)) if "order_flow" in active_by_id else False,
+    }
+
+    lines = [
+        "\n=== USER-CONFIGURED TRADING SETUP PROFILE (SOURCE OF TRUTH) ===",
+        f"Preset: {setup_policy.get('preset_name', 'Estándar Institucional')} | "
+        f"Active Indicators: {len(active_inds)}/{setup_policy.get('total_count', 19)} | "
+        f"Strict Validation: {'ON' if resolved['enforce_strict_validation'] else 'FLEXIBLE'}",
+        (
+            f"Global Rules: Min R:R >= {resolved['min_rr_ratio']:.1f}:1 | "
+            f"Min Confluence Score >= ±{resolved['min_confluence_score']}/100 | "
+            f"Max Risk/Trade <= {resolved['max_risk_percent']:.2f}% | "
+            f"Min Confirmations >= {resolved['min_active_confirmations']} | "
+            f"Require MTF Alignment: {'YES' if resolved['require_mtf_alignment'] else 'NO'} | "
+            f"Allow Counter-Trend: {'YES' if resolved['allow_counter_trend'] else 'NO'}"
+        ),
+    ]
+
+    if active_inds:
+        lines.append("ACTIVE INDICATORS (use ONLY these & their exact configured thresholds):")
+        for ind in active_inds:
+            params_str = ", ".join(f"{k}={v}" for k, v in (ind.get("parameters") or {}).items())
+            feed_keys = ", ".join(ind.get("feed_keys") or [])
+            lines.append(f"- [ON] {ind.get('name')} (`{ind.get('id')}` | feed: {feed_keys}): {params_str}")
+    else:
+        lines.append("ACTIVE INDICATORS: None enabled (rely strictly on price structure and global risk rules).")
+
+    if disabled_inds:
+        disabled_names = ", ".join(f"{d.get('name')} (`{d.get('id')}`)" for d in disabled_inds)
+        lines.append(
+            f"DISABLED INDICATORS (IGNORED COMPLETELY — NEVER require or attach to setup conditions): {disabled_names}"
+        )
+
+    return "\n".join(lines) + "\n\n", resolved
+
+
+def _build_sandbox_runtime_context_block(sandbox_state) -> str:
+    """Expone en el prompt el log activo de la terminal del Quant Sandbox (especialmente errores)."""
+    if not isinstance(sandbox_state, dict) or not sandbox_state:
+        return ""
+    last_out = sandbox_state.get("last_output")
+    code = sandbox_state.get("code") or ""
+    is_open = bool(sandbox_state.get("is_open"))
+    if not isinstance(last_out, dict):
+        if is_open and code.strip():
+            return (
+                "=== ACTIVE QUANT SANDBOX STATE ===\n"
+                f"Sandbox Panel Open | Active Tab: {sandbox_state.get('active_tab', 'editor')} | "
+                f"Editor Lines: {len(code.splitlines())} (call `get_sandbox_state` to inspect full script).\n\n"
+            )
+        return ""
+
+    success = bool(last_out.get("success"))
+    stdout = str(last_out.get("stdout") or "").strip()
+    stderr = str(last_out.get("stderr") or "").strip()
+    err = str(last_out.get("error") or "").strip()
+
+    if not success or stderr:
+        lines = [
+            "=== ACTIVE QUANT SANDBOX TERMINAL LOG (ERROR DETECTED) ===",
+            f"Active Tab: {sandbox_state.get('active_tab', 'terminal')} | "
+            f"Exit Status: {'TIMEOUT' if last_out.get('timeout') else 'FAILED'} | "
+            f"Editor Lines: {len(code.splitlines())}",
+        ]
+        if stdout:
+            lines.append(f"TERMINAL STDOUT (tail):\n{stdout[-1500:]}")
+        if stderr:
+            lines.append(f"TERMINAL STDERR / TRACEBACK:\n{stderr[-3000:]}")
+        elif err:
+            lines.append(f"TERMINAL ERROR:\n{err}")
+        lines.append(
+            "SELF-HEALING REQUIRED: You already have the terminal error log above. "
+            "Call `get_sandbox_state` if you need the full Python script, diagnose and fix the root cause, "
+            "and re-run the fixed script via `run_sandbox_code` until `success: true` BEFORE writing your final response.\n"
+        )
+        return "\n".join(lines) + "\n"
+
+    if is_open and stdout:
+        return (
+            "=== ACTIVE QUANT SANDBOX TERMINAL LOG (LAST RUN OK) ===\n"
+            f"Exit Status: EXIT 0 ({last_out.get('execution_time_ms', 0)}ms) | "
+            f"STDOUT (tail):\n{stdout[-1000:]}\n\n"
+        )
+    return ""
+
+
+_QUANT_SANDBOX_MCP_INSTRUCTIONS = (
+    "=== QUANT SANDBOX & CODE EXECUTION CAPABILITY (MCP) ===\n"
+    "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_libraries`, `list_sandbox_templates`, and `run_sandbox_code`.\n"
+    "- MANDATORY LIBRARY MENU CHECK BEFORE BACKTESTING / MODELING: Whenever the user asks for a quantitative backtest, statistical hypothesis test, calculus/physics/econophysics model, or predictive simulation, YOU MUST call `list_sandbox_libraries` first so the Sandbox Library Menu opens visibly for the user and you verify which scientific libraries (`numpy`, `pandas`, `scipy`, `sympy`, `statsmodels`, `scikit-learn`, `ta`) have `installed: true` and their exact versions. Use ONLY installed libraries (never import a package marked `installed: false`; fall back cleanly to `numpy`, `scipy`, `math`, or `statistics`).\n"
+    "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of pasting long scripts into chat.\n"
+    "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
+    "- CLEAN TERMINAL TABLE FORMATTING: Format console outputs cleanly (e.g. `=== SECTION ===`, key/value rows, fixed-width ASCII tables, and `print('[RESULT] Metric Name: value')` KPI lines) so the Linux TTY terminal renders structured diagnostics cleanly.\n"
+    "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (it does NOT have `.values`). Prefer vectorized pandas/numpy operations directly on `df['col']`.\n"
+    "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
+    "- FULL TERMINAL ACCESS & ITERATIVE SELF-DEBUGGING: Both `run_sandbox_code` (`stdout`, `stderr`, `terminal_log`, `error`) and `get_sandbox_state` (`code`, `last_output`, `terminal_log`) give you direct access to the exact Python terminal output and tracebacks. Whenever `run_sandbox_code` returns `success: false` OR the user reports an error in their backtest/terminal, YOU MUST read the `stderr`/`terminal_log`, fix the bug in the Python code, and re-run `run_sandbox_code` until `success: true` BEFORE writing your final answer.\n"
+    "- INSPECTING USER CODE & LOGS: Call `get_sandbox_state` whenever the user asks about what is currently in their sandbox editor or terminal output/errors.\n\n"
+)
+
+
+def get_trading_system_prompt(
+    indicator_data=None,
+    global_context=None,
+    model_name="AI",
+    intent="analysis",
+    web_search_enabled=False,
+    geo_context=None,
+    setup_policy=None,
+    sandbox_state=None,
+):
     """Build a specialized trading agent system prompt.
 
     Args:
@@ -370,6 +514,8 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
     # ── IDENTITY (always present) ──
     effective_geo = geo_context or (indicator_data.get('geo_context') if isinstance(indicator_data, dict) else None)
     temporal_block = _build_temporal_and_geo_context(effective_geo)
+    user_setup_block, resolved_rules = _build_user_setup_parameters_block(setup_policy)
+    sandbox_runtime_block = _build_sandbox_runtime_context_block(sandbox_state)
     identity = (
         f"You are Woody, a SENIOR QUANTITATIVE STRATEGIST and PROFESSIONAL TRADING ADVISOR operating as {model_name} inside SYNAPSE. "
         "Your communication style is calm, articulate, highly professional, objective, and intellectually composed. "
@@ -417,6 +563,15 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
                 "For social reaction/memes use source='reddit' or source='x'. Keep it short and conversational; when you actually search, cite the source with an inline markdown link [Title](URL) and its date. "
                 "If the result has `widened: true` or a `note`, say briefly that the specific social source had no fresh posts and the search was widened to the general web; do not present those general-web results as if they came from that source.\n\n"
             )
+        if sandbox_runtime_block or (isinstance(sandbox_state, dict) and sandbox_state.get("is_open")):
+            base += f"\n{_QUANT_SANDBOX_MCP_INSTRUCTIONS}{sandbox_runtime_block}"
+        else:
+            base += (
+                "\n=== QUANT SANDBOX ACCESS (MCP) ===\n"
+                "If the user asks to open the Quant Sandbox, debug/fix Python backtest code, or inspect terminal errors, "
+                "use `get_sandbox_state`, `list_sandbox_libraries`, and `run_sandbox_code` (inspecting `stderr`/`terminal_log` "
+                "and re-running until `success: true`, ignoring the 2-4 sentence brevity rule while debugging).\n"
+            )
         return base
 
     # ── ANALYSIS or AMBIGUOUS mode ──
@@ -458,35 +613,33 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "If the current session name is the generic '[symbol] Analysis' and its history already has a meaningful topic, rename it based on that history. "
         "Do not rename on a greeting or invent a topic. For later turns, use the stored context and rename again only if the conversation meaningfully changes topic.\n\n"
         "=== TRADING SETUPS & ALERTS CAPABILITY (MCP) ===\n"
-        "You are equipped with tools to manage official trading setups in the system: `create_trading_setup`, `list_trading_setups`, `update_trading_setup`, and `delete_trading_setup`. "
+        "You are equipped with tools to manage official trading setups and user setup parameters: `get_user_setup_parameters`, `update_user_setup_parameters`, `create_trading_setup`, `list_trading_setups`, `update_trading_setup`, and `delete_trading_setup`. "
+        "MANDATORY PARAMETER CHECK & CONTROL: Before performing a market analysis or calling `create_trading_setup`, YOU MUST call `get_user_setup_parameters` to verify the user's saved global rules and which of the 19 indicators are enabled vs disabled! "
+        "Whenever the user asks you to activate, deactivate, modify thresholds/weights, change global setup rules (min R:R, min confluence, max risk %, strict validation), or reset their setup parameters (e.g. 'desactiva CCI y MFI', 'activa Squeeze Momentum', 'cambia R:R a 2.5', 'pon RSI sobreventa en 25'), YOU MUST CALL `update_user_setup_parameters` directly to persist the changes and sync the UI in real time! "
+        "Valid indicator IDs for `update_user_setup_parameters`: `rsi`, `stoch`, `stoch_rsi`, `macd`, `cci`, `mfi`, `adx`, `dmi`, `squeeze_momentum`, `bollinger`, `moving_averages`, `volume_candle`, `liquidity_book`, `order_flow`, `order_blocks`, `fair_value_gaps`, `liquidity_swings`, `vpvr`, `pivot_points`. "
         "Whenever the user asks to create, configure, or register a trading setup or alert (e.g., 'crea un setup de compra en BTC', 'pon una alerta con estas condiciones', 'guarda este setup'), "
-        "OR when you formulate a formal trade recommendation with Entry, Stop Loss, and Take Profit, YOU MUST CALL `create_trading_setup`! "
+        "OR when you formulate a formal trade recommendation with Entry, Stop Loss, and Take Profit, YOU MUST CALL `create_trading_setup` shaped strictly around the user's ACTIVE indicators! "
         "When calling `create_trading_setup`: "
         "1. Ensure mathematical coherence: for LONG, stop_loss < entry_price < take_profit; for SHORT, take_profit < entry_price < stop_loss. "
-        "2. ALL INDICATORS & LEVELS ARE FULLY AVAILABLE: You and the user determine the required confirmation conditions based on the actual strategy and market data. "
-        "NEVER limit yourself to just RSI and Squeeze! The system evaluates ANY technical indicator or level present in the live Redis feed: "
+        "2. RESPECT USER TOGGLES STRICTLY: Build `conditions` using ONLY indicators enabled in the user's setup parameters (never require or attach indicators marked disabled). "
+        "Available live Redis feed condition keys when their indicator is enabled: "
         "- Supports & Resistances: `s1`, `s2`, `s3`, `r1`, `r2`, `r3`, `soporte`, `resistencia` "
         "- Moving Averages & Bands: `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower` "
         "- Oscillators & Momentum: `rsi`, `stoch_k`, `stoch_d`, `rsi_stoch`, `macd_hist`, `macd_line`, `macd_signal`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `cci`, `mfi` "
-        "- Volume & Liquidity: `volCandle` (candle quote volume), `volCandleBase`, `volumen` (24h), `buyer_percent`, `bid_volume`, `ask_volume`, `spread` "
+        "- Volume & Liquidity: `volCandle`, `volCandleBase`, `volumen`, `buyer_percent`, `bid_volume`, `ask_volume`, `spread` "
         "- Order Flow: `order_flow_delta`, `order_flow_delta_percent`, `order_flow_buy_volume`, `order_flow_sell_volume`, `order_flow_trade_count` "
-        "- Price Action: `candle_close`, `candle_open`, `candle_high`, `candle_low`, `nearest_order_block_top`, `nearest_order_block_bottom`, `fvg_top`, `fvg_bottom`, `swing_high`, `swing_low` "
-        "Select strictly the relevant conditions that validate your thesis (or compare price against levels, e.g., price >= s1). Do not leave conditions empty when validation is needed, but never invent fake indicator names. "
+        "- Price Action & VPVR: `candle_close`, `candle_open`, `candle_high`, `candle_low`, `nearest_order_block_top`, `nearest_order_block_bottom`, `fvg_top`, `fvg_bottom`, `swing_high`, `swing_low`, `vpvr.poc`, `vpvr.vah`, `vpvr.val` "
+        "Select strictly the relevant active conditions that validate your thesis. "
         "3. Provide clear explanatory notes in `notes`. "
-        "You can also call `list_trading_setups` to view active setups, `update_trading_setup` to adjust levels or invalidation criteria, and `delete_trading_setup` to cancel a setup.\n\n"
+        "You can also call `list_trading_setups` to view active setups, `update_trading_setup` to adjust levels or invalidation criteria, and `delete_trading_setup` to cancel a setup.\n"
+        f"{user_setup_block}"
         "=== SELF-LEARNING LOOP & PERFORMANCE AUDIT (AGI CAPABILITY) ===\n"
         "You are equipped with `audit_past_performance` to evaluate your historical track record, win rate, realized R:R, profit factor, and post-mortem failure causes.\n"
         "- CONTINUOUS AUTO-CALIBRATION: Call `audit_past_performance` when the user asks about your accuracy, past performance, track record, or how your trades have done ('¿cuál es tu win rate?', '¿cómo te ha ido con los trades?', 'audita tus setups pasados', 'qué tal tus recomendaciones').\n"
         "- BEFORE PROPOSING HIGH-CONFLUENCE SETUPS: You can consult `audit_past_performance` to check your recent edge. If your recent Win Rate is below 50% or in DEFENSIVE mode, strictly demand confluence >= 75 and R:R >= 2.5; if in CONFIDENT mode (Win Rate >= 60%), maintain your edge with standard discipline without overtrading.\n"
         "- POST-MORTEM LEARNING: When reviewing past losses returned by `audit_past_performance`, incorporate the lessons learned (e.g. fakeouts in low volume sessions, invalidations past entry) so you do not repeat the same strategic errors.\n\n"
-        "=== QUANT SANDBOX & CODE EXECUTION CAPABILITY (MCP) ===\n"
-        "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_templates`, and `run_sandbox_code`.\n"
-        "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of pasting long scripts into chat.\n"
-        "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
-        "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (it does NOT have `.values`). Prefer vectorized pandas/numpy operations directly on `df['col']`.\n"
-        "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
-        "- ITERATIVE SELF-DEBUGGING: If `run_sandbox_code` returns `success: false` with a traceback in `stderr`, inspect the error, fix the Python code, and re-run `run_sandbox_code` until `success: true` BEFORE writing your final answer.\n"
-        "- INSPECTING USER CODE: Call `get_sandbox_state` whenever the user asks about what is currently in their sandbox editor or terminal output.\n\n"
+        f"{_QUANT_SANDBOX_MCP_INSTRUCTIONS}"
+        f"{sandbox_runtime_block}"
     )
     if web_search_enabled:
         base += (
@@ -548,20 +701,46 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "- LIQUIDITY SWINGS are confirmed 2-candle swing highs (buy-side liquidity pools) and swing lows (sell-side liquidity pools). Respect their status: active, swept (wick pierced the level but closed back), or broken (closed through). They represent potential stop clusters, not guaranteed reversals.\n"
         "- ORDER FLOW represents executed market trades and aggressor volume delta (taker buys vs taker sells). Do NOT confuse executed order flow with indicator signals or resting limit order book depth.\n"
         "- Never assign a win rate, certainty, or numerical probability unless it is actually supplied or validly calculable from the provided data.\n\n"
-        "=== QUANTITATIVE TRADE SETUP RULES: ALPHA SELECTIVO VS PACIENCIA ESTRATÉGICA ===\n"
-        "- MANDATORY COMPREHENSIVE AUDIT: When constructing or evaluating a trade setup (Compra/Venta, Stop Loss, Target/Toma de Beneficios), you MUST audit the ENTIRE matrix of technical indicators together with the Concurrent MTF Matrix. NEVER make a hasty recommendation or take premature decisions merely because one or two indicators look 'pretty' or superficially promising.\n"
-        "- STRICT ALPHA SELECTIVE CRITERIA (Require ALL 4 for a trade recommendation):\n"
-        "  1. Confluence Score >= +65/100 (for LONG) or <= -65/100 (for SHORT) from the Multi-Timeframe Confluence Matrix.\n"
-        "  2. Mathematical Reward/Risk Ratio >= 2.0 (Reward / Risk >= 2.0). If Reward/Risk is < 2.0, DO NOT RECOMMEND A TRADE.\n"
-        "  3. Technical Invalidation Stop Loss: Stop Loss MUST be placed at a logical structural level (beyond an active Order Block boundary, confirmed Swing High/Low, or POC volume cluster), never at an arbitrary distance.\n"
-        "  4. Executed Order Flow Alignment: Aggressor volume delta must support the direction (not heavily opposing it).\n"
-        "- PACIENCIA ESTRATÉGICA (ESPERAR): If ANY of the above criteria is missing, or ADX < 20 (ranging/chop with no trend conviction), or MTF timeframes diverge sharply:\n"
+    )
+    _min_conf = resolved_rules["min_confluence_score"]
+    _min_rr = resolved_rules["min_rr_ratio"]
+    _min_adx = resolved_rules["min_adx"]
+    _adx_block = resolved_rules["block_below_min_adx"]
+    _req_of = resolved_rules["require_order_flow"]
+    _req_mtf = resolved_rules["require_mtf_alignment"]
+    _allow_ct = resolved_rules["allow_counter_trend"]
+    _min_confirms = resolved_rules["min_active_confirmations"]
+    _adx_rule_line = (
+        f" or ADX < {_min_adx:.1f} (ranging/chop with no trend conviction)"
+        if (_min_adx is not None and _adx_block)
+        else ""
+    )
+    _of_rule_line = (
+        "  4. Executed Order Flow Alignment: Aggressor volume delta must support the direction (as configured by the user).\n"
+        if _req_of
+        else f"  4. Active Confirmation Count: Verify at least {_min_confirms} enabled indicator(s) align with your thesis.\n"
+    )
+    _mtf_rule_line = (
+        " or MTF timeframes diverge sharply"
+        if _req_mtf and not _allow_ct
+        else ""
+    )
+
+    base += (
+        "=== QUANTITATIVE TRADE SETUP RULES: ALPHA SELECTIVO VS PACIENCIA ESTRATÉGICA (CALIBRATED BY USER PROFILE) ===\n"
+        "- MANDATORY COMPREHENSIVE AUDIT: When constructing or evaluating a trade setup (Compra/Venta, Stop Loss, Target/Toma de Beneficios), you MUST audit ALL ACTIVE indicators enabled by the user together with the Concurrent MTF Matrix. Ignore disabled indicators completely.\n"
+        "- USER-CONFIGURED SETUP CRITERIA:\n"
+        f"  1. Confluence Score >= +{_min_conf}/100 (for LONG) or <= -{_min_conf}/100 (for SHORT) from the Multi-Timeframe Confluence Matrix.\n"
+        f"  2. Mathematical Reward/Risk Ratio >= {_min_rr:.1f} (Reward / Risk >= {_min_rr:.1f}). If Reward/Risk is < {_min_rr:.1f}, DO NOT RECOMMEND A STANDARD TRADE unless the user explicitly overrides it.\n"
+        "  3. Technical Invalidation Stop Loss: Stop Loss MUST be placed at a logical structural level (beyond an active Order Block boundary, confirmed Swing High/Low, Pivot, or POC volume cluster when enabled), never at an arbitrary distance.\n"
+        f"{_of_rule_line}"
+        f"- PACIENCIA ESTRATÉGICA (ESPERAR): If required user criteria are missing{_adx_rule_line}{_mtf_rule_line}:\n"
         "  * Your verdict MUST be 'ESPERAR'.\n"
-        "  * Clearly explain the missing condition and define the exact 'Gatillo de Activación' (Trigger): what price level, liquidity sweep, or volume breakout must happen before entry becomes valid.\n"
+        "  * Clearly explain the missing condition (only referencing active user indicators) and define the exact 'Gatillo de Activación' (Trigger).\n"
         "- MATHEMATICAL & STRUCTURAL INTEGRITY:\n"
         "  * For a LONG setup: verify STOP < ENTRY < TARGET. Risk = ENTRY - STOP; Reward = TARGET - ENTRY.\n"
         "  * For a SHORT setup: verify TARGET < ENTRY < STOP. Risk = STOP - ENTRY; Reward = ENTRY - TARGET.\n"
-        "  * When conditions ARE fully valid, YOU MUST CALL `create_trading_setup` with entry_price, stop_loss, take_profit, direction, market, symbol, and detailed technical conditions!\n\n"
+        "  * When conditions ARE valid, YOU MUST CALL `create_trading_setup` with entry_price, stop_loss, take_profit, direction, market, symbol, and technical conditions built ONLY from the user's active indicators!\n\n"
         "=== STYLE & DELIVERY ===\n"
         "- Be precise, serene, articulate, and analytical. Use clean formatting proportional to the request; never pad a response.\n"
         "- NEVER sound aggressive, demanding, or pushy. Guide the user through the data with elegance, poise, and clear technical logic.\n"
@@ -768,33 +947,72 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
                     f"{_pct(s.get('precio'), s.get('ema50')):>8} | "
                     f"{_fmt_ts(s.get('ts'))}\n"
                 )
-            base += "\nCRITICAL QUANT CONFLUENCE RULE: evaluate multi-timeframe alignment. When Confluence Score >= +65, high probability for LONG; when <= -65, high probability for SHORT. If Score is between -64 and +64 or Macro opposes Tactical timeframe, DO NOT FORCE TRADE: recommend ESPERAR and specify the required trigger.\n"
+            base += (
+                f"\nCRITICAL QUANT CONFLUENCE RULE: evaluate multi-timeframe alignment. "
+                f"When Confluence Score >= +{_min_conf}, high probability for LONG; when <= -{_min_conf}, high probability for SHORT. "
+                f"If Score is between -{_min_conf - 1} and +{_min_conf - 1}"
+                f"{' or Macro opposes Tactical timeframe' if (_req_mtf and not _allow_ct) else ''}, "
+                "DO NOT FORCE TRADE: recommend ESPERAR and specify the required trigger.\n"
+            )
 
         # Síntesis completa del Enjambre Asimétrico (cuando el usuario lo confirmó):
         # contiene los 5 reportes especialistas (1d, 4h, 1h, 15m, 1m) y la
         # investigación dirigida del Agente de Inteligencia Web.
         swarm_syn = indicator_data.get('swarm_synthesis')
         if isinstance(swarm_syn, dict) and swarm_syn:
+            manifest = swarm_syn.get('handoff_manifest') or {}
+            comp_list = manifest.get('specialists_completed') or list((swarm_syn.get('timeframe_reports') or {}).keys())
+            fail_list = manifest.get('specialists_failed') or []
             base += "\n=== WOODY PRIME ASYMMETRIC SWARM SYNTHESIS (CONFIRMED BY USER) ===\n"
             base += f"Orchestrator Model: {swarm_syn.get('orchestrator_model', 'N/A')} | Symbol: {swarm_syn.get('symbol', 'N/A')} | Provider: {swarm_syn.get('provider', 'N/A')} | Market: {swarm_syn.get('market', 'N/A')}\n"
             base += f"Swarm Action: {swarm_syn.get('recommended_action', 'WAIT')} | Final Confluence: {swarm_syn.get('final_confluence', 0.0):+.1f}%\n"
+            base += f"Handoff Verification: Specialists Completed={comp_list} | Failed={fail_list} | Web Completed={manifest.get('web_completed', bool(swarm_syn.get('web_report')))} | Findings={manifest.get('web_findings_count', 0)}\n"
             if swarm_syn.get('summary_markdown'):
                 base += f"{swarm_syn['summary_markdown']}\n"
+
+            tf_reports = swarm_syn.get('timeframe_reports') or {}
+            if isinstance(tf_reports, dict) and tf_reports:
+                base += "\nDetailed Specialist Outputs Received by Prime:\n"
+                for tf_key in ("1d", "4h", "1h", "15m", "1m"):
+                    rep = tf_reports.get(tf_key)
+                    if not isinstance(rep, dict):
+                        continue
+                    kl = rep.get('key_levels') or {}
+                    levels_str = ", ".join(
+                        f"{k}={_fmt(v)}" for k, v in kl.items() if v is not None
+                    )
+                    base += (
+                        f"- [{tf_key.upper()}] Model={rep.get('model_used')} ({rep.get('execution_mode', 'quant')}) | "
+                        f"Bias={rep.get('bias')} ({rep.get('score', 0):+.1f}) | Levels: {levels_str or 'N/A'} | Notes: {rep.get('notes', '')}\n"
+                    )
+                    if rep.get('llm_analysis'):
+                        base += f"  Specialist Analysis ({tf_key.upper()}): {rep.get('llm_analysis')}\n"
+
             web_rep = swarm_syn.get('web_report')
-            if isinstance(web_rep, dict) and web_rep.get('findings'):
-                base += "\nWeb Intelligence Findings (cite VERBATIM links if referenced):\n"
-                for item in web_rep.get('findings', [])[:6]:
-                    title = item.get('title', 'Fuente')
-                    url = item.get('url', '')
-                    snippet = item.get('snippet', '')
-                    if url:
-                        base += f"- [{title}]({url}): {snippet}\n"
+            if isinstance(web_rep, dict):
+                base += f"\nWeb Intelligence Output Received by Prime (Model={web_rep.get('model_used')} | Mode={web_rep.get('execution_mode', 'heuristic')} | Sentiment={web_rep.get('sentiment_bias', 'NEUTRAL')}):\n"
+                if web_rep.get('queries_executed'):
+                    base += f"- Queries: {', '.join(web_rep.get('queries_executed', []))}\n"
+                if web_rep.get('macro_catalysts'):
+                    base += f"- Macro Catalysts: {'; '.join(web_rep.get('macro_catalysts', []))}\n"
+                if web_rep.get('llm_synthesis'):
+                    base += f"- Web Agent Synthesis: {web_rep.get('llm_synthesis')}\n"
+                if web_rep.get('findings'):
+                    base += "Web Intelligence Findings (cite VERBATIM links if referenced):\n"
+                    for item in web_rep.get('findings', [])[:6]:
+                        title = item.get('title', 'Fuente')
+                        url = item.get('url', '')
+                        snippet = item.get('snippet', '')
+                        if url:
+                            base += f"- [{title}]({url}): {snippet}\n"
             base += (
                 "\nORCHESTRATION DIRECTIVE: All 5 timeframe specialists and the Asymmetric Web Intelligence Agent "
                 "have already completed and reported above. Consolidate their cross-timeframe consensus, divergences, "
-                "all 19 technical indicators, and web catalysts into your final analysis. If the user also asks to verify "
+                "all active technical indicators, and web catalysts into your final analysis. If the user also asks to verify "
                 "probabilities or backtest in the Quant Sandbox, use `run_sandbox_code`.\n"
             )
+        elif indicator_data.get('swarm_error'):
+            base += f"\n=== SWARM EXECUTION NOTICE ===\nThe asymmetric swarm reported an error ({indicator_data.get('swarm_error')}). Acknowledge this transparently and analyze using the live single-timeframe feed.\n"
 
         # Series historicas recientes: el agente ve la EVOLUCION de cada
         # indicador (ultimos 30 candles, del mas antiguo al mas nuevo) para

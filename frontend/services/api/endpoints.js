@@ -42,6 +42,11 @@ export const ENDPOINTS = {
   sandboxRun: () => `/sandbox/run`,
   sandboxTemplates: () => `/sandbox/templates`,
   sandboxTemplate: (templateId) => `/sandbox/templates/${encodeURIComponent(templateId)}`,
+  sandboxLibraries: () => `/sandbox/libraries`,
+
+  // ── User Setup Parameters endpoints ──
+  setupParameters: () => `/setups/parameters`,
+  setupParametersReset: () => `/setups/parameters/reset`,
 
   // ── Auth endpoints ──
   authRegister: () => `/auth/register`,

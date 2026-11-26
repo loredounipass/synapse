@@ -26,6 +26,7 @@ from services.chat.config import (
     get_api_key,
 )
 from services.chat.prompt import get_trading_system_prompt
+from services.setups.parameters_service import build_active_setup_policy
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,9 @@ def resolve_request_context(
     web_search_enabled: bool,
     streaming: bool,
     geo_context: dict | None = None,
+    owner_id=None,
+    setup_policy: dict | None = None,
+    sandbox_state: dict | None = None,
 ) -> dict:
     """Resuelve todo lo comun a una llamada al API y lo devuelve en un dict.
 
@@ -122,6 +126,28 @@ def resolve_request_context(
     # en casual/chat se omiten para no inflar el contexto.
     effective_data = indicator_data if intent in ('analysis', 'ambiguous') else None
     resolved_geo = geo_context or (indicator_data.get('geo_context') if isinstance(indicator_data, dict) else None)
+    has_sandbox_context = isinstance(sandbox_state, dict) and bool(
+        sandbox_state.get("is_open") or sandbox_state.get("last_output")
+    )
+    is_setup_or_sandbox_prompt = bool(
+        re.search(
+            r"\b(sandbox|backtest|python|script|simulaci[oó]n|kelly|monte\s*carlo|setup|par[aá]metros?|indicador(?:es)?|activa|desactiva)\b",
+            prompt or "",
+            re.IGNORECASE,
+        )
+        or (
+            has_sandbox_context
+            and re.search(
+                r"\b(error|traceback|fall[oó]|corrige|arregla|debug|terminal|log|stdout|stderr|c[oó]digo)\b",
+                prompt or "",
+                re.IGNORECASE,
+            )
+        )
+    )
+    effective_setup_policy = setup_policy
+    if effective_setup_policy is None and (intent in ("analysis", "ambiguous") or is_setup_or_sandbox_prompt):
+        effective_setup_policy = build_active_setup_policy(owner_id)
+
     system_prompt = get_trading_system_prompt(
         effective_data,
         global_context,
@@ -129,6 +155,8 @@ def resolve_request_context(
         intent=intent,
         web_search_enabled=web_search_enabled,
         geo_context=resolved_geo,
+        setup_policy=effective_setup_policy,
+        sandbox_state=sandbox_state,
     )
 
     # Resuelve los parametros de inferencia POR MODELO (ver AVAILABLE_MODELS),
@@ -137,10 +165,7 @@ def resolve_request_context(
     if temperature is None:
         temperature = float(model_config.get("temperature", DEFAULT_TEMPERATURE))
     cfg_max = int(model_config.get("max_tokens", DEFAULT_MAX_TOKENS))
-    is_sandbox_prompt = bool(
-        re.search(r"\b(sandbox|backtest|python|script|simulaci[oó]n|kelly|monte\s*carlo)\b", prompt or "", re.IGNORECASE)
-    )
-    if intent == "casual" and not is_sandbox_prompt:
+    if intent == "casual" and not is_setup_or_sandbox_prompt:
         effective_max_tokens = int(model_config.get("casual_max_tokens", CASUAL_MAX_TOKENS))
     else:
         effective_max_tokens = int(max_tokens) if max_tokens else cfg_max

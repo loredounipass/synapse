@@ -24,3 +24,8 @@ bullmq==2.14.0
 # ─── Data Analysis & Quantitative Backtesting (Sandbox) ───
 numpy==2.2.0
 pandas==2.2.3
+scipy>=1.14.1
+sympy>=1.13.3
+statsmodels>=0.14.4
+scikit-learn>=1.5.2
+ta>=0.11.0

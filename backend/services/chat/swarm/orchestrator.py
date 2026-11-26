@@ -11,9 +11,11 @@ Coordina el flujo de trabajo en 3 etapas asimétricas:
 """
 
 import concurrent.futures
+import datetime
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from services.chat.config import AVAILABLE_MODELS, DEFAULT_AGENT_MODELS, normalize_agent_models
 from services.chat.swarm.protocols import (
     TimeframeReport,
     AsymmetricHypothesis,
@@ -23,7 +25,6 @@ from services.chat.swarm.protocols import (
 from services.chat.swarm.timeframe_agent import (
     analyze_timeframe,
     TIMEFRAME_WEIGHT_HIERARCHY,
-    TIMEFRAME_MODEL_ROUTING,
 )
 from services.chat.swarm.web_intelligence import run_web_intelligence
 
@@ -86,12 +87,21 @@ def run_asymmetric_swarm(
     fetch_fn: Optional[Callable[..., Any]] = None,
     search_fn: Optional[Callable[..., Any]] = None,
     include_web: bool = True,
-    orchestrator_model: str = "nvidia-nemotron-ultra",
-    timeout_seconds: float = 4.0,
+    orchestrator_model: Optional[str] = None,
+    agent_models: Optional[Dict[str, str]] = None,
+    timeout_seconds: Optional[float] = None,
     progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    setup_policy: Optional[Dict[str, Any]] = None,
+    use_llm: bool = True,
 ) -> SwarmSynthesis:
     """Ejecuta el protocolo completo del enjambre multiagente asimétrico."""
-    logger.info(f"[WoodySwarm] Iniciando enjambre para {symbol} ({current_interval}) en {provider}")
+    base_override = {"prime": orchestrator_model} if orchestrator_model in AVAILABLE_MODELS else None
+    resolved_models = normalize_agent_models(agent_models, base_models=base_override)
+    effective_prime_model = resolved_models.get("prime", DEFAULT_AGENT_MODELS["prime"])
+    logger.info(
+        f"[WoodySwarm] Iniciando enjambre para {symbol} ({current_interval}) en {provider} "
+        f"| models={resolved_models}"
+    )
 
     def _emit(agent: str, status: str, detail: Optional[str] = None) -> None:
         if progress_cb:
@@ -107,6 +117,8 @@ def run_asymmetric_swarm(
     # 1. Ejecución Concurrente de Especialistas por Temporalidad
     # ─────────────────────────────────────────────────────────────────
     timeframe_reports: Dict[str, TimeframeReport] = {}
+    specialists_completed: List[str] = []
+    specialists_failed: List[str] = []
 
     def _worker(tf: str) -> TimeframeReport:
         return analyze_timeframe(
@@ -115,6 +127,9 @@ def run_asymmetric_swarm(
             market=market,
             provider=provider,
             fetch_fn=fetch_fn,
+            model_override=resolved_models.get(tf),
+            setup_policy=setup_policy,
+            use_llm=use_llm,
         )
 
     for tf in SWARM_TIMEFRAMES:
@@ -130,9 +145,11 @@ def run_asymmetric_swarm(
                 try:
                     rep = fut.result()
                     timeframe_reports[rep.timeframe] = rep
+                    specialists_completed.append(rep.timeframe)
                     _emit(rep.timeframe, "done")
                 except Exception as e:
                     logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
+                    specialists_failed.append(tf)
                     timeframe_reports[tf] = TimeframeReport(
                         timeframe=tf,
                         bias="NEUTRAL",
@@ -141,7 +158,8 @@ def run_asymmetric_swarm(
                         provider=provider,
                         market=market,
                         notes=f"Error en worker: {e}",
-                        model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
+                        model_used=resolved_models.get(tf, DEFAULT_AGENT_MODELS.get(tf, "nvidia-nemotron")),
+                        execution_mode="error",
                     )
                     _emit(tf, "error", str(e))
         except concurrent.futures.TimeoutError:
@@ -151,6 +169,7 @@ def run_asymmetric_swarm(
             if fut not in completed_futures:
                 fut.cancel()
                 logger.warning(f"[WoodySwarm] Timeout ({timeout_seconds}s) en especialista {tf}")
+                specialists_failed.append(tf)
                 timeframe_reports[tf] = TimeframeReport(
                     timeframe=tf,
                     bias="NEUTRAL",
@@ -159,7 +178,8 @@ def run_asymmetric_swarm(
                     provider=provider,
                     market=market,
                     notes=f"Timeout en especialista ({timeout_seconds}s)",
-                    model_used=TIMEFRAME_MODEL_ROUTING.get(tf, "nvidia-nemotron"),
+                    model_used=resolved_models.get(tf, DEFAULT_AGENT_MODELS.get(tf, "nvidia-nemotron")),
+                    execution_mode="timeout",
                 )
                 _emit(tf, "error", "timeout")
 
@@ -227,20 +247,33 @@ def run_asymmetric_swarm(
         conflicts=conflicts,
         preliminary_thesis=preliminary_thesis,
     )
+    logger.info(
+        f"[WoodySwarm] Etapa 1+2 completada para {symbol}: "
+        f"specialists_ok={specialists_completed} failed={specialists_failed} "
+        f"| bias={dominant_bias} confluence={confluence_score:+.1f}%"
+    )
 
     # ─────────────────────────────────────────────────────────────────
     # 3. Inteligencia Web Asimétrica (Web Intelligence Agent)
     # ─────────────────────────────────────────────────────────────────
     web_report = None
+    web_error = None
     if include_web:
         _emit("web", "running")
         try:
             web_report = run_web_intelligence(
                 hypothesis=hypothesis,
                 search_fn=search_fn,
+                model_name=resolved_models.get("web"),
+                use_llm=use_llm,
             )
             _emit("web", "done")
+            logger.info(
+                f"[WoodySwarm] Etapa 3 Web completada para {symbol}: "
+                f"sentiment={web_report.sentiment_bias} findings={len(web_report.findings)} mode={web_report.execution_mode}"
+            )
         except Exception as e:
+            web_error = str(e)
             logger.warning(f"[WoodySwarm] Error en Agente Web: {e}")
             _emit("web", "error", str(e))
 
@@ -257,40 +290,84 @@ def run_asymmetric_swarm(
             final_confluence -= 5.0 if dominant_bias == "BULLISH" else +5.0
     final_confluence = max(-100.0, min(100.0, round(final_confluence, 1)))
 
-    if final_confluence >= 30.0:
+    global_rules = (setup_policy or {}).get("global_rules") or {} if isinstance(setup_policy, dict) else {}
+    min_confluence_pct = float(global_rules.get("min_confluence_score", 30.0)) if setup_policy else 30.0
+    action_threshold = max(20.0, min(85.0, min_confluence_pct if setup_policy else 30.0))
+    if final_confluence >= action_threshold:
         recommended_action = "BUY"
-    elif final_confluence <= -30.0:
+    elif final_confluence <= -action_threshold:
         recommended_action = "SELL"
     else:
         recommended_action = "WAIT"
 
     suggested_code = _generate_backtest_code(symbol, dominant_bias, final_confluence)
 
+    active_names = [
+        ind.get("name", ind.get("id", ""))
+        for ind in (setup_policy.get("active_indicators") or [])
+        if isinstance(ind, dict)
+    ] if isinstance(setup_policy, dict) else []
+    audit_label = (
+        f"Auditoría Calibrada ({len(active_names)}/19 Indicadores Activos)"
+        if active_names
+        else "Auditoría Exhaustiva (19 Indicadores Synapse)"
+    )
+    audit_list = (
+        ", ".join(active_names)
+        if active_names
+        else "EMA 50/100/200, RSI, StochK/D, StochRSI, MACD(Line/Signal/Hist), Bollinger(%B), Squeeze, ADX, +DI/-DI, CCI, MFI, Volume, Liquidity L2, OrderFlow/CVD, Order Blocks, FVGs, Liquidity Swings, VPVR, Pivots."
+    )
+
     # Construcción de resumen estructurado en Markdown
     md_lines = [
         f"### 🛡️ Reporte del Enjambre Asimétrico Woody Prime",
         f"- **Activo**: `{symbol}` | **Proveedor**: `{provider}` | **Mercado**: `{market}` ({current_interval})",
         f"- **Acción Recomendada**: `{recommended_action}` | **Confluencia Global**: `{final_confluence:+.1f}%` ({dominant_bias})",
-        f"- **Auditoría Exhaustiva (19 Indicadores)**: EMA9/21/50/100/200, RSI, StochK/D, StochRSI, MACD(Line/Signal/Hist), Bollinger(%B), Squeeze, ADX, +DI/-DI, CCI, MFI, Volume L2, OrderFlow/CVD, Order Blocks, FVGs, Liquidity Swings, Pivots.",
+        f"- **{audit_label}**: {audit_list}",
         "",
         "#### ⏱️ Desglose de Especialistas por Temporalidad:",
     ]
     for tf in SWARM_TIMEFRAMES:
         r = timeframe_reports.get(tf)
         if r:
-            md_lines.append(f"- **{tf.upper()}** (`{r.model_used}`): {r.bias} ({r.score:+.1f}) — {r.notes}")
+            mode_tag = "LLM" if r.execution_mode == "llm" else "Quant"
+            md_lines.append(f"- **{tf.upper()}** (`{r.model_used}` · {mode_tag}): {r.bias} ({r.score:+.1f}) — {r.notes}")
+            if r.llm_analysis:
+                md_lines.append(f"  - *Lectura especialista {tf.upper()}*: {r.llm_analysis.replace(chr(10), ' ')}")
 
     if web_report:
         md_lines.append("")
-        md_lines.append("#### 🌐 Respaldo de Inteligencia Web:")
+        md_lines.append(f"#### 🌐 Respaldo de Inteligencia Web (`{web_report.model_used}`):")
         md_lines.append(f"- **Sentimiento Web**: `{web_report.sentiment_bias}`")
         md_lines.append(f"- **Resumen**: {web_report.summary}")
+        if web_report.llm_synthesis:
+            md_lines.append(f"- **Síntesis LLM Web**: {web_report.llm_synthesis}")
 
     summary_markdown = "\n".join(md_lines)
 
+    handoff_manifest = {
+        "specialists_completed": specialists_completed,
+        "specialists_failed": specialists_failed,
+        "web_enabled": bool(include_web),
+        "web_completed": bool(web_report is not None and web_error is None),
+        "web_error": web_error,
+        "web_findings_count": len(web_report.findings) if web_report else 0,
+        "models_used": {
+            **{tf: (timeframe_reports[tf].model_used if tf in timeframe_reports else resolved_models.get(tf)) for tf in SWARM_TIMEFRAMES},
+            "web": web_report.model_used if web_report else resolved_models.get("web"),
+            "prime": effective_prime_model,
+        },
+        "verified_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+    }
+    logger.info(
+        f"[WoodySwarm] Etapa 4 Handoff listo para Prime ({effective_prime_model}): "
+        f"action={recommended_action} final_confluence={final_confluence:+.1f}% "
+        f"| specialists={len(specialists_completed)}/{len(SWARM_TIMEFRAMES)} web_ok={handoff_manifest['web_completed']}"
+    )
+
     return SwarmSynthesis(
         symbol=symbol,
-        orchestrator_model=orchestrator_model,
+        orchestrator_model=effective_prime_model,
         hypothesis=hypothesis,
         timeframe_reports=timeframe_reports,
         provider=provider,
@@ -301,4 +378,5 @@ def run_asymmetric_swarm(
         final_confluence=final_confluence,
         suggested_backtest_code=suggested_code,
         summary_markdown=summary_markdown,
+        handoff_manifest=handoff_manifest,
     )

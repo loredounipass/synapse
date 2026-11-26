@@ -1,7 +1,11 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
-import { fetchSandboxTemplates, runSandboxCode } from "@/services/api/sandboxApi"
+import {
+  fetchSandboxTemplates,
+  fetchSandboxLibraries,
+  runSandboxCode,
+} from "@/services/api/sandboxApi"
 
 const DEFAULT_PYTHON_CODE = `# Woody Agent - Algoritmo Cuantitativo de Backtesting
 import numpy as np
@@ -65,13 +69,22 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
   const [code, setCodeState] = useState(DEFAULT_PYTHON_CODE)
   const [isRunning, setIsRunning] = useState(false)
   const [isAgentWriting, setIsAgentWriting] = useState(false)
-  const [activeTab, setActiveTab] = useState("terminal") // "terminal" | "editor" | "metrics"
+  const [activeTab, setActiveTabState] = useState("terminal") // "terminal" | "editor" | "metrics"
   const [output, setOutput] = useState(null)
   const [templates, setTemplates] = useState([])
+  const [libraries, setLibraries] = useState([])
+  const [librariesSummary, setLibrariesSummary] = useState(null)
+  const [isLibrariesMenuOpen, setIsLibrariesMenuOpen] = useState(false)
 
   const animRafRef = useRef(null)
   const animDelayRef = useRef(null)
   const postDelayRef = useRef(null)
+  const userOverrodeTabRef = useRef(false)
+
+  const setActiveTab = useCallback((nextTab) => {
+    userOverrodeTabRef.current = true
+    setActiveTabState(nextTab)
+  }, [])
 
   const cancelAgentAnimation = useCallback(() => {
     if (animDelayRef.current) {
@@ -98,25 +111,40 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     setCodeState(nextCode)
   }, [cancelAgentAnimation])
 
-  // Cargar plantillas desde el backend usando httpClient (API_BASE_URL + JWT)
+  // Cargar plantillas y catálogo de librerías desde el backend
   useEffect(() => {
-    if (!enabled || templates.length > 0) return
+    if (!enabled) return
     let isMounted = true
-    const loadTemplates = async () => {
-      try {
-        const data = await fetchSandboxTemplates()
-        if (isMounted && data?.templates) {
-          setTemplates(data.templates)
-        }
-      } catch (err) {
-        console.warn("[useCodeSandbox] No se pudieron cargar plantillas:", err)
-      }
-    }
-    loadTemplates()
-    return () => { isMounted = false }
-  }, [enabled, templates.length])
 
-  const runCode = useCallback(async (customCode) => {
+    if (templates.length === 0) {
+      fetchSandboxTemplates()
+        .then((data) => {
+          if (isMounted && data?.templates) {
+            setTemplates(data.templates)
+          }
+        })
+        .catch((err) => {
+          console.warn("[useCodeSandbox] No se pudieron cargar plantillas:", err)
+        })
+    }
+
+    if (libraries.length === 0) {
+      fetchSandboxLibraries()
+        .then((data) => {
+          if (isMounted && Array.isArray(data?.libraries)) {
+            setLibraries(data.libraries)
+            setLibrariesSummary(data.summary || null)
+          }
+        })
+        .catch((err) => {
+          console.warn("[useCodeSandbox] No se pudieron cargar librerías:", err)
+        })
+    }
+
+    return () => { isMounted = false }
+  }, [enabled, templates.length, libraries.length])
+
+  const runCode = useCallback(async (customCode, { timeout = 10.0 } = {}) => {
     cancelAgentAnimation()
     const codeToRun = typeof customCode === "string" ? customCode : code
     if (!codeToRun || !codeToRun.trim()) return
@@ -131,10 +159,10 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
         interval,
         market,
         provider,
-        timeout: 5.0,
+        timeout,
       })
       setOutput(data)
-      setActiveTab("terminal")
+      setActiveTabState("terminal")
     } catch (err) {
       setOutput({
         success: false,
@@ -144,7 +172,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
         metrics: {},
         error: String(err?.message || err),
       })
-      setActiveTab("terminal")
+      setActiveTabState("terminal")
     } finally {
       setIsRunning(false)
     }
@@ -172,24 +200,31 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
   const applyAgentAction = useCallback((action, { wasPanelClosed = false } = {}) => {
     if (!action || typeof action !== "object") return
     cancelAgentAnimation()
+    userOverrodeTabRef.current = false
 
     if (action.clear_output) {
       setOutput(null)
     }
 
+    if (typeof action.open_libraries_menu === "boolean") {
+      setIsLibrariesMenuOpen(action.open_libraries_menu)
+    } else if (action.action === "open_libraries_menu") {
+      setIsLibrariesMenuOpen(true)
+    }
+
     if (typeof action.code === "string" && action.code.length > 0) {
       const fullCode = action.code
-      setActiveTab("editor")
+      setActiveTabState("editor")
       setIsAgentWriting(true)
       setCodeState("")
 
       // Delay inicial suave para dejar que el panel se despliegue primero
-      const initialDelay = wasPanelClosed ? 420 : 140
+      const initialDelay = wasPanelClosed ? 360 : 120
       animDelayRef.current = setTimeout(() => {
         animDelayRef.current = null
         let cursor = 0
-        // Velocidad adaptativa (~2.0s–3.2s total segun longitud del script)
-        const totalFrames = Math.min(180, Math.max(70, Math.ceil(fullCode.length / 18)))
+        // Velocidad adaptativa (~1.8s–2.8s total segun longitud del script)
+        const totalFrames = Math.min(165, Math.max(60, Math.ceil(fullCode.length / 20)))
         const stepPerFrame = Math.max(4, Math.ceil(fullCode.length / totalFrames))
 
         const tick = () => {
@@ -203,14 +238,24 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
             setIsAgentWriting(false)
             if (action.output && typeof action.output === "object") {
               setOutput(action.output)
-              if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
+              if (
+                !userOverrodeTabRef.current &&
+                action.tab &&
+                ["terminal", "editor", "metrics"].includes(action.tab)
+              ) {
                 postDelayRef.current = setTimeout(() => {
                   postDelayRef.current = null
-                  setActiveTab(action.tab)
-                }, 550)
+                  if (!userOverrodeTabRef.current) {
+                    setActiveTabState(action.tab)
+                  }
+                }, 480)
               }
-            } else if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
-              setActiveTab(action.tab)
+            } else if (
+              !userOverrodeTabRef.current &&
+              action.tab &&
+              ["terminal", "editor", "metrics"].includes(action.tab)
+            ) {
+              setActiveTabState(action.tab)
             }
           }
         }
@@ -224,7 +269,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
       setOutput(action.output)
     }
     if (action.tab && ["terminal", "editor", "metrics"].includes(action.tab)) {
-      setActiveTab(action.tab)
+      setActiveTabState(action.tab)
     }
   }, [cancelAgentAnimation])
 
@@ -237,6 +282,10 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     setActiveTab,
     output,
     templates,
+    libraries,
+    librariesSummary,
+    isLibrariesMenuOpen,
+    setIsLibrariesMenuOpen,
     runCode,
     loadTemplate,
     clearOutput,

@@ -10,7 +10,8 @@ import re
 # Palabras/frases que ACTIVAN análisis técnico completo
 _ANALYSIS_TRIGGERS = re.compile(
     r'\b('
-    r'anali[zs]|análisis|technical|analisis|trade|trading|opera|operar|operacion|'
+    r'anali[zs](?:a|ar|e|es|is)?|an[aá]lisis|analy[sz](?:e|es|ing|is)?|technical|'
+    r'eval[uú](?:a|ar|e|o)|escenario|setup|trade|trading|opera(?:r|ci[oó]n)?|'
     r'compra[rs]?|vend[eo]r?|venta|sell|buy|long|short|'
     r'soporte|resistencia|support|resistance|'
     r'rsi|macd|ema|bollinger|adx|cci|mfi|stoch|keltner|squeeze|ttm|indicador|indicator|'
@@ -76,3 +77,46 @@ def classify_intent(prompt: str) -> str:
 
     # Longer messages without explicit triggers → ambiguous (let model decide)
     return 'ambiguous'
+
+
+_DEFINITIONAL_QUESTION_RE = re.compile(
+    r'^(qu[eé]\s+es|c[oó]mo\s+funciona|c[oó]mo\s+se\s+(calcula|usa|lee)|what\s+is|how\s+does|explain|expl[ií]came)\b',
+    re.IGNORECASE | re.UNICODE,
+)
+
+_EXPLICIT_SWARM_RE = re.compile(
+    r'\b(enjambre|swarm|subagentes?|multiagente|multitemporal|mtf|en\s+paralelo|paralelo|an[aá]lisis\s+profundo|analisis\s+profundo|deep\s+analysis|audita|auditor[ií]a|backtest(?:ing)?)\b',
+    re.IGNORECASE | re.UNICODE,
+)
+
+_SWARM_MARKET_ANALYSIS_RE = re.compile(
+    r'\b(anali[zs](?:a|ar|is)?|an[aá]lisis|analy[sz](?:e|is)|evalua|eval[uú]a|escenario|setup|trade|opera(?:r|ci[oó]n)?|entradas?|salidas?|stop\s*loss|take\s*profit|acumulaci[oó]n(?:es)?|order\s*blocks?|fvgs?|fair\s*value\s*gaps?|liquidez|order\s*flow|squeeze|confluencia|reporte|predicci[oó]n|pron[oó]stico|comprar\s+o\s+vender|long\s+o\s+short|qu[eé]\s+ves\s+en|c[oó]mo\s+ves\s+(?:el|la|al))\b',
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def requires_swarm_confirmation(prompt: str, meta=None) -> bool:
+    """Determina en el backend si la solicitud requiere confirmación explícita del usuario para activar el enjambre."""
+    cleaned = prompt.strip() if isinstance(prompt, str) else ''
+    if len(cleaned) < 4 and not meta:
+        return False
+
+    if _EXPLICIT_SWARM_RE.search(cleaned):
+        if re.search(r'\bsandbox\b', cleaned, re.IGNORECASE) and not re.search(
+            r'\b(enjambre|swarm|subagentes?|multiagente|en\s+paralelo|paralelo)\b',
+            cleaned,
+            re.IGNORECASE,
+        ):
+            return False
+        return True
+
+    if _DEFINITIONAL_QUESTION_RE.match(cleaned):
+        return False
+
+    if isinstance(meta, dict) and meta.get('category'):
+        return True
+
+    if re.search(r'\bsandbox\b', cleaned, re.IGNORECASE):
+        return False
+
+    return bool(_SWARM_MARKET_ANALYSIS_RE.search(cleaned))

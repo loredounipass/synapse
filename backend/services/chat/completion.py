@@ -15,11 +15,12 @@ from urllib.error import URLError, HTTPError
 from services.chat.config import NvidiaChatError
 from services.chat.context import resolve_request_context
 from services.chat.tools import run_tool_call
+from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
 logger = logging.getLogger(__name__)
 
 # Maximo de rondas de tool-calling antes de forzar una sintesis final sin tools.
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 8
 
 
 def nvidia_chat(
@@ -39,10 +40,11 @@ def nvidia_chat(
 ) -> tuple[str, list]:
     """Call the NVIDIA API with MCP-style tool calling support for memory recall.
     Returns (response_text, tools_used). Raises NvidiaChatError on failure."""
+    live_sandbox_state = dict(sandbox_state) if isinstance(sandbox_state, dict) else {}
     ctx = resolve_request_context(
         prompt, model_key, temperature, max_tokens, history,
         global_context, indicator_data, intent, web_search_enabled, streaming=False,
-        geo_context=geo_context,
+        geo_context=geo_context, owner_id=owner_id, sandbox_state=live_sandbox_state,
     )
     model_id = ctx["model_id"]
     model_name = ctx["model_name"]
@@ -114,8 +116,10 @@ def nvidia_chat(
                     fn_name, args,
                     prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
                     indicator_data=indicator_data,
-                    sandbox_state=sandbox_state,
+                    sandbox_state=live_sandbox_state,
                 )
+                if isinstance(meta, dict) and meta.get("sandbox_action"):
+                    merge_sandbox_state_from_action(live_sandbox_state, meta["sandbox_action"])
                 tools_used.append(meta)
                 messages.append({
                     "role": "tool",

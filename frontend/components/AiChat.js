@@ -10,7 +10,9 @@ import ChatCommandBar from "./chat/ChatCommandBar"
 import ChatSessionsDrawer from "./chat/ChatSessionsDrawer"
 import ChatLauncherButton from "./chat/ChatLauncherButton"
 import ChatSplitLayout from "./chat/ChatSplitLayout"
+import SetupParametersDialog from "./chat/SetupParametersDialog"
 import { useCodeSandbox } from "../hooks/useCodeSandbox"
+import { useSetupParameters } from "../hooks/useSetupParameters"
 import { getStockDataProvider } from "@/services/api/tradingApi"
 
 // Clave de localStorage para recordar si el terminal estaba abierto.
@@ -43,6 +45,9 @@ export default function AiChat({
   const [isOpen, setIsOpen] = useState(false)
   const [chatHydrated, setChatHydrated] = useState(false)
   const [isSandboxOpen, setIsSandboxOpen] = useState(false)
+  const [isSetupParamsOpen, setIsSetupParamsOpen] = useState(false)
+
+  const setupParams = useSetupParameters({ enabled: isOpen || isSetupParamsOpen })
 
   const resolvedSandboxProvider =
     market === "stock"
@@ -112,6 +117,7 @@ export default function AiChat({
     geoContext,
     sandboxStateRef,
     onSandboxAction: handleAgentSandboxAction,
+    onSetupParamsUpdated: setupParams.applyProfile,
   })
 
   // Si el terminal está minimizado, mostrar solo el botón lanzador flotante
@@ -126,11 +132,11 @@ export default function AiChat({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 md:p-4 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
       {/* Contenedor Principal de la Ventana del Chat (Translúcido / Glassmorphism) */}
       <div
         className={`relative flex flex-col w-full ${isSandboxOpen ? "max-w-[1560px]" : "max-w-[1080px]"
-          } h-[92vh] sm:h-[86vh] max-h-[820px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
+          } h-[95vh] sm:h-[92vh] max-h-[960px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
         style={{
           background: "linear-gradient(180deg, rgba(8, 18, 25, 0.52) 0%, rgba(5, 12, 17, 0.58) 100%)",
         }}
@@ -166,6 +172,10 @@ export default function AiChat({
           onClose={() => setIsOpen(false)}
           isSandboxOpen={isSandboxOpen}
           onToggleSandbox={() => setIsSandboxOpen((prev) => !prev)}
+          onOpenSetupParams={() => setIsSetupParamsOpen(true)}
+          setupParamsActiveCount={setupParams.activeCount}
+          setupParamsTotalCount={setupParams.totalCount}
+          setupParamsDirty={setupParams.isDirty}
         />
 
         {/* Layout Dividido (Chat + Code Sandbox estilo v0 / Qoder) */}
@@ -177,7 +187,11 @@ export default function AiChat({
           interval={interval}
         >
           {/* Barra compacta de estado en tiempo real de los agentes */}
-          <AgentSwarmStatusBar agentStatuses={chat.agentStatuses} />
+          <AgentSwarmStatusBar
+            agentStatuses={chat.agentStatuses}
+            agentModels={chat.agentModels}
+            models={chat.models}
+          />
 
           {/* 3. Área de Mensajes del Chat */}
           <ChatMessageList
@@ -210,6 +224,8 @@ export default function AiChat({
             models={chat.models}
             selectedModel={chat.selectedModel}
             setSelectedModel={chat.setSelectedModel}
+            agentModels={chat.agentModels}
+            setAgentModels={chat.setAgentModels}
             currentModelName={chat.currentModelName}
             webSearchEnabled={chat.webSearchEnabled}
             onToggleWebSearch={chat.toggleWebSearch}
@@ -228,6 +244,13 @@ export default function AiChat({
           />
         </ChatSplitLayout>
       </div>
+
+      {/* Diálogo modular de parámetros configurables de setup (fuera de backdrop-blur-xl para ocupar el viewport completo) */}
+      <SetupParametersDialog
+        isOpen={isSetupParamsOpen}
+        onClose={() => setIsSetupParamsOpen(false)}
+        setupParams={setupParams}
+      />
     </div>
   )
 }

@@ -258,16 +258,32 @@
 @keyframes sandbox-panel-reveal {
   0% {
     opacity: 0;
-    transform: translateX(26px) scale(0.985);
+    transform: translateX(18px);
   }
   100% {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: translateX(0);
   }
 }
 
 .sandbox-panel-enter {
-  animation: sandbox-panel-reveal 440ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both;
+  animation: sandbox-panel-reveal 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes sandbox-tab-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sandbox-tab-fade {
+  animation: sandbox-tab-fade 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes neon-glow {

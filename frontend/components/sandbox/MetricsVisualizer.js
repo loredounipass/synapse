@@ -1,7 +1,15 @@
 "use client"
 
 import React from "react"
-import { BarChart3, TrendingUp, ShieldAlert, Percent, Award, Gauge } from "lucide-react"
+import {
+  BarChart3,
+  TrendingUp,
+  ShieldAlert,
+  Percent,
+  Award,
+  Gauge,
+  Activity,
+} from "lucide-react"
 
 export default function MetricsVisualizer({ metrics }) {
   if (!metrics || Object.keys(metrics).length === 0) {
@@ -35,9 +43,27 @@ export default function MetricsVisualizer({ metrics }) {
             .replace(/pct/g, "%")
             .toUpperCase()
 
-          const isWinRate = key.includes("win_rate")
-          const isProfit = key.includes("profit")
-          const isDrawdown = key.includes("drawdown") || key.includes("ruin")
+          const isWinRate = key.includes("win_rate") || key.includes("accuracy")
+          const isProfit =
+            key.includes("profit") ||
+            key.includes("return") ||
+            key.includes("expectancy") ||
+            key.includes("alpha") ||
+            key.includes("kelly")
+          const isDrawdown =
+            key.includes("drawdown") ||
+            key.includes("ruin") ||
+            key.includes("var") ||
+            key.includes("loss")
+          const isStatMetric =
+            key.includes("sharpe") ||
+            key.includes("sortino") ||
+            key.includes("calmar") ||
+            key.includes("hurst") ||
+            key.includes("z_score") ||
+            key.includes("p_value") ||
+            key.includes("r2") ||
+            key.includes("aic")
 
           let cardBorder = "border-emerald-500/20"
           let textColor = "text-emerald-300"
@@ -53,6 +79,10 @@ export default function MetricsVisualizer({ metrics }) {
             Icon = ShieldAlert
             textColor = "text-rose-400"
             cardBorder = "border-rose-500/30"
+          } else if (isStatMetric) {
+            Icon = Activity
+            textColor = "text-violet-300"
+            cardBorder = "border-violet-500/25"
           }
 
           return (

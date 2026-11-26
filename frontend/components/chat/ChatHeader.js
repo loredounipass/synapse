@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { History, Trash2, Minus, X, SquarePen, Code2 } from "lucide-react"
+import { History, Trash2, Minus, X, SquarePen, Code2, SlidersHorizontal } from "lucide-react"
 import WoodyAgentIcon from "./WoodyAgentIcon"
 
 /**
@@ -19,6 +19,10 @@ export default function ChatHeader({
   onClose,
   isSandboxOpen,
   onToggleSandbox,
+  onOpenSetupParams,
+  setupParamsActiveCount,
+  setupParamsTotalCount = 19,
+  setupParamsDirty = false,
 }) {
   const numericPrice = Number(price)
   const formattedPrice = price !== null && price !== undefined && Number.isFinite(numericPrice)
@@ -55,6 +59,26 @@ export default function ChatHeader({
 
         {/* Lado Derecho: Controles de Ventana */}
         <div className="flex items-center gap-1.5">
+          {onOpenSetupParams && (
+            <button
+              onClick={onOpenSetupParams}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-mono transition-colors ${
+                setupParamsDirty
+                  ? "bg-amber-500/15 text-amber-300 border border-amber-500/40"
+                  : "text-slate-300 hover:text-[#00f5c4] hover:bg-emerald-950/30 border border-emerald-500/20"
+              }`}
+              title="Configurar parámetros de setup y los 19 indicadores para Woody Agent"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#00f5c4]" />
+              <span className="hidden md:inline font-semibold">PARÁMETROS</span>
+              {typeof setupParamsActiveCount === "number" && (
+                <span className="text-[10px] px-1 py-0.2 rounded bg-emerald-500/15 text-[#00f5c4] font-bold">
+                  {setupParamsActiveCount}/{setupParamsTotalCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {onToggleSandbox && (
             <button
               onClick={onToggleSandbox}

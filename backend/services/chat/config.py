@@ -106,6 +106,38 @@ AVAILABLE_MODELS = {
 
 
 # ---------------------------------------------------------------------------
+# Configuración de modelos por defecto del Enjambre (sobrescribible por usuario)
+# ---------------------------------------------------------------------------
+SWARM_AGENT_KEYS = ("1d", "4h", "1h", "15m", "1m", "web", "prime")
+
+DEFAULT_AGENT_MODELS = {
+    "1d": "nvidia-nemotron-ultra",
+    "4h": "nvidia-nemotron-super-vl",
+    "1h": "nvidia-nemotron-super-vl",
+    "15m": "nvidia-nemotron",
+    "1m": "nvidia-nemotron-bolt",
+    "web": "nvidia-nemotron-ultra",
+    "prime": "nvidia-nemotron-ultra",
+}
+
+
+def normalize_agent_models(raw_models=None, base_models=None) -> dict[str, str]:
+    """Combina y valida los modelos asignados a cada agente del enjambre."""
+    resolved = dict(DEFAULT_AGENT_MODELS)
+    if isinstance(base_models, dict):
+        for k, v in base_models.items():
+            key = str(k).lower()
+            if key in SWARM_AGENT_KEYS and isinstance(v, str) and v in AVAILABLE_MODELS:
+                resolved[key] = v
+    if isinstance(raw_models, dict):
+        for k, v in raw_models.items():
+            key = str(k).lower()
+            if key in SWARM_AGENT_KEYS and isinstance(v, str) and v in AVAILABLE_MODELS:
+                resolved[key] = v
+    return resolved
+
+
+# ---------------------------------------------------------------------------
 # MCP-style Tool Definitions
 # ---------------------------------------------------------------------------
 CHAT_TOOLS = [
@@ -170,6 +202,57 @@ CHAT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "get_user_setup_parameters",
+            "description": "Consulta los parámetros cuantitativos, reglas globales de riesgo (R:R mínimo, confluencia mínima, riesgo %) y la lista de los 19 indicadores configurados por el usuario actual. OBLIGATORIO llamarla antes de realizar análisis de mercado o crear/proponer un trading setup. Solo los indicadores con enabled=true deben considerarse; los desactivados deben ignorarse por completo.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_user_setup_parameters",
+            "description": "Activa, desactiva y edita los valores de los parámetros de setup del usuario (reglas globales y cualquiera de los 19 indicadores) guardándolos en PostgreSQL y actualizando la interfaz en vivo. Úsala siempre que el usuario pida activar/desactivar indicadores, cambiar umbrales (ej. RSI, ADX, R:R mínimo, confluencia, riesgo %) o restaurar defaults.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "preset_name": {
+                        "type": "string",
+                        "description": "Opcional. Nuevo nombre para el perfil de parámetros del usuario."
+                    },
+                    "enable_indicators": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Lista de IDs de indicadores a activar (enabled=true). IDs válidos: rsi, stoch, stoch_rsi, macd, cci, mfi, adx, dmi, squeeze_momentum, bollinger, moving_averages, volume_candle, liquidity_book, order_flow, order_blocks, fair_value_gaps, liquidity_swings, vpvr, pivot_points."
+                    },
+                    "disable_indicators": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Lista de IDs de indicadores a desactivar (enabled=false) para que queden ignorados en los setups."
+                    },
+                    "global_rules": {
+                        "type": "object",
+                        "description": "Reglas globales a actualizar: min_rr_ratio (1.0-10.0), min_confluence_score (0-100), max_risk_percent (0.25-10.0), min_active_confirmations (1-19), require_mtf_alignment (bool), allow_counter_trend (bool), enforce_strict_validation (bool)."
+                    },
+                    "indicators_config": {
+                        "type": "object",
+                        "description": "Diccionario indexado por ID de indicador para editar su toggle `enabled` y parámetros específicos (ej: {'rsi': {'enabled': true, 'oversold': 25, 'overbought': 75}, 'adx': {'min_adx': 25}})."
+                    },
+                    "reset_to_defaults": {
+                        "type": "boolean",
+                        "description": "Si es true, restaura todos los parámetros y toggles a sus valores predeterminados antes de aplicar otros cambios."
+                    }
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "create_trading_setup",
             "description": "Crea un setup de trading formal en el sistema de alertas. Debe llamarse cuando formules o recomiendes un setup con entrada, stop loss y take profit, o cuando el usuario solicite registrar una alerta de setup. Permite configurar condiciones multi-indicador para validar la entrada.",
             "parameters": {
@@ -198,8 +281,8 @@ CHAT_TOOLS = [
                     },
                     "market": {
                         "type": "string",
-                        "enum": ["crypto", "stock"],
-                        "description": "Tipo de mercado: 'crypto' o 'stock'"
+                        "enum": ["crypto", "crypto_perp", "stock"],
+                        "description": "Tipo de mercado: 'crypto', 'crypto_perp' o 'stock'"
                     },
                     "provider": {
                         "type": "string",
@@ -373,13 +456,13 @@ CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "list_sandbox_templates",
-            "description": "Lista las plantillas cuantitativas disponibles en el Sandbox (backtest EMA+RSI, Kelly Criterion, Monte Carlo) o devuelve/carga el código de una plantilla específica.",
+            "description": "Lista las plantillas cuantitativas disponibles en el Sandbox (backtest EMA+RSI, Kelly Criterion, Monte Carlo, Ornstein-Uhlenbeck+FFT, ARIMA+ADF, RandomForest ML) o devuelve/carga el código de una plantilla específica.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "template_id": {
                         "type": "string",
-                        "description": "Opcional. ID de la plantilla a inspeccionar o cargar (ej: 'backtest_ema_rsi', 'kelly_criterion', 'monte_carlo')."
+                        "description": "Opcional. ID de la plantilla a inspeccionar o cargar (ej: 'backtest_ema_rsi', 'kelly_criterion', 'monte_carlo', 'scipy_ornstein_uhlenbeck_fft', 'statsmodels_arima_adf', 'sklearn_timeseries_ml')."
                     },
                     "load_into_editor": {
                         "type": "boolean",
@@ -392,8 +475,28 @@ CHAT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "list_sandbox_libraries",
+            "description": "Abre el menú de librerías científicas del Quant Sandbox y consulta qué módulos de matemáticas, estadísticas, física, cálculo, predicción y backtesting están instalados y en qué versión (NumPy, Pandas, SciPy, SymPy, Statsmodels, Scikit-Learn, TA, Stdlib). DEBES llamarla antes de diseñar un backtest o modelo cuantitativo/predictivo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "description": "Opcional. Filtro por categoría o uso (ej: 'estadísticas', 'cálculo', 'física', 'predicción', 'backtesting', 'indicadores')."
+                    },
+                    "open_menu": {
+                        "type": "boolean",
+                        "description": "Por defecto true: abre el Quant Sandbox en el editor y despliega visualmente el menú de librerías."
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_sandbox_code",
-            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales y `MARKET_CONTEXT`), abriendo automáticamente el panel y mostrando la salida y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
+            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales y `MARKET_CONTEXT`), abriendo automáticamente el panel y mostrando la salida Linux TTY y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -416,7 +519,7 @@ CHAT_TOOLS = [
                     },
                     "timeout": {
                         "type": "number",
-                        "description": "Tiempo máximo de ejecución en segundos (1.0 a 10.0, por defecto 5.0)."
+                        "description": "Tiempo máximo de ejecución en segundos (1.0 a 20.0, por defecto 10.0)."
                     }
                 },
                 "required": ["code"]

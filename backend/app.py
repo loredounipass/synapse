@@ -29,6 +29,7 @@ from controllers.routes_chat import chat_bp, init_chat_routes
 from controllers.routes_chat_sessions import chat_sessions_bp
 from controllers.routes_tts import tts_bp
 from controllers.routes_setups import setups_bp, init_setups_routes
+from controllers.routes_setup_parameters import setup_parameters_bp
 from controllers.routes_sandbox import sandbox_bp, init_sandbox_routes
 from services.setups import start_sentinel_daemon
 from database.chat_store import initialize_database
@@ -66,7 +67,7 @@ if DEFAULT_ORIGIN not in ALLOWED_ORIGINS:
 CORS(app, resources={
     r"/*": {
         "origins": ALLOWED_ORIGINS,
-        "methods": ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         "allow_headers": ["Content-Type", "X-Chat-Owner-ID", "Authorization"]
     }
 })
@@ -212,6 +213,7 @@ app.register_blueprint(tts_bp)
 
 init_setups_routes(_get_trading_cached)
 app.register_blueprint(setups_bp)
+app.register_blueprint(setup_parameters_bp)
 
 init_sandbox_routes(_get_trading_cached)
 app.register_blueprint(sandbox_bp)

@@ -46,7 +46,14 @@ const STATUS_META = {
  * - Rojo: agente detenido o con fallo
  * - Gris: agente terminado / en espera
  */
-export default function AgentSwarmStatusBar({ agentStatuses = {} }) {
+export default function AgentSwarmStatusBar({ agentStatuses = {}, agentModels = {}, models = [] }) {
+  const modelNameByKey = React.useMemo(() => {
+    const map = {}
+    ;(models || []).forEach((m) => {
+      if (m?.key) map[m.key] = m.name
+    })
+    return map
+  }, [models])
   const values = AGENT_NODES.map((n) => agentStatuses[n.key] || "idle")
   const runningCount = values.filter((s) => s === "running").length
   const errorCount = values.filter((s) => s === "error" || s === "stopped").length
@@ -79,10 +86,12 @@ export default function AgentSwarmStatusBar({ agentStatuses = {} }) {
           {AGENT_NODES.map((node) => {
             const st = agentStatuses[node.key] || "idle"
             const meta = STATUS_META[st] || STATUS_META.idle
+            const assignedModelKey = agentModels?.[node.key]
+            const assignedModelLabel = assignedModelKey ? (modelNameByKey[assignedModelKey] || assignedModelKey) : null
             return (
               <span
                 key={node.key}
-                title={`${node.role}: ${meta.label}`}
+                title={`${node.role}${assignedModelLabel ? ` (${assignedModelLabel})` : ""}: ${meta.label}`}
                 className="inline-flex items-center gap-1.5 flex-shrink-0 transition-colors duration-200"
               >
                 <span className={`w-2 h-2 rounded-full transition-all duration-200 ${meta.dot}`} />

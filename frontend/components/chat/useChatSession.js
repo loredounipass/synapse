@@ -35,6 +35,16 @@ export const DEFAULT_AGENT_STATUSES = {
   prime: "idle",
 }
 
+export const DEFAULT_AGENT_MODELS = {
+  "1d": "nvidia-nemotron-ultra",
+  "4h": "nvidia-nemotron-super-vl",
+  "1h": "nvidia-nemotron-super-vl",
+  "15m": "nvidia-nemotron",
+  "1m": "nvidia-nemotron-bolt",
+  web: "nvidia-nemotron-ultra",
+  prime: "nvidia-nemotron-ultra",
+}
+
 const DEFINITIONAL_QUESTION_RE =
   /^(qu[eé]\s+es|c[oó]mo\s+funciona|c[oó]mo\s+se\s+(calcula|usa|lee)|what\s+is|how\s+does|explain|expl[ií]came)\b/i
 
@@ -88,6 +98,7 @@ export function useChatSession({
   geoContext,
   sandboxStateRef,
   onSandboxAction,
+  onSetupParamsUpdated,
 }) {
   const [sessions, setSessions] = useState([])
   const [activeSessionId, setActiveSessionId] = useState(null)
@@ -98,6 +109,7 @@ export function useChatSession({
   const [loading, setLoading] = useState(false)
   const [models, setModels] = useState([])
   const [selectedModel, setSelectedModelState] = useState("nvidia-nemotron")
+  const [agentModels, setAgentModelsState] = useState(DEFAULT_AGENT_MODELS)
   const [chatReady, setChatReady] = useState(false)
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   // Habilidad de busqueda web (DuckDuckGo). Persistente entre sesiones; solo
@@ -386,6 +398,7 @@ export function useChatSession({
 
         if (cancelled) return
         setSelectedModelState(state.selected_model || "nvidia-nemotron")
+        setAgentModelsState({ ...DEFAULT_AGENT_MODELS, ...(state.agent_models || {}) })
         setWebSearchEnabledState(Boolean(state.web_search_enabled))
         setSessions(state.sessions)
         setActiveSessionId(state.sessions[0].id)
@@ -610,6 +623,21 @@ export function useChatSession({
     })
   }
 
+  const setAgentModels = (nextAgentModels) => {
+    const previous = agentModels
+    const merged = { ...DEFAULT_AGENT_MODELS, ...nextAgentModels }
+    setAgentModelsState(merged)
+    updateChatPreferences({ agent_models: merged }).catch((error) => {
+      setAgentModelsState(previous)
+      setMessages((prev) => [...prev, {
+        role: "assistant",
+        content: `! ERROR: No se pudieron guardar los modelos del enjambre. ${error.message}`,
+        timestamp: Date.now(),
+        isError: true,
+      }])
+    })
+  }
+
   // Identidad del feed que se le envia al backend en cada request. Se guarda como
   // metadata de la respuesta para que al reconstruir el historial el agente sepa
   // de QUE exchange salio cada analisis previo: sin esa etiqueta, un numero tomado
@@ -692,6 +720,7 @@ export function useChatSession({
           prompt: trimmed,
           session_id: activeSessionId,
           model: selectedModel,
+          agent_models: agentModels,
           symbol: symbol,
           interval: interval,
           market: market,
@@ -699,8 +728,11 @@ export function useChatSession({
           indicator_data: datos,
           geo_context: geoContext,
           sandbox_state: sandboxStateRef?.current || null,
+          swarm_decision: confirmedSwarm ? "confirmed" : "declined",
           confirmed_swarm: confirmedSwarm,
           skip_swarm: !confirmedSwarm,
+          enforce_backend_swarm_gate: true,
+          meta: typeof meta === "object" && meta ? meta : null,
           stream: true,
         },
         controller.signal
@@ -823,10 +855,34 @@ export function useChatSession({
                 ...prev,
                 [key]: parsed.status,
               }))
+            } else if (parsed.type === "swarm_handoff") {
+              memoryMeta.push({ ...parsed, tool: "swarm_handoff", name: "swarm_handoff" })
+            } else if (parsed.type === "swarm_confirmation_required") {
+              streamFinished = true
+              setPendingSwarmPrompt(trimmed)
+              setPendingSwarmMeta(meta)
+              setMessages((prev) => [
+                ...prev.filter((m) => m.type !== "swarm_confirmation"),
+                {
+                  role: "assistant",
+                  type: "swarm_confirmation",
+                  content: "",
+                  timestamp: Date.now(),
+                },
+              ])
+              setLoading(false)
+              setIsThinking(false)
+              setSubagentsRunning(false)
+              setAgentStatuses(DEFAULT_AGENT_STATUSES)
+              return
             } else if (parsed.type === "tool") {
               memoryMeta.push(parsed)
             } else if (parsed.type === "sandbox_action") {
               onSandboxAction?.(parsed)
+            } else if (parsed.type === "setup_params_updated") {
+              if (parsed.profile) {
+                onSetupParamsUpdated?.(parsed.profile)
+              }
             } else if (parsed.type === "session_renamed") {
               setSessions((prev) => prev.map((session) =>
                 session.id === parsed.session_id
@@ -1085,6 +1141,8 @@ export function useChatSession({
     models,
     selectedModel,
     setSelectedModel,
+    agentModels,
+    setAgentModels,
     currentModelName,
     isSidebarOpen,
     setIsSidebarOpen,

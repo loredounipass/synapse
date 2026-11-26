@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin, Terminal } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin, Terminal, SlidersHorizontal } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
 import SwarmConfirmationCard from "./SwarmConfirmationCard"
@@ -46,18 +46,24 @@ function buildSteps({ loading, streamingThought, isTyping }) {
  * Mensaje de estado profesional que rota mientras el agente procesa
  * la consulta: describe cada fase del análisis en curso.
  */
-function ProcessingStatus({ symbol }) {
+function ProcessingStatus({ symbol, subagentsRunning = false }) {
   const phases = useMemo(
-    () => [
-      `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
-      `Orquestando subagentes concurrentes MTF (1d, 4h, 1h, 15m, 5m, 1m)...`,
-      `Computando matriz técnica cuantitativa (EMAs, RSI, MACD, ADX)...`,
-      `Detectando Order Blocks, Fair Value Gaps (FVG) y Swings de liquidez...`,
-      `Decodificando microestructura de Order Flow y Delta acumulativo...`,
-      `Evaluando confluencia multi-temporalidad y fractales de precio...`,
-      `Sintetizando inferencia neuronal de alta precisión y proyecciones de riesgo...`,
-    ],
-    [symbol]
+    () =>
+      subagentsRunning
+        ? [
+          `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+          `Orquestando especialistas del enjambre (1d, 4h, 1h, 15m, 1m)...`,
+          `Consolidando hipótesis técnica y verificación web asimétrica...`,
+          `Transfiriendo handoff verificado hacia Woody Prime...`,
+        ]
+        : [
+          `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+          `Computando matriz técnica cuantitativa (EMAs, RSI, MACD, ADX)...`,
+          `Detectando Order Blocks, Fair Value Gaps (FVG) y Swings de liquidez...`,
+          `Decodificando microestructura de Order Flow y Delta acumulativo...`,
+          `Sintetizando inferencia neuronal directa para el timeframe activo...`,
+        ],
+    [symbol, subagentsRunning]
   )
 
   const [phase, setPhase] = useState(0)
@@ -307,9 +313,13 @@ export default function ChatMessageList({
               const web = tools.filter((m) => m.tool === "web_search" || m.name === "web_search")
               const pages = tools.filter((m) => m.tool === "fetch_web_page" || m.name === "fetch_web_page")
               const setups = tools.filter((m) => (m.tool === "create_trading_setup" || m.name === "create_trading_setup") && m.setup)
+              const setupParamsTools = tools.filter((m) =>
+                ["get_user_setup_parameters", "update_user_setup_parameters"].includes(m.tool || m.name)
+              )
+              const swarmHandoffTool = tools.find((m) => (m.tool === "swarm_handoff" || m.name === "swarm_handoff" || m.tool === "woody_swarm"))
               const mtfTool = tools.find((m) => m.tool === "mtf_analysis" || m.name === "mtf_analysis")
               const sandboxTools = tools.filter((m) =>
-                ["control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "run_sandbox_code"].includes(m.tool || m.name)
+                ["control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "run_sandbox_code"].includes(m.tool || m.name)
               )
               const seen = new Set()
               const sources = []
@@ -345,18 +355,52 @@ export default function ChatMessageList({
                     </div>
                   )}
 
+                  {swarmHandoffTool && (
+                    <div className="mb-2.5 flex flex-wrap gap-2">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cyan-500/10 border border-cyan-500/35 text-cyan-300 text-[10.5px] font-mono shadow-[0_0_8px_rgba(6,182,212,0.12)]">
+                        <Layers className="w-3.5 h-3.5 text-[#00f5c4]" />
+                        <span>
+                          Handoff Verificado → Prime ({swarmHandoffTool.prime_model || "Orquestador"}): {(swarmHandoffTool.specialists_completed?.length ?? swarmHandoffTool.specialists_count ?? 5)}/5 especialistas{swarmHandoffTool.web_completed ? ` + Web (${swarmHandoffTool.web_findings_count ?? 0})` : ""}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {setupParamsTools.length > 0 && (
+                    <div className="mb-2.5 flex flex-wrap gap-2">
+                      {setupParamsTools.map((sp, spIdx) => {
+                        const isUpdate = (sp.tool || sp.name) === "update_user_setup_parameters"
+                        return (
+                          <div
+                            key={spIdx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10.5px] font-mono shadow-[0_0_8px_rgba(16,185,129,0.1)]"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-[#00f5c4]" />
+                            <span>
+                              {isUpdate
+                                ? `MCP Setup Profile: Actualizó parámetros (${sp.active_count ?? 0}/${sp.total_count ?? 19} indicadores activos)`
+                                : `MCP Setup Profile: ${sp.preset_name || "Personalizado"} (${sp.active_count ?? 0}/${sp.total_count ?? 19} indicadores activos)`}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
                   {sandboxTools.length > 0 && (
                     <div className="mb-2.5 flex flex-wrap gap-2">
                       {sandboxTools.map((sb, sbIdx) => {
                         const toolName = sb.tool || sb.name
                         const label =
-                          toolName === "run_sandbox_code"
-                            ? `MCP Sandbox: Ejecutó script Python${sb.execution_time_ms ? ` (${sb.execution_time_ms}ms)` : ""}`
-                            : toolName === "control_sandbox_ui"
-                              ? "MCP Sandbox: Actualizó panel UI"
-                              : toolName === "list_sandbox_templates"
-                                ? "MCP Sandbox: Consultó plantillas"
-                                : "MCP Sandbox: Inspeccionó estado"
+                            toolName === "run_sandbox_code"
+                              ? `MCP Sandbox: Ejecutó script Python${sb.execution_time_ms ? ` (${sb.execution_time_ms}ms)` : ""}`
+                              : toolName === "control_sandbox_ui"
+                                ? "MCP Sandbox: Actualizó panel UI"
+                                : toolName === "list_sandbox_templates"
+                                  ? "MCP Sandbox: Consultó plantillas"
+                                  : toolName === "list_sandbox_libraries"
+                                    ? `MCP Sandbox: Abrió menú de librerías${sb.installed_count !== undefined ? ` (${sb.installed_count}/${sb.total_count})` : ""}`
+                                    : "MCP Sandbox: Inspeccionó estado"
                         return (
                           <div
                             key={sbIdx}
@@ -476,8 +520,8 @@ export default function ChatMessageList({
                           <div
                             key={i}
                             className={`rounded-xl border p-3.5 backdrop-blur-md transition-all shadow-lg ${isLong
-                                ? "bg-[#061914]/85 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.12)]"
-                                : "bg-[#1f0a0c]/85 border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.12)]"
+                              ? "bg-[#061914]/85 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.12)]"
+                              : "bg-[#1f0a0c]/85 border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.12)]"
                               }`}
                           >
                             {/* Header del Setup */}
@@ -485,8 +529,8 @@ export default function ChatMessageList({
                               <div className="flex items-center gap-2">
                                 <span
                                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[10.5px] font-bold tracking-wider ${isLong
-                                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
-                                      : "bg-rose-500/20 text-rose-300 border border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)]"
+                                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
+                                    : "bg-rose-500/20 text-rose-300 border border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)]"
                                     }`}
                                 >
                                   {isLong ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
@@ -501,8 +545,8 @@ export default function ChatMessageList({
                                 <span className="text-[10px] font-mono text-slate-400">R:R</span>
                                 <span
                                   className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${Number(rr) >= 2.0
-                                      ? "bg-[#00f5c4]/15 text-[#00f5c4] border border-[#00f5c4]/40"
-                                      : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                    ? "bg-[#00f5c4]/15 text-[#00f5c4] border border-[#00f5c4]/40"
+                                    : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
                                     }`}
                                 >
                                   1 : {rr}
@@ -556,10 +600,10 @@ export default function ChatMessageList({
                           <span className="text-[10px] font-mono text-slate-400">Score Confluencia:</span>
                           <span
                             className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${mtfTool.confluence_score >= 60
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                                : mtfTool.confluence_score <= -30
-                                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                                  : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                              : mtfTool.confluence_score <= -30
+                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
                               }`}
                           >
                             {mtfTool.confluence_score > 0 ? `+${mtfTool.confluence_score}` : mtfTool.confluence_score} / 100
@@ -579,10 +623,10 @@ export default function ChatMessageList({
                             <div
                               key={i}
                               className={`flex flex-col p-1.5 rounded-lg border text-center transition-all ${isBull
-                                  ? "bg-emerald-950/25 border-emerald-500/30 text-emerald-300"
-                                  : isBear
-                                    ? "bg-rose-950/25 border-rose-500/30 text-rose-300"
-                                    : "bg-slate-900/40 border-slate-700/50 text-slate-300"
+                                ? "bg-emerald-950/25 border-emerald-500/30 text-emerald-300"
+                                : isBear
+                                  ? "bg-rose-950/25 border-rose-500/30 text-rose-300"
+                                  : "bg-slate-900/40 border-slate-700/50 text-slate-300"
                                 }`}
                             >
                               <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 mb-0.5">
@@ -684,7 +728,7 @@ export default function ChatMessageList({
                   <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#00f5c4] animate-pulse align-middle" />
                 </div>
               ) : (
-                <ProcessingStatus symbol={symbol} />
+                <ProcessingStatus symbol={symbol} subagentsRunning={subagentsRunning} />
               )}
             </div>
           </div>

@@ -7,7 +7,12 @@ de probabilidades en tiempo real con inyección de datos de mercado del activo a
 import logging
 from flask import Blueprint, jsonify, request, g
 from common.cache import get_stock_provider
-from services.sandbox import execute_python_code, get_all_templates, get_template_by_id
+from services.sandbox import (
+    execute_python_code,
+    get_all_templates,
+    get_template_by_id,
+    inspect_sandbox_libraries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +47,11 @@ def run_code():
     elif market == "crypto_perp":
         provider = "kraken"
     try:
-        timeout = float(data.get("timeout", 5.0))
+        timeout = float(data.get("timeout", 10.0))
     except (TypeError, ValueError):
-        timeout = 5.0
-    # Limitar el timeout máximo por seguridad a 10 segundos
-    timeout = min(10.0, max(1.0, timeout))
+        timeout = 10.0
+    # Limitar el timeout máximo por seguridad a 20 segundos
+    timeout = min(20.0, max(1.0, timeout))
 
     # Obtener el snapshot del mercado si la función de caché está inyectada
     context_data = None
@@ -81,3 +86,10 @@ def get_template(template_id: str):
     if not template:
         return jsonify({"error": f"Plantilla '{template_id}' no encontrada."}), 404
     return jsonify({"template": template}), 200
+
+
+@sandbox_bp.route("/api/sandbox/libraries", methods=["GET"])
+def list_libraries():
+    """Devuelve el catálogo de librerías científicas y de backtesting del Sandbox."""
+    catalog = inspect_sandbox_libraries()
+    return jsonify(catalog), 200

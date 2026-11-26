@@ -12,6 +12,8 @@ from services.chat.memory import search_chat_history
 from services.chat.web_search import web_search
 from services.chat.web_scraper import fetch_web_page
 from services.chat.tools_setups import (
+    handle_get_user_setup_parameters,
+    handle_update_user_setup_parameters,
     handle_create_trading_setup,
     handle_list_trading_setups,
     handle_update_trading_setup,
@@ -21,6 +23,7 @@ from services.chat.tools_setups import (
 from services.chat.tools_sandbox import (
     handle_control_sandbox_ui,
     handle_get_sandbox_state,
+    handle_list_sandbox_libraries,
     handle_list_sandbox_templates,
     handle_run_sandbox_code,
 )
@@ -190,6 +193,10 @@ def run_tool_call(
             "title": result.get("title"),
             "renamed": result.get("renamed", False),
         }
+    elif fn_name == "get_user_setup_parameters":
+        result, meta = handle_get_user_setup_parameters(args, owner_id=owner_id)
+    elif fn_name == "update_user_setup_parameters":
+        result, meta = handle_update_user_setup_parameters(args, owner_id=owner_id)
     elif fn_name == "create_trading_setup":
         result, meta = handle_create_trading_setup(args, owner_id=owner_id, fetch_fn=_market_data_source)
     elif fn_name == "list_trading_setups":
@@ -206,6 +213,8 @@ def run_tool_call(
         result, meta = handle_get_sandbox_state(sandbox_state)
     elif fn_name == "list_sandbox_templates":
         result, meta = handle_list_sandbox_templates(args)
+    elif fn_name == "list_sandbox_libraries":
+        result, meta = handle_list_sandbox_libraries(args)
     elif fn_name == "run_sandbox_code":
         data = indicator_data if isinstance(indicator_data, dict) else {}
         resolved_data, _, _ = _resolve_feed_snapshot(data)

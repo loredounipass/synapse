@@ -18,6 +18,14 @@ from services.setups.sentinel_daemon import (
     stop_sentinel_daemon,
     get_sentinel_daemon,
 )
+from services.setups.parameters_service import (
+    get_user_parameters_profile,
+    get_user_parameters_profile_safe,
+    update_user_parameters_profile,
+    reset_user_parameters_profile,
+    build_active_setup_policy,
+    validate_setup_against_user_policy,
+)
 
 __all__ = [
     "evaluate_conditions",
@@ -36,5 +44,11 @@ __all__ = [
     "start_sentinel_daemon",
     "stop_sentinel_daemon",
     "get_sentinel_daemon",
+    "get_user_parameters_profile",
+    "get_user_parameters_profile_safe",
+    "update_user_parameters_profile",
+    "reset_user_parameters_profile",
+    "build_active_setup_policy",
+    "validate_setup_against_user_policy",
 ]
 

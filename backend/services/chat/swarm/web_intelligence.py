@@ -9,8 +9,11 @@ A diferencia de las búsquedas tradicionales, este agente opera de forma asimét
    que respalden o desmientan la configuración técnica.
 """
 
+import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
+from services.chat.config import DEFAULT_AGENT_MODELS
+from services.chat.swarm.llm_runner import run_agent_llm_step
 from services.chat.swarm.protocols import AsymmetricHypothesis, WebIntelReport
 from services.chat.web_search import web_search
 
@@ -53,9 +56,12 @@ def run_web_intelligence(
     hypothesis: AsymmetricHypothesis,
     search_fn: Optional[Callable[..., Any]] = None,
     max_results_per_query: int = 3,
-    model_name: str = "nvidia-nemotron-ultra",
+    model_name: Optional[str] = None,
+    use_llm: bool = True,
+    llm_timeout: float = 60.0,
 ) -> WebIntelReport:
-    """Ejecuta la investigación web asimétrica en base a la hipótesis técnica de los especialistas."""
+    """Ejecuta la investigación web asimétrica y sintetiza catalizadores con el modelo asignado."""
+    resolved_model = model_name or DEFAULT_AGENT_MODELS["web"]
     search_executor = search_fn or web_search
     queries = formulate_targeted_queries(hypothesis)
 
@@ -112,19 +118,48 @@ def run_web_intelligence(
     else:
         sentiment_bias = "NEUTRAL"
 
-    summary_parts = []
-    summary_parts.append(f"Se ejecutaron {len(executed_queries)} búsquedas dirigidas.")
-    summary_parts.append(f"Sentimiento web detectado: {sentiment_bias}.")
+    summary_parts = [
+        f"Se ejecutaron {len(executed_queries)} búsquedas dirigidas.",
+        f"Sentimiento web detectado: {sentiment_bias}.",
+    ]
     if macro_catalysts:
         summary_parts.append(f"Catalizadores identificados: {'; '.join(macro_catalysts[:2])}.")
     else:
         summary_parts.append("No se observan noticias atípicas de impacto inmediato.")
+
+    llm_synthesis = ""
+    execution_mode = "heuristic"
+    if use_llm and all_findings:
+        web_ctx = {
+            "symbol": hypothesis.symbol,
+            "technical_bias": hypothesis.dominant_bias,
+            "confluence_score": hypothesis.confluence_score,
+            "heuristic_sentiment": sentiment_bias,
+            "findings": all_findings[:6],
+        }
+        llm_res = run_agent_llm_step(
+            model_key=resolved_model,
+            system_prompt=(
+                "You are the Asymmetric Web Intelligence Agent inside SYNAPSE. "
+                "Synthesize the news findings against the technical hypothesis in 2-3 concise sentences in Spanish. "
+                "State whether external catalysts CONFIRM, CONTRADICT, or are NEUTRAL to the technical bias. "
+                "Only cite facts present in the findings."
+            ),
+            user_prompt=json.dumps(web_ctx, ensure_ascii=False),
+            timeout=llm_timeout,
+            max_tokens=450,
+        )
+        if llm_res.get("ok") and llm_res.get("text"):
+            llm_synthesis = llm_res["text"]
+            execution_mode = "llm"
 
     return WebIntelReport(
         queries_executed=executed_queries,
         findings=all_findings[:6],
         macro_catalysts=macro_catalysts[:3],
         sentiment_bias=sentiment_bias,
-        model_used=model_name,
+        model_used=resolved_model,
         summary=" ".join(summary_parts),
+        llm_synthesis=llm_synthesis,
+        execution_mode=execution_mode,
     )

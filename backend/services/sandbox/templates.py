@@ -150,13 +150,113 @@ def run_monte_carlo(n_simulations=1000, n_trades=100, win_rate=0.58, rr=2.0, ris
     print(f"[RESULT] Drawdown Máximo al 95% de Confianza (VaR): {var_95_drawdown * 100:.2f}%")
     print(f"[RESULT] Probabilidad de Ruina (< $5,000): {np.mean(np.array(final_equities) < 5000) * 100:.2f}%")
     
-    return {
+        return {
         "median_final_equity": round(median_final, 2),
         "var_95_max_drawdown_pct": round(var_95_drawdown * 100, 2),
         "ruin_probability_pct": round(np.mean(np.array(final_equities) < 5000) * 100, 2),
     }
 
 results = run_monte_carlo()
+'''
+    },
+    "scipy_ornstein_uhlenbeck_fft": {
+        "id": "scipy_ornstein_uhlenbeck_fft",
+        "name": "Física: Mean-Reversion Ornstein-Uhlenbeck + FFT",
+        "category": "Física y Señales",
+        "description": "Estima vida media de reversión física (theta/sigma) y ciclos dominantes mediante transformada espectral de Fourier (SciPy).",
+        "code": '''# Woody Agent - Modelo Físico Ornstein-Uhlenbeck + Análisis Espectral FFT
+import numpy as np
+from scipy import stats, fft
+
+closes = df["close"].astype(float).values
+log_p = np.log(np.maximum(closes, 1e-9))
+
+# Calibración discretizada Ornstein-Uhlenbeck: dX = theta*(mu - X)dt + sigma*dW
+x_t = log_p[:-1]
+dx = np.diff(log_p)
+slope, intercept, r_val, p_val, _ = stats.linregress(x_t, dx)
+theta = max(1e-5, -slope)
+half_life = np.log(2.0) / theta
+z_score = (log_p[-1] - np.mean(log_p)) / (np.std(log_p) + 1e-9)
+
+# Espectro dominante FFT sobre serie detrended
+detrended = closes - np.polyval(np.polyfit(np.arange(len(closes)), closes, 1), np.arange(len(closes)))
+freqs = fft.rfftfreq(len(detrended), d=1.0)
+power = np.abs(fft.rfft(detrended))
+dom_idx = int(np.argmax(power[1:]) + 1) if len(power) > 1 else 1
+dom_period = (1.0 / freqs[dom_idx]) if dom_idx < len(freqs) and freqs[dom_idx] > 0 else len(closes)
+
+print("=== FÍSICA ESTOCÁSTICA & CICLOS ESPECTRALES ===")
+print(f"[RESULT] Vida Media Reversión (velas): {half_life:.2f}")
+print(f"[RESULT] Z-Score Actual: {z_score:+.2f}")
+print(f"[RESULT] Ciclo Dominante FFT (velas): {dom_period:.1f}")
+print(f"[RESULT] R2 Ajuste OU: {r_val ** 2:.3f}")
+'''
+    },
+    "statsmodels_arima_adf": {
+        "id": "statsmodels_arima_adf",
+        "name": "Estadística: Estacionariedad ADF + Predicción ARIMA",
+        "category": "Estadística y Predicción",
+        "description": "Evalúa raíz unitaria con Dickey-Fuller (ADF) y proyecta retornos/precio a 5 velas con ARIMA.",
+        "code": '''# Woody Agent - Estacionariedad ADF y Pronóstico ARIMA (Statsmodels)
+import warnings
+import numpy as np
+from statsmodels.tsa.stattools import adfuller
+from statsmodels.tsa.arima.model import ARIMA
+
+warnings.filterwarnings("ignore")
+closes = df["close"].astype(float).values
+returns = np.diff(np.log(np.maximum(closes, 1e-9))) * 100.0
+
+adf_stat, adf_pval, *_ = adfuller(returns if len(returns) > 20 else closes)
+model = ARIMA(closes[-min(len(closes), 200):], order=(2, 1, 2)).fit()
+forecast = model.forecast(steps=5)
+projected_pct = ((forecast[-1] / closes[-1]) - 1.0) * 100.0
+
+print("=== ECONOMETRÍA & PROYECCIÓN ARIMA(2,1,2) ===")
+print(f"[RESULT] ADF p-value (Retornos): {adf_pval:.4f}")
+print(f"[RESULT] Precio Proyectado (+5 velas): {forecast[-1]:.2f}")
+print(f"[RESULT] Retorno Esperado (+5 velas): {projected_pct:+.2f}%")
+print(f"[RESULT] AIC del Modelo: {model.aic:.2f}")
+'''
+    },
+    "sklearn_timeseries_ml": {
+        "id": "sklearn_timeseries_ml",
+        "name": "ML Predictivo: RandomForest (TimeSeriesSplit)",
+        "category": "Predicción & ML",
+        "description": "Entrena un clasificador direccional con validación temporal estricta sin data leakage.",
+        "code": '''# Woody Agent - Backtest Predictivo ML con TimeSeriesSplit (Scikit-Learn)
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.metrics import accuracy_score
+
+work = df.copy()
+work["ret1"] = work["close"].pct_change()
+work["ret3"] = work["close"].pct_change(3)
+work["vol_ratio"] = work["volume"] / (work["volume"].rolling(20).mean() + 1e-9)
+work["range_pct"] = (work["high"] - work["low"]) / (work["close"] + 1e-9) if "high" in work.columns else 0.01
+work["target"] = (work["close"].shift(-1) > work["close"]).astype(int)
+work = work.dropna()
+
+features = ["ret1", "ret3", "vol_ratio", "range_pct"]
+X = work[features].values
+y = work["target"].values
+
+tscv = TimeSeriesSplit(n_splits=4)
+scores = []
+clf = RandomForestClassifier(n_estimators=80, max_depth=4, random_state=42)
+for train_idx, test_idx in tscv.split(X):
+    clf.fit(X[train_idx], y[train_idx])
+    preds = clf.predict(X[test_idx])
+    scores.append(accuracy_score(y[test_idx], preds))
+
+last_prob_up = clf.predict_proba(X[-1:])[0][1] * 100.0
+print("=== VALIDACIÓN OUT-OF-SAMPLE (TimeSeriesSplit) ===")
+print(f"[RESULT] Accuracy OOS Promedio: {np.mean(scores) * 100:.2f}%")
+print(f"[RESULT] Probabilidad Alcista Siguiente Vela: {last_prob_up:.2f}%")
+print(f"[RESULT] Muestras Evaluadas: {len(work)}")
 '''
     }
 }

@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS chat_preferences (
     selected_model TEXT NOT NULL DEFAULT 'nvidia-nemotron',
     web_search_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     legacy_imported BOOLEAN NOT NULL DEFAULT FALSE,
+    agent_models JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -151,4 +152,18 @@ CREATE INDEX IF NOT EXISTS trading_setups_owner_status_idx
     ON trading_setups (owner_id, status);
 CREATE INDEX IF NOT EXISTS trading_setups_symbol_idx
     ON trading_setups (symbol, provider);
+
+-- ─── User Setup Parameters (Perfil cuantitativo por usuario) ─────────
+CREATE TABLE IF NOT EXISTS user_setup_parameters (
+    owner_id UUID PRIMARY KEY,
+    preset_name TEXT NOT NULL DEFAULT 'Estándar Institucional',
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    global_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+    indicators_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS user_setup_parameters_updated_idx
+    ON user_setup_parameters (updated_at DESC);
 

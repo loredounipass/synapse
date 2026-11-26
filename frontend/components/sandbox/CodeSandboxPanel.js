@@ -21,6 +21,10 @@ export default function CodeSandboxPanel({
     setActiveTab,
     output,
     templates,
+    libraries,
+    librariesSummary,
+    isLibrariesMenuOpen,
+    setIsLibrariesMenuOpen,
     runCode,
     loadTemplate,
     clearOutput,
@@ -121,21 +125,33 @@ export default function CodeSandboxPanel({
 
       {/* 3. Contenedor de la Vista Activa */}
       <div className="flex-1 p-2 sm:p-3 overflow-hidden">
-        {activeTab === "terminal" && (
-          <TerminalViewer output={output} isRunning={isRunning} onClear={clearOutput} />
-        )}
-        {activeTab === "editor" && (
-          <CodeEditorViewer
-            code={code}
-            setCode={setCode}
-            onRun={runCode}
-            isRunning={isRunning}
-            isAgentWriting={isAgentWriting}
-            templates={templates}
-            onLoadTemplate={loadTemplate}
-          />
-        )}
-        {activeTab === "metrics" && <MetricsVisualizer metrics={output?.metrics} />}
+        <div key={activeTab} className="sandbox-tab-fade h-full">
+          {activeTab === "terminal" && (
+            <TerminalViewer
+              output={output}
+              isRunning={isRunning}
+              onClear={clearOutput}
+              symbol={symbol}
+              interval={interval}
+            />
+          )}
+          {activeTab === "editor" && (
+            <CodeEditorViewer
+              code={code}
+              setCode={setCode}
+              onRun={runCode}
+              isRunning={isRunning}
+              isAgentWriting={isAgentWriting}
+              templates={templates}
+              onLoadTemplate={loadTemplate}
+              libraries={libraries}
+              librariesSummary={librariesSummary}
+              isLibrariesMenuOpen={isLibrariesMenuOpen}
+              setIsLibrariesMenuOpen={setIsLibrariesMenuOpen}
+            />
+          )}
+          {activeTab === "metrics" && <MetricsVisualizer metrics={output?.metrics} />}
+        </div>
       </div>
     </div>
   )

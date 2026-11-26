@@ -5,8 +5,14 @@ leer el código y salida actual, listar o cargar plantillas y escribir/ejecutar
 scripts de Python con los datos OHLCV e indicadores reales del activo activo.
 """
 
+import unicodedata
 from typing import Any, Dict, Optional, Tuple
-from services.sandbox import execute_python_code, get_all_templates, get_template_by_id
+from services.sandbox import (
+    execute_python_code,
+    get_all_templates,
+    get_template_by_id,
+    inspect_sandbox_libraries,
+)
 
 VALID_TABS = {"terminal", "editor", "metrics"}
 
@@ -31,12 +37,12 @@ def _parse_bool(val: Any, default: bool = True) -> bool:
     return bool(val)
 
 
-def _parse_timeout(val: Any, default: float = 5.0) -> float:
+def _parse_timeout(val: Any, default: float = 10.0) -> float:
     try:
         parsed = float(val if val is not None else default)
     except (TypeError, ValueError):
         parsed = default
-    return min(10.0, max(1.0, parsed))
+    return min(20.0, max(1.0, parsed))
 
 
 def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -73,22 +79,74 @@ def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dic
     return result, meta
 
 
+def _build_terminal_log(output: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Normaliza la salida de terminal (`stdout`, `stderr`, `error`, `exit_code`) para el modelo."""
+    if not isinstance(output, dict):
+        return None
+    stdout = str(output.get("stdout") or "")
+    stderr = str(output.get("stderr") or "")
+    error = output.get("error")
+    success = bool(output.get("success", False))
+    timed_out = bool(output.get("timeout", False))
+    parts = []
+    if stdout.strip():
+        parts.append(f"[STDOUT]\n{stdout.rstrip()}")
+    if stderr.strip():
+        parts.append(f"[STDERR]\n{stderr.rstrip()}")
+    elif error and not success:
+        parts.append(f"[ERROR]\n{error}")
+    return {
+        "exit_code": 0 if success else 1,
+        "success": success,
+        "timeout": timed_out,
+        "has_error": (not success) or bool(stderr.strip()),
+        "stdout": stdout,
+        "stderr": stderr,
+        "error": error,
+        "combined_log": "\n".join(parts),
+    }
+
+
+def merge_sandbox_state_from_action(
+    sandbox_state: Optional[Dict[str, Any]],
+    sandbox_action: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Actualiza in-place el sandbox_state en memoria tras un sandbox_action del mismo turno."""
+    target = sandbox_state if isinstance(sandbox_state, dict) else {}
+    if not isinstance(sandbox_action, dict):
+        return target
+    if "open_sandbox" in sandbox_action:
+        target["is_open"] = bool(sandbox_action["open_sandbox"])
+    if sandbox_action.get("tab"):
+        target["active_tab"] = sandbox_action["tab"]
+    if isinstance(sandbox_action.get("code"), str):
+        target["code"] = sandbox_action["code"]
+    if sandbox_action.get("clear_output"):
+        target["last_output"] = None
+    if isinstance(sandbox_action.get("output"), dict):
+        target["last_output"] = sandbox_action["output"]
+    return target
+
+
 def handle_get_sandbox_state(sandbox_state: Optional[Dict[str, Any]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Devuelve el estado actual del Sandbox (código, pestaña y última salida)."""
+    """Devuelve el estado actual del Sandbox (código, pestaña y log de terminal)."""
     state = sandbox_state if isinstance(sandbox_state, dict) else {}
     code = state.get("code") or ""
     last_output = state.get("last_output")
+    terminal_log = _build_terminal_log(last_output)
     result = {
         "is_open": bool(state.get("is_open", False)),
         "active_tab": state.get("active_tab") or "terminal",
         "code": code,
         "code_lines": len(code.splitlines()) if code else 0,
         "last_output": last_output,
+        "terminal_log": terminal_log,
     }
     meta = {
         "tool": "get_sandbox_state",
         "is_open": result["is_open"],
         "active_tab": result["active_tab"],
+        "has_error": bool(terminal_log and terminal_log.get("has_error")),
     }
     return result, meta
 
@@ -132,6 +190,54 @@ def handle_list_sandbox_templates(args: Dict[str, Any]) -> Tuple[Dict[str, Any],
     )
 
 
+def _normalize_filter_token(text: str) -> str:
+    clean = unicodedata.normalize("NFKD", str(text or ""))
+    clean = "".join(ch for ch in clean if not unicodedata.combining(ch)).lower().strip()
+    return clean[:-1] if len(clean) > 4 and clean.endswith("s") else clean
+
+
+def handle_list_sandbox_libraries(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Lista las librerías científicas disponibles en el Sandbox y abre opcionalmente el menú UI."""
+    catalog = inspect_sandbox_libraries()
+    libraries = catalog.get("libraries", [])
+    category = args.get("category")
+    open_menu = _parse_bool(args.get("open_menu"), default=True)
+
+    filtered_category = None
+    if isinstance(category, str) and category.strip():
+        cat_token = _normalize_filter_token(category)
+        filtered_category = category.strip()
+        libraries = [
+            lib for lib in libraries
+            if cat_token in _normalize_filter_token(lib.get("category", ""))
+            or any(cat_token in _normalize_filter_token(uc) for uc in lib.get("use_cases", []))
+            or cat_token in _normalize_filter_token(lib.get("id", ""))
+        ]
+
+    installed_count = sum(1 for lib in libraries if lib.get("installed"))
+    result = {
+        "success": True,
+        "filtered_category": filtered_category,
+        "summary": catalog.get("summary", {}),
+        "categories": catalog.get("categories", []),
+        "libraries": libraries,
+    }
+    meta: Dict[str, Any] = {
+        "tool": "list_sandbox_libraries",
+        "total_count": len(libraries),
+        "installed_count": installed_count,
+        "open_menu": open_menu,
+    }
+    if open_menu:
+        meta["sandbox_action"] = {
+            "action": "open_libraries_menu",
+            "open_sandbox": True,
+            "tab": "editor",
+            "open_libraries_menu": True,
+        }
+    return result, meta
+
+
 def handle_run_sandbox_code(
     args: Dict[str, Any],
     *,
@@ -147,7 +253,7 @@ def handle_run_sandbox_code(
 
     execute = _parse_bool(args.get("execute"), default=True)
     open_ui = _parse_bool(args.get("open_ui"), default=True)
-    timeout = _parse_timeout(args.get("timeout"), default=5.0)
+    timeout = _parse_timeout(args.get("timeout"), default=10.0)
 
     if not execute:
         tab = _normalize_tab(args.get("tab"), default="editor")
@@ -179,6 +285,7 @@ def handle_run_sandbox_code(
     default_tab = "terminal"
     tab = _normalize_tab(args.get("tab"), default=default_tab)
 
+    terminal_log = _build_terminal_log(exec_result)
     sandbox_action = {
         "action": "run",
         "open_sandbox": open_ui,
@@ -193,8 +300,15 @@ def handle_run_sandbox_code(
         "provider": (context_data or {}).get("provider"),
         "market": (context_data or {}).get("market"),
         "has_metrics": has_metrics,
+        "terminal_log": terminal_log,
         **exec_result,
     }
+    if not exec_result.get("success"):
+        result["self_debug_instruction"] = (
+            "EJECUCIÓN FALLIDA: Inspecciona 'stderr' y 'terminal_log', corrige el error en el código Python "
+            "y vuelve a llamar inmediatamente a `run_sandbox_code` con el script corregido hasta obtener success=True "
+            "antes de emitir tu respuesta final."
+        )
     meta = {
         "tool": "run_sandbox_code",
         "executed": True,

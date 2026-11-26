@@ -25,8 +25,32 @@ TIMEFRAME_WEIGHTS = {
 }
 
 
-def _evaluate_timeframe_quant(data: Dict[str, Any]) -> Dict[str, Any]:
+def _policy_lookup(setup_policy: Optional[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Dict[str, Any]]], Dict[str, Any]]:
+    if not isinstance(setup_policy, dict) or not setup_policy:
+        return None, {}
+    active = {
+        item["id"]: (item.get("parameters") or {})
+        for item in (setup_policy.get("active_indicators") or [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    return active, (setup_policy.get("global_rules") or {})
+
+
+def _evaluate_timeframe_quant(
+    data: Dict[str, Any],
+    setup_policy: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Evalúa cuantitativamente un snapshot de mercado y calcula su sesgo direccional."""
+    active_map, _ = _policy_lookup(setup_policy)
+
+    def _is_on(ind_id: str) -> bool:
+        return True if active_map is None else (ind_id in active_map)
+
+    def _cfg(ind_id: str, key: str, default: Any) -> Any:
+        if active_map is None or ind_id not in active_map:
+            return default
+        return active_map[ind_id].get(key, default)
+
     tf = data.get("timeframe", "?")
     price = data.get("precio")
     rsi = data.get("rsi")
@@ -44,55 +68,59 @@ def _evaluate_timeframe_quant(data: Dict[str, Any]) -> Dict[str, Any]:
     score = 0.0  # -20 a +20 por marco
 
     # 1. Estructura y Medias Móviles (peso: 8 puntos)
-    if price is not None and ema50 is not None:
+    if _is_on("moving_averages") and price is not None and ema50 is not None:
         try:
+            ma_w = float(_cfg("moving_averages", "weight", 1.5)) / 1.5
             p_val = float(price)
             e50_val = float(ema50)
             if p_val > e50_val:
-                score += 4.0
+                score += 4.0 * ma_w
             elif p_val < e50_val:
-                score -= 4.0
+                score -= 4.0 * ma_w
 
             if ema200 is not None:
                 e200_val = float(ema200)
                 if e50_val > e200_val:
-                    score += 4.0
+                    score += 4.0 * ma_w
                 elif e50_val < e200_val:
-                    score -= 4.0
+                    score -= 4.0 * ma_w
         except (ValueError, TypeError):
             pass
 
     # 2. Momentum y Osciladores (peso: 6 puntos)
-    if rsi is not None:
+    if _is_on("rsi") and rsi is not None:
         try:
             r_val = float(rsi)
+            rsi_low = float(_cfg("rsi", "oversold", 30.0))
+            rsi_high = float(_cfg("rsi", "overbought", 70.0))
+            rsi_w = float(_cfg("rsi", "weight", 1.0))
             if r_val > 55.0:
-                score += 2.0
+                score += 2.0 * rsi_w
             elif r_val < 45.0:
-                score -= 2.0
-            # Castigo a extremos de agotamiento
-            if r_val > 75.0 or r_val < 25.0:
+                score -= 2.0 * rsi_w
+            if r_val > max(rsi_high, 75.0) or r_val < min(rsi_low, 25.0):
                 score *= 0.85
         except (ValueError, TypeError):
             pass
 
-    if macd_hist is not None:
+    if _is_on("macd") and macd_hist is not None:
         try:
             m_val = float(macd_hist)
+            macd_w = float(_cfg("macd", "weight", 1.2)) / 1.2
             if m_val > 0:
-                score += 4.0
+                score += 4.0 * macd_w
             elif m_val < 0:
-                score -= 4.0
+                score -= 4.0 * macd_w
         except (ValueError, TypeError):
             pass
 
     # 3. Fuerza de Tendencia / Expansión (peso: 4 puntos)
-    if adx is not None:
+    if _is_on("adx") and adx is not None:
         try:
             adx_val = float(adx)
-            if adx_val >= 25.0:
-                # Si hay tendencia fuerte, potenciar el sesgo dominante
-                if plus_di is not None and minus_di is not None:
+            min_adx = float(_cfg("adx", "min_adx", 25.0))
+            if adx_val >= min_adx:
+                if _is_on("dmi") and plus_di is not None and minus_di is not None:
                     if float(plus_di) > float(minus_di):
                         score += 4.0
                     else:
@@ -100,7 +128,6 @@ def _evaluate_timeframe_quant(data: Dict[str, Any]) -> Dict[str, Any]:
                 else:
                     score *= 1.15
             else:
-                # Mercado en consolidación/rango: amortiguar sesgo
                 score *= 0.7
         except (ValueError, TypeError):
             pass
@@ -146,6 +173,7 @@ def analyze_multi_timeframe_concurrently(
     market: str,
     provider: str = "coinbase",
     timeout: float = 3.5,
+    setup_policy: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Orquesta en paralelo las solicitudes de todas las temporalidades y sintetiza la confluencia.
 
@@ -208,7 +236,7 @@ def analyze_multi_timeframe_concurrently(
             continue
         # Inyectar timeframe en raw si no viene
         raw["timeframe"] = tf
-        eval_item = _evaluate_timeframe_quant(raw)
+        eval_item = _evaluate_timeframe_quant(raw, setup_policy=setup_policy)
         tf_evaluations.append(eval_item)
 
         w = TIMEFRAME_WEIGHTS.get(tf, 0.15)

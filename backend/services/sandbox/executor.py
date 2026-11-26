@@ -8,6 +8,7 @@ medición de latencia e inyección transparente del dataset OHLCV del activo ana
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,12 +18,13 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TIMEOUT_SECONDS = 5.0
-MAX_OUTPUT_CHARS = 10000
+DEFAULT_TIMEOUT_SECONDS = 10.0
+MAX_TIMEOUT_SECONDS = 20.0
+MAX_OUTPUT_CHARS = 16000
 
 
 def _parse_metrics_from_output(stdout: str) -> Dict[str, Any]:
-    """Extrae métricas clave reportadas en stdout mediante prefijo [RESULT] o formato clave: valor."""
+    """Extrae métricas clave reportadas en stdout mediante prefijo [RESULT]."""
     metrics: Dict[str, Any] = {}
     for line in stdout.splitlines():
         line_clean = line.strip()
@@ -32,14 +34,13 @@ def _parse_metrics_from_output(stdout: str) -> Dict[str, Any]:
                 key, val = content.split(":", 1)
                 k = key.strip().lower().replace(" ", "_").replace("(", "").replace(")", "").replace("%", "pct")
                 v = val.strip()
-                # Intentar parsear numérico
-                try:
-                    v_num = v.replace("%", "").replace("$", "").replace(",", "")
-                    if "." in v_num:
-                        metrics[k] = float(v_num)
-                    else:
-                        metrics[k] = int(v_num)
-                except ValueError:
+                # Intentar parsear numérico limpio (soporta '$1,250.50', '+12.4%', '1.85x', '68.5% (12/18)')
+                v_clean = v.replace(",", "").replace("$", "")
+                m = re.match(r"^([+-]?\d+(?:\.\d+)?)\s*(?:%|x|ms|bps)?(?:\s*\(.*\))?$", v_clean, re.IGNORECASE)
+                if m:
+                    num_str = m.group(1)
+                    metrics[k] = float(num_str) if "." in num_str else int(num_str)
+                else:
                     metrics[k] = v
     return metrics
 
@@ -130,7 +131,13 @@ def execute_python_code(
                     if isinstance(col_vals, list) and len(col_vals) == n_closes:
                         history_data[col_name] = col_vals
 
-    # Script wrapper que inyecta df, MARKET_CONTEXT y ejecuta el código
+    # Clamp de timeout seguro
+    try:
+        timeout = min(MAX_TIMEOUT_SECONDS, max(1.0, float(timeout)))
+    except (TypeError, ValueError):
+        timeout = DEFAULT_TIMEOUT_SECONDS
+
+    # Script wrapper que inyecta df, MARKET_CONTEXT y ejecuta el código (imports pesados lazy)
     wrapper_header = """
 import sys
 import json
@@ -139,7 +146,15 @@ import json
 _hist = %s
 MARKET_CONTEXT = %s
 if not _hist.get("close"):
-    _hist = {"close": [100.0, 101.5, 102.0, 101.0, 103.5], "volume": [1000, 1200, 950, 1100, 1500]}
+    _closes = [round(100.0 + i * 0.15 + ((i %% 5) - 2) * 0.4, 4) for i in range(50)]
+    _hist = {
+        "open": [round(c - 0.25, 4) for c in _closes],
+        "high": [round(c + 0.6, 4) for c in _closes],
+        "low": [round(c - 0.6, 4) for c in _closes],
+        "close": _closes,
+        "volume": [1000.0 + (i %% 7) * 150.0 for i in range(50)],
+        "timestamp": [1732400000 + i * 900 for i in range(50)],
+    }
 
 try:
     import numpy as np
@@ -178,6 +193,11 @@ except Exception:
         temp_path = f.name
         f.write(full_script)
 
+    sub_env = os.environ.copy()
+    sub_env["PYTHONIOENCODING"] = "utf-8"
+    sub_env["PYTHONUTF8"] = "1"
+    sub_env["MPLBACKEND"] = "Agg"
+
     start_time = time.perf_counter()
     proc = None
     try:
@@ -187,6 +207,8 @@ except Exception:
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            errors="replace",
+            env=sub_env,
         )
         stdout, stderr = proc.communicate(timeout=timeout)
         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)

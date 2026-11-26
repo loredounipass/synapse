@@ -25,6 +25,8 @@ class TimeframeReport:
     indicator_matrix: Dict[str, Any] = field(default_factory=dict)
     notes: str = ""
     model_used: str = "nvidia-nemotron"
+    llm_analysis: str = ""
+    execution_mode: str = "quant"
     timestamp: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -63,6 +65,8 @@ class WebIntelReport:
     sentiment_bias: str = "NEUTRAL"  # "POSITIVE" | "NEGATIVE" | "NEUTRAL"
     model_used: str = "nvidia-nemotron-ultra"
     summary: str = ""
+    llm_synthesis: str = ""
+    execution_mode: str = "heuristic"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -83,6 +87,7 @@ class SwarmSynthesis:
     final_confluence: float = 0.0
     suggested_backtest_code: Optional[str] = None
     summary_markdown: str = ""
+    handoff_manifest: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)

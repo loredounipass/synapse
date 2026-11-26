@@ -18,6 +18,16 @@ export async function fetchSandboxTemplates() {
 }
 
 /**
+ * Obtiene el catálogo dinámico de librerías científicas y de backtesting del Sandbox.
+ */
+export async function fetchSandboxLibraries() {
+  return httpRequest(ENDPOINTS.sandboxLibraries(), {
+    method: "GET",
+    retries: 1,
+  })
+}
+
+/**
  * Ejecuta un script Python en el sandbox del backend con contexto del activo.
  * Si el script falla en Python (SyntaxError / RuntimeError), el servidor
  * responde 200 con `success: false` y `error`/`stderr`: devolvemos ese objeto
@@ -29,7 +39,7 @@ export async function runSandboxCode(payload) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: payload,
-      timeout: 20000,
+      timeout: 35000,
       retries: 0,
     })
   } catch (err) {
