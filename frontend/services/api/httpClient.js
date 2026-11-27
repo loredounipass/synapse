@@ -134,7 +134,10 @@ export async function httpRequest(
       // Si el access token ya expiró localmente pero tenemos refresh token, refrescar antes de enviar
       if (token && getRefreshToken() && isAccessTokenExpiringSoon(0)) {
         try {
-          token = await performTokenRefresh()
+          const tokenData = await performTokenRefresh()
+          token =
+            (typeof tokenData === "string" ? tokenData : tokenData?.access_token) ||
+            getAccessToken()
         } catch {
           token = getAccessToken()
         }

@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from "react"
 import { Play, Copy, Check, Code2, Loader2, Sparkles, BookOpen } from "lucide-react"
 import SandboxLibrariesMenu from "./SandboxLibrariesMenu"
 
@@ -120,9 +120,10 @@ export default function CodeEditorViewer({
   const [copied, setCopied] = useState(false)
   const scrollContainerRef = useRef(null)
   const textareaRef = useRef(null)
-  const scrollRafRef = useRef(null)
+  const autoScrollClearRafRef = useRef(null)
+  const isAutoScrollingRef = useRef(false)
   const userPausedScrollRef = useRef(false)
-  const lastLineCountRef = useRef(0)
+  const lastScrollTopRef = useRef(0)
 
   const handleCopy = () => {
     navigator.clipboard.writeText(code)
@@ -147,39 +148,69 @@ export default function CodeEditorViewer({
   useEffect(() => {
     if (isAgentWriting) {
       userPausedScrollRef.current = false
-      lastLineCountRef.current = 0
+      const el = scrollContainerRef.current
+      lastScrollTopRef.current = el ? el.scrollTop : 0
     }
   }, [isAgentWriting])
 
-  // Auto-scroll rAF sin saltos mientras Woody escribe el script
-  useEffect(() => {
+  // Auto-scroll síncrono post-commit (useLayoutEffect) sin cancelaciones rAF:
+  // sigue cada línea que Woody escribe hasta el final sin detenerse, salvo que el usuario suba manualmente.
+  useLayoutEffect(() => {
     const el = scrollContainerRef.current
     if (!el || !isAgentWriting || userPausedScrollRef.current) return
-    if (lineCount !== lastLineCountRef.current) {
-      lastLineCountRef.current = lineCount
-      if (scrollRafRef.current != null) {
-        cancelAnimationFrame(scrollRafRef.current)
-      }
-      scrollRafRef.current = requestAnimationFrame(() => {
-        scrollRafRef.current = null
-        el.scrollTop = el.scrollHeight
-      })
+    if (el.scrollHeight <= el.clientHeight) return
+
+    isAutoScrollingRef.current = true
+    el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
+
+    if (autoScrollClearRafRef.current != null) {
+      cancelAnimationFrame(autoScrollClearRafRef.current)
     }
-  }, [code, lineCount, isAgentWriting])
+    autoScrollClearRafRef.current = requestAnimationFrame(() => {
+      autoScrollClearRafRef.current = null
+      isAutoScrollingRef.current = false
+    })
+  }, [code, isAgentWriting])
 
   useEffect(() => {
     return () => {
-      if (scrollRafRef.current != null) {
-        cancelAnimationFrame(scrollRafRef.current)
+      if (autoScrollClearRafRef.current != null) {
+        cancelAnimationFrame(autoScrollClearRafRef.current)
       }
     }
   }, [])
 
+  const handleEditorWheel = (e) => {
+    const el = scrollContainerRef.current
+    if (!el || !isAgentWriting) return
+    if (e.deltaY < 0 && el.scrollHeight > el.clientHeight) {
+      userPausedScrollRef.current = true
+    }
+  }
+
   const handleEditorScroll = () => {
     const el = scrollContainerRef.current
     if (!el || !isAgentWriting) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    userPausedScrollRef.current = distanceFromBottom > 60
+    const currentTop = el.scrollTop
+    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight
+
+    if (isAutoScrollingRef.current) {
+      // Ignorar el evento scroll disparado por nuestro propio scrollTop = scrollHeight,
+      // pero respetar si el usuario arrastró la barra hacia arriba explícitamente.
+      if (currentTop < lastScrollTopRef.current - 4 && distanceFromBottom > 24) {
+        userPausedScrollRef.current = true
+      }
+      lastScrollTopRef.current = currentTop
+      return
+    }
+
+    if (currentTop < lastScrollTopRef.current - 2 && distanceFromBottom > 24) {
+      userPausedScrollRef.current = true
+    } else if (distanceFromBottom <= 24) {
+      userPausedScrollRef.current = false
+    }
+    lastScrollTopRef.current = currentTop
   }
 
   const handleInsertLibrarySnippet = useCallback(
@@ -260,9 +291,9 @@ export default function CodeEditorViewer({
     <div className="flex flex-col h-full bg-[#050b0f] font-mono text-xs overflow-hidden rounded-lg border border-emerald-500/20">
       {/* Editor Control Bar */}
       <div className="flex items-center justify-between px-3 py-2 bg-[#09151c] border-b border-emerald-500/20 text-slate-300 gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-shrink-0">
           <Code2 className="w-3.5 h-3.5 text-[#00f5c4]" />
-          <span className="text-[#00f5c4] font-semibold tracking-wide">PYTHON SCRIPT</span>
+          <span className="text-[#00f5c4] font-semibold tracking-wide whitespace-nowrap">PYTHON SCRIPT</span>
 
           {isAgentWriting && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-[#00f5c4] border border-[#00f5c4]/40 animate-pulse">
@@ -270,17 +301,20 @@ export default function CodeEditorViewer({
               Escribiendo...
             </span>
           )}
+        </div>
 
+        <div className="flex items-center gap-1.5 flex-wrap">
           {templates && templates.length > 0 && (
             <select
               onChange={(e) => {
                 if (e.target.value) onLoadTemplate(e.target.value)
               }}
               defaultValue=""
-              className="bg-[#0e1c24] border border-emerald-500/30 text-emerald-300 text-[11px] rounded px-2 py-0.5 outline-none hover:border-emerald-500 transition-colors cursor-pointer"
+              title="Cargar plantilla cuantitativa"
+              className="w-[124px] sm:w-[136px] truncate bg-[#0e1c24] border border-emerald-500/25 hover:border-emerald-500/45 text-emerald-300 text-[11px] font-mono rounded px-2 py-1 outline-none transition-colors cursor-pointer"
             >
               <option value="" disabled>
-                Cargar plantilla...
+                Plantillas...
               </option>
               {templates.map((tpl) => (
                 <option key={tpl.id} value={tpl.id}>
@@ -289,9 +323,7 @@ export default function CodeEditorViewer({
               ))}
             </select>
           )}
-        </div>
 
-        <div className="flex items-center gap-2">
           {libraries.length > 0 && setIsLibrariesMenuOpen && (
             <button
               type="button"
@@ -322,17 +354,17 @@ export default function CodeEditorViewer({
           <button
             onClick={() => onRun()}
             disabled={isRunning || isAgentWriting}
-            className="flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-[#00f5c4] border border-emerald-500/50 rounded font-semibold text-xs shadow-[0_0_10px_rgba(0,245,196,0.15)] transition-all disabled:opacity-50"
+            className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-[#00f5c4] border border-emerald-500/50 rounded font-semibold text-[11px] font-mono shadow-[0_0_10px_rgba(0,245,196,0.15)] transition-all disabled:opacity-50"
             title="Ejecutar script (Ctrl+Enter)"
           >
             {isRunning ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3 h-3 animate-spin" />
                 <span>Ejecutando...</span>
               </>
             ) : (
               <>
-                <Play className="w-3.5 h-3.5 fill-[#00f5c4]" />
+                <Play className="w-3 h-3 fill-[#00f5c4]" />
                 <span>Ejecutar</span>
               </>
             )}
@@ -353,6 +385,7 @@ export default function CodeEditorViewer({
       <div
         ref={scrollContainerRef}
         onScroll={handleEditorScroll}
+        onWheel={handleEditorWheel}
         className="flex-1 overflow-auto scrollbar-hidden relative"
       >
         <div className="flex min-h-full min-w-full w-max">

@@ -27,6 +27,7 @@ chat_bp = Blueprint('chat', __name__)
 
 # Timeframes disponibles para el contexto multi-temporalidad del agente
 MTF_TIMEFRAMES = ('1m', '5m', '15m', '1h', '4h', '6h', '1d')
+_SSE_KEEPALIVE_SECONDS = 8.0
 
 # Se inyecta desde app.py al registrar el blueprint
 _get_cached_fn = None
@@ -349,7 +350,7 @@ def chat_endpoint():
                     t.start()
                     while True:
                         try:
-                            ev = evt_queue.get(timeout=8.0)
+                            ev = evt_queue.get(timeout=_SSE_KEEPALIVE_SECONDS)
                         except queue.Empty:
                             # Keepalive SSE estándar: evita timeout de proxy / watchdog cliente
                             # mientras especialistas lentos o búsqueda web siguen ejecutándose.
@@ -365,21 +366,51 @@ def chat_endpoint():
                         logger.warning(f"[Chat] Error en enjambre asimétrico SSE: {swarm_box['err']}")
                         indicator_data['swarm_error'] = str(swarm_box['err'])
 
-                for event in nvidia_chat_stream(
-                    prompt=prompt,
-                    model_key=effective_model_key,
-                    temperature=temperature,
-                    history=history,
-                    global_context=global_context,
-                    indicator_data=indicator_data,
-                    intent=intent,
-                    owner_id=owner_id,
-                    current_session_id=current_session_id,
-                    web_search_enabled=web_search_enabled,
-                    geo_context=geo_context,
-                    sandbox_state=sandbox_state,
-                ):
-                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                stream_queue = queue.Queue()
+                stop_event = threading.Event()
+
+                def _run_chat_stream():
+                    try:
+                        for event in nvidia_chat_stream(
+                            prompt=prompt,
+                            model_key=effective_model_key,
+                            temperature=temperature,
+                            history=history,
+                            global_context=global_context,
+                            indicator_data=indicator_data,
+                            intent=intent,
+                            owner_id=owner_id,
+                            current_session_id=current_session_id,
+                            web_search_enabled=web_search_enabled,
+                            geo_context=geo_context,
+                            sandbox_state=sandbox_state,
+                        ):
+                            if stop_event.is_set():
+                                break
+                            stream_queue.put(("event", event))
+                    except Exception as e_stream:
+                        stream_queue.put(("error", e_stream))
+                    finally:
+                        stream_queue.put(("done", None))
+
+                t_stream = threading.Thread(target=_run_chat_stream, daemon=True)
+                t_stream.start()
+                try:
+                    while True:
+                        try:
+                            kind, payload_ev = stream_queue.get(timeout=_SSE_KEEPALIVE_SECONDS)
+                        except queue.Empty:
+                            # Mantener vivo el stream SSE mientras Woody Prime razona o ejecuta backtesting
+                            yield ": keepalive\n\n"
+                            continue
+                        if kind == "done":
+                            break
+                        if kind == "error":
+                            raise payload_ev
+                        yield f"data: {json.dumps(payload_ev, ensure_ascii=False)}\n\n"
+                finally:
+                    stop_event.set()
+                    t_stream.join(timeout=1.0)
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'agent_status', 'agent': 'prime', 'status': 'error'})}\n\n"
                 yield f"data: {json.dumps({'type': 'error', 'error': str(e)})}\n\n"

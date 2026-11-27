@@ -17,6 +17,11 @@ from urllib.request import Request, urlopen
 
 from services.chat.config import NvidiaChatError
 from services.chat.context import resolve_request_context
+from services.chat.tool_parsing import (
+    StreamingXmlTagFilter,
+    extract_xml_tool_calls,
+    parse_tool_arguments,
+)
 from services.chat.tools import run_tool_call
 from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
@@ -106,6 +111,7 @@ def nvidia_chat_stream(
     messages = list(initial_messages)
     tools_used = []
     answered = False
+    xml_recovery_attempts = 0
 
     try:
         yield {"type": "agent_status", "agent": "prime", "status": "running"}
@@ -224,6 +230,8 @@ def nvidia_chat_stream(
 
             tool_calls_acc = []
             round_content = []
+            round_reasoning = []
+            xml_filter = StreamingXmlTagFilter()
             finish_reason = None
             with urlopen(req, timeout=timeout) as resp:
                 for chunk_json in _iter_chunks(resp, stream_response):
@@ -237,17 +245,21 @@ def nvidia_chat_stream(
 
                         # Stream real-time reasoning / thoughts
                         if "reasoning_content" in delta and delta["reasoning_content"]:
+                            round_reasoning.append(delta["reasoning_content"])
                             yield {"type": "thought", "chunk": delta["reasoning_content"]}
 
-                        # Stream real-time response content
+                        # Stream real-time response content (filtrando etiquetas XML de tool_call)
                         if "content" in delta and delta["content"]:
-                            round_content.append(delta["content"])
-                            yield {"type": "content", "chunk": delta["content"]}
+                            clean_chunk = xml_filter.feed(delta["content"])
+                            if clean_chunk:
+                                round_content.append(clean_chunk)
+                                yield {"type": "content", "chunk": clean_chunk}
 
                         # Accumulate tool calls (memoria o web_search) de esta ronda
                         if "tool_calls" in delta and delta["tool_calls"]:
                             for tc in delta["tool_calls"]:
-                                idx = tc.get("index", 0)
+                                raw_idx = tc.get("index")
+                                idx = int(raw_idx) if isinstance(raw_idx, (int, float)) else 0
                                 while len(tool_calls_acc) <= idx:
                                     tool_calls_acc.append({"id": "", "function": {"name": "", "arguments": ""}})
                                 if tc.get("id"):
@@ -257,8 +269,45 @@ def nvidia_chat_stream(
                                     tool_calls_acc[idx]["function"]["name"] = fn["name"]
                                 if fn.get("arguments"):
                                     tool_calls_acc[idx]["function"]["arguments"] += fn["arguments"]
-                    except Exception:
-                        pass
+                    except Exception as chunk_err:
+                        logger.debug(f"[NvidiaChatStream] Error procesando chunk SSE: {chunk_err}")
+
+            tail_chunk = xml_filter.flush()
+            if tail_chunk:
+                round_content.append(tail_chunk)
+                yield {"type": "content", "chunk": tail_chunk}
+
+            # Recuperar tool_calls XML filtradas en content/reasoning si el parser del modelo falló
+            if not tool_calls_acc:
+                xml_info = extract_xml_tool_calls(xml_filter.raw_text, "".join(round_reasoning))
+                if xml_info["tool_calls"]:
+                    tool_calls_acc = xml_info["tool_calls"]
+                    logger.warning(
+                        f"[NvidiaChatStream] Recuperados {len(tool_calls_acc)} tool_call(s) desde XML filtrado."
+                    )
+                elif (
+                    xml_info["has_leaked_xml"]
+                    and xml_recovery_attempts < 2
+                    and round_index + 1 < MAX_TOOL_ROUNDS
+                ):
+                    xml_recovery_attempts += 1
+                    logger.warning(
+                        "[NvidiaChatStream] XML de herramienta truncado/huérfano detectado; solicitando reintento JSON limpio."
+                    )
+                    messages.append({
+                        "role": "assistant",
+                        "content": xml_info["cleaned_text"] or "Intenté ejecutar una herramienta.",
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "SISTEMA: Tu respuesta anterior incluyó código o etiquetas XML de herramienta malformadas/truncadas "
+                            "(como </parameter></function></tool_call>) sin usar function-calling JSON válido, por lo que no se ejecutó. "
+                            "No escribas etiquetas XML en texto: llama a `run_sandbox_code` mediante tool-calling JSON válido con el "
+                            "script Python completo bien indentado."
+                        ),
+                    })
+                    continue
 
             # Sin tool_calls => la respuesta final fue streamiada en esta ronda.
             if not tool_calls_acc:
@@ -292,10 +341,13 @@ def nvidia_chat_stream(
                         **sampling,
                         "max_tokens": effective_max_tokens,
                         **request_options,
+                        "tools": request_tools,
+                        "tool_choice": "none",
                         "stream": stream_response,
                     }
                     req2 = Request(url, data=json.dumps(cont_payload).encode("utf-8"), headers=headers, method="POST")
                     more = []
+                    cont_filter = StreamingXmlTagFilter()
                     finish_reason = None
                     with urlopen(req2, timeout=timeout) as resp2:
                         for cj in _iter_chunks(resp2, stream_response):
@@ -309,10 +361,16 @@ def nvidia_chat_stream(
                                 if d2.get("reasoning_content"):
                                     yield {"type": "thought", "chunk": d2["reasoning_content"]}
                                 if d2.get("content"):
-                                    more.append(d2["content"])
-                                    yield {"type": "content", "chunk": d2["content"]}
+                                    clean_more = cont_filter.feed(d2["content"])
+                                    if clean_more:
+                                        more.append(clean_more)
+                                        yield {"type": "content", "chunk": clean_more}
                             except Exception:
                                 pass
+                    cont_tail = cont_filter.flush()
+                    if cont_tail:
+                        more.append(cont_tail)
+                        yield {"type": "content", "chunk": cont_tail}
                     full_text += "".join(more)
                     if more:
                         empty_rounds = 0
@@ -345,10 +403,24 @@ def nvidia_chat_stream(
                 fn = tc.get("function", {})
                 fn_name = fn.get("name")
                 raw_args = fn.get("arguments", "{}")
-                try:
-                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                except Exception:
-                    args = {"query": str(raw_args)}
+                args, parse_err = parse_tool_arguments(fn_name, raw_args)
+                if parse_err:
+                    result = {"success": False, "error": parse_err}
+                    meta = {"tool": fn_name, "success": False}
+                    tools_used.append(meta)
+                    yield {
+                        "type": "tool",
+                        "tool": fn_name,
+                        "name": fn_name,
+                        "success": False,
+                    }
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id") or "call_0",
+                        "name": fn_name,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+                    continue
 
                 query = args.get("query", prompt)
                 stype = str(args.get("search_type") or args.get("source") or "web").lower() if fn_name == "web_search" else None
@@ -561,18 +633,29 @@ def nvidia_chat_stream(
 
         if not answered:
             # Se agotaron las rondas de herramientas sin que el modelo redacte una
-            # respuesta final (pasa cuando las busquedas devuelven 0 y reintenta).
-            # Forzar una ultima generacion SIN tools para que conteste con lo reunido.
+            # respuesta final. Conservamos 'tools' con tool_choice='none' para evitar
+            # que el chat template degrade a XML crudo (<tool_call>) hacia el usuario.
             logger.info("[NvidiaChatStream] rondas agotadas; forzando respuesta final")
+            final_messages = messages + [{
+                "role": "user",
+                "content": (
+                    "Has alcanzado el límite de rondas de herramientas. No llames más herramientas ni emitas "
+                    "etiquetas XML <tool_call>; sintetiza ahora la respuesta final para el usuario usando únicamente "
+                    "los resultados ya obtenidos."
+                ),
+            }]
             final_payload = {
                 "model": model_id,
-                "messages": messages,
+                "messages": final_messages,
                 **sampling,
                 "max_tokens": effective_max_tokens,
                 **request_options,
+                "tools": request_tools,
+                "tool_choice": "none",
                 "stream": stream_response,
             }
             req = Request(url, data=json.dumps(final_payload).encode("utf-8"), headers=headers, method="POST")
+            final_filter = StreamingXmlTagFilter()
             with urlopen(req, timeout=timeout) as resp:
                 for chunk_json in _iter_chunks(resp, stream_response):
                     try:
@@ -583,9 +666,14 @@ def nvidia_chat_stream(
                         if delta.get("reasoning_content"):
                             yield {"type": "thought", "chunk": delta["reasoning_content"]}
                         if delta.get("content"):
-                            yield {"type": "content", "chunk": delta["content"]}
+                            clean_final = final_filter.feed(delta["content"])
+                            if clean_final:
+                                yield {"type": "content", "chunk": clean_final}
                     except Exception:
                         pass
+            final_tail = final_filter.flush()
+            if final_tail:
+                yield {"type": "content", "chunk": final_tail}
 
         yield {"type": "agent_status", "agent": "prime", "status": "done"}
         yield {"type": "done", "model": model_key, "memory_accessed": tools_used}

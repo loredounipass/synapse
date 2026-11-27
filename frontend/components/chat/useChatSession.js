@@ -762,6 +762,7 @@ export function useChatSession({
       let accumulatedThought = ""
       let accumulatedContent = ""
       let memoryMeta = []
+      let clearedThinking = false
 
       // Smooth Token Delivery Pacer:
       // Dosifica la revelación del texto a velocidad natural de lectura (estilo Claude / ChatGPT).
@@ -844,7 +845,10 @@ export function useChatSession({
               accumulatedThought += parsed.chunk
               setStreamingThought(accumulatedThought)
             } else if (parsed.type === "content" && parsed.chunk) {
-              if (isThinking) setIsThinking(false)
+              if (!clearedThinking) {
+                clearedThinking = true
+                setIsThinking(false)
+              }
               setSubagentsRunning(false)
               setIsTyping(true)
               targetContent += parsed.chunk
