@@ -319,7 +319,7 @@ export default function ChatMessageList({
               const swarmHandoffTool = tools.find((m) => (m.tool === "swarm_handoff" || m.name === "swarm_handoff" || m.tool === "woody_swarm"))
               const mtfTool = tools.find((m) => m.tool === "mtf_analysis" || m.name === "mtf_analysis")
               const sandboxTools = tools.filter((m) =>
-                ["control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "run_sandbox_code"].includes(m.tool || m.name)
+                ["control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "prepare_backtest_dataset", "run_sandbox_code"].includes(m.tool || m.name)
               )
               const seen = new Set()
               const sources = []
@@ -392,14 +392,16 @@ export default function ChatMessageList({
                       {sandboxTools.map((sb, sbIdx) => {
                         const toolName = sb.tool || sb.name
                         const label =
-                            toolName === "run_sandbox_code"
-                              ? `MCP Sandbox: Ejecutó script Python${sb.execution_time_ms ? ` (${sb.execution_time_ms}ms)` : ""}`
-                              : toolName === "control_sandbox_ui"
-                                ? "MCP Sandbox: Actualizó panel UI"
-                                : toolName === "list_sandbox_templates"
-                                  ? "MCP Sandbox: Consultó plantillas"
-                                  : toolName === "list_sandbox_libraries"
-                                    ? `MCP Sandbox: Abrió menú de librerías${sb.installed_count !== undefined ? ` (${sb.installed_count}/${sb.total_count})` : ""}`
+                          toolName === "run_sandbox_code"
+                            ? `MCP Sandbox: Ejecutó script Python${sb.execution_time_ms ? ` (${sb.execution_time_ms}ms)` : ""}`
+                            : toolName === "control_sandbox_ui"
+                              ? "MCP Sandbox: Actualizó panel UI"
+                              : toolName === "list_sandbox_templates"
+                                ? "MCP Sandbox: Consultó plantillas"
+                                : toolName === "list_sandbox_libraries"
+                                  ? `MCP Sandbox: Abrió menú de librerías${sb.installed_count !== undefined ? ` (${sb.installed_count}/${sb.total_count})` : ""}`
+                                  : toolName === "prepare_backtest_dataset"
+                                    ? `MCP Backtest Data: ${sb.candles_count ? `${Number(sb.candles_count).toLocaleString()} velas` : "Dataset preparado"}${sb.days_covered ? ` (${sb.days_covered}d · ${String(sb.provider || "").toUpperCase()} · ${sb.symbol || ""} ${sb.interval || ""})` : ""}`
                                     : "MCP Sandbox: Inspeccionó estado"
                         return (
                           <div

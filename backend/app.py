@@ -31,6 +31,7 @@ from controllers.routes_tts import tts_bp
 from controllers.routes_setups import setups_bp, init_setups_routes
 from controllers.routes_setup_parameters import setup_parameters_bp
 from controllers.routes_sandbox import sandbox_bp, init_sandbox_routes
+from controllers.routes_backtest import backtest_bp, init_backtest_routes
 from services.setups import start_sentinel_daemon
 from database.chat_store import initialize_database
 from common.sockets import init_sockets
@@ -217,6 +218,9 @@ app.register_blueprint(setup_parameters_bp)
 
 init_sandbox_routes(_get_trading_cached)
 app.register_blueprint(sandbox_bp)
+
+init_backtest_routes(_get_trading_cached)
+app.register_blueprint(backtest_bp)
 
 initialize_database()
 

@@ -469,6 +469,10 @@ def nvidia_chat_stream(
                     yield {"type": "thought", "chunk": "\n[📚 Consultando plantillas cuantitativas del Quant Sandbox]\n"}
                 elif fn_name == "list_sandbox_libraries":
                     yield {"type": "thought", "chunk": "\n[📦 Abriendo menú de librerías científicas y de backtesting del Quant Sandbox]\n"}
+                elif fn_name == "prepare_backtest_dataset":
+                    bt_days = args.get("days", 90)
+                    bt_sym = args.get("symbol") or (indicator_data or {}).get("symbol", "")
+                    yield {"type": "thought", "chunk": f"\n[📊 Descargando/preparando historial de backtesting ({bt_days} días · {bt_sym}) en almacén Redis dedicado...]\n"}
                 elif fn_name == "run_sandbox_code":
                     exec_flag = args.get("execute", True)
                     msg_txt = "Escribiendo y ejecutando script Python en el Quant Sandbox" if exec_flag else "Escribiendo script Python en el editor del Quant Sandbox"
@@ -568,7 +572,7 @@ def nvidia_chat_stream(
                         "symbol": result.get("symbol"),
                         "available": result.get("available"),
                     }
-                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "run_sandbox_code"):
+                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "prepare_backtest_dataset", "run_sandbox_code"):
                     if meta.get("sandbox_action"):
                         yield {
                             "type": "sandbox_action",
@@ -583,6 +587,15 @@ def nvidia_chat_stream(
                         "metrics_count": meta.get("metrics_count"),
                         "installed_count": meta.get("installed_count"),
                         "total_count": meta.get("total_count"),
+                        "dataset_id": meta.get("dataset_id"),
+                        "candles_count": meta.get("candles_count"),
+                        "days_covered": meta.get("days_covered"),
+                        "days_requested": meta.get("days_requested"),
+                        "symbol": meta.get("symbol"),
+                        "interval": meta.get("interval"),
+                        "provider": meta.get("provider"),
+                        "order_flow_source": meta.get("order_flow_source"),
+                        "is_partial_coverage": meta.get("is_partial_coverage"),
                     }
                 elif fn_name == "get_user_setup_parameters":
                     yield {

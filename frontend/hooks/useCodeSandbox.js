@@ -75,6 +75,11 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
   const [libraries, setLibraries] = useState([])
   const [librariesSummary, setLibrariesSummary] = useState(null)
   const [isLibrariesMenuOpen, setIsLibrariesMenuOpen] = useState(false)
+  const [backtestDataset, setBacktestDataset] = useState(null)
+
+  useEffect(() => {
+    setBacktestDataset(null)
+  }, [symbol, interval, market, provider])
 
   const animRafRef = useRef(null)
   const animDelayRef = useRef(null)
@@ -160,6 +165,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
         market,
         provider,
         timeout,
+        ...(backtestDataset?.dataset_id ? { backtest_dataset_id: backtestDataset.dataset_id } : {}),
       })
       setOutput(data)
       setActiveTabState("terminal")
@@ -176,7 +182,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     } finally {
       setIsRunning(false)
     }
-  }, [code, symbol, interval, market, provider, cancelAgentAnimation])
+  }, [code, symbol, interval, market, provider, backtestDataset, cancelAgentAnimation])
 
   const loadTemplate = useCallback((templateId) => {
     cancelAgentAnimation()
@@ -204,6 +210,10 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
 
     if (action.clear_output) {
       setOutput(null)
+    }
+
+    if (action.backtest_dataset && typeof action.backtest_dataset === "object") {
+      setBacktestDataset(action.backtest_dataset)
     }
 
     if (typeof action.open_libraries_menu === "boolean") {
@@ -286,6 +296,7 @@ export function useCodeSandbox({ symbol = "BTC/USDT", interval = "15m", market =
     librariesSummary,
     isLibrariesMenuOpen,
     setIsLibrariesMenuOpen,
+    backtestDataset,
     runCode,
     loadTemplate,
     clearOutput,

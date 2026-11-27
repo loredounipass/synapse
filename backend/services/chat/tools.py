@@ -25,6 +25,7 @@ from services.chat.tools_sandbox import (
     handle_get_sandbox_state,
     handle_list_sandbox_libraries,
     handle_list_sandbox_templates,
+    handle_prepare_backtest_dataset,
     handle_run_sandbox_code,
 )
 from common.cache import get_stock_provider
@@ -215,10 +216,17 @@ def run_tool_call(
         result, meta = handle_list_sandbox_templates(args)
     elif fn_name == "list_sandbox_libraries":
         result, meta = handle_list_sandbox_libraries(args)
+    elif fn_name == "prepare_backtest_dataset":
+        data = indicator_data if isinstance(indicator_data, dict) else {}
+        result, meta = handle_prepare_backtest_dataset(
+            args, context_data=data, live_fetch_fn=_market_data_source
+        )
     elif fn_name == "run_sandbox_code":
         data = indicator_data if isinstance(indicator_data, dict) else {}
         resolved_data, _, _ = _resolve_feed_snapshot(data)
-        result, meta = handle_run_sandbox_code(args, context_data=resolved_data)
+        result, meta = handle_run_sandbox_code(
+            args, context_data=resolved_data, sandbox_state=sandbox_state
+        )
     elif fn_name == "web_search":
         query = args.get("query", prompt)
         result = web_search(

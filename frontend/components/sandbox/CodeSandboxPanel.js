@@ -25,6 +25,7 @@ export default function CodeSandboxPanel({
     librariesSummary,
     isLibrariesMenuOpen,
     setIsLibrariesMenuOpen,
+    backtestDataset,
     runCode,
     loadTemplate,
     clearOutput,
@@ -48,6 +49,14 @@ export default function CodeSandboxPanel({
               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
                 {symbol} • {interval}
               </span>
+              {backtestDataset && (
+                <span
+                  className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 truncate max-w-[190px]"
+                  title={`Dataset histórico cargado (${backtestDataset.start_utc || ""} → ${backtestDataset.end_utc || ""} | Order Flow: ${backtestDataset.order_flow_source || "proxy"})`}
+                >
+                  {backtestDataset.days_covered || backtestDataset.days_requested}D · {(backtestDataset.candles_count || 0).toLocaleString()} velas
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono">
               <span

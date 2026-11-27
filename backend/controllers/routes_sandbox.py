@@ -63,10 +63,15 @@ def run_code():
         except Exception as e:
             logger.warning(f"[Sandbox] No se pudo obtener datos para {symbol} {interval}: {e}")
 
+    backtest_dataset_id = data.get("backtest_dataset_id")
+    if backtest_dataset_id is not None and not isinstance(backtest_dataset_id, str):
+        backtest_dataset_id = None
+
     result = execute_python_code(
         code=code,
         context_data=context_data,
         timeout=timeout,
+        backtest_dataset_id=backtest_dataset_id,
     )
 
     return jsonify(result), 200

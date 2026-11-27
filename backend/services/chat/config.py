@@ -495,6 +495,45 @@ CHAT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "prepare_backtest_dataset",
+            "description": "Descarga y almacena en caché Redis (vía feeder) un historial extendido de hasta 1 año (1 a 365 días) fusionado con la vela actual en vivo y TODOS los indicadores técnicos calculados + Order Flow histórico por vela para backtesting real en Binance, Coinbase y Kraken (Spot o Perpetuos `-PERP`). Devuelve un resumen compacto y `dataset_id` para usar en `run_sandbox_code`.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Opcional. Símbolo crypto (ej: 'ETHUSDT', 'BTCUSDT', 'ETH-PERP', 'BTC-PERP'). Por defecto usa el activo seleccionado."
+                    },
+                    "interval": {
+                        "type": "string",
+                        "description": "Opcional. Temporalidad ('1m', '5m', '15m', '30m', '1h', '4h', '6h', '1d'). Por defecto usa el timeframe activo."
+                    },
+                    "market": {
+                        "type": "string",
+                        "enum": ["crypto", "crypto_perp"],
+                        "description": "Opcional. 'crypto' para Spot o 'crypto_perp' para Kraken Futures perpetuos."
+                    },
+                    "provider": {
+                        "type": "string",
+                        "enum": ["binance", "coinbase", "kraken"],
+                        "description": "Opcional. Proveedor ('binance', 'coinbase' o 'kraken'). Para 'crypto_perp' usa automáticamente 'kraken'."
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Días de historial a cargar (1 a 365). Por defecto 90; usa 365 para 1 año completo."
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "Opcional. Si es true fuerza re-descarga ignorando el caché Redis vigente."
+                    }
+                },
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_sandbox_code",
             "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales y `MARKET_CONTEXT`), abriendo automáticamente el panel y mostrando la salida Linux TTY y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
             "parameters": {
@@ -503,6 +542,10 @@ CHAT_TOOLS = [
                     "code": {
                         "type": "string",
                         "description": "Código Python completo a escribir/ejecutar en el Sandbox. Imprime métricas clave con `print('[RESULT] Nombre: valor')` para poblar el visualizador de Métricas."
+                    },
+                    "backtest_dataset_id": {
+                        "type": "string",
+                        "description": "Opcional. `dataset_id` devuelto por `prepare_backtest_dataset` para inyectar en `df` el historial completo de 90–365 días en lugar de la ventana corta del gráfico."
                     },
                     "execute": {
                         "type": "boolean",

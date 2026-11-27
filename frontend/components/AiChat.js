@@ -70,6 +70,8 @@ export default function AiChat({
     active_tab: sandbox.activeTab,
     code: sandbox.code,
     last_output: sandbox.output,
+    backtest_dataset_id: sandbox.backtestDataset?.dataset_id || null,
+    backtest_dataset: sandbox.backtestDataset || null,
   }
 
   const isSandboxOpenRef = useRef(isSandboxOpen)

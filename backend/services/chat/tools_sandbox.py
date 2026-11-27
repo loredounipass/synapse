@@ -125,6 +125,12 @@ def merge_sandbox_state_from_action(
         target["last_output"] = None
     if isinstance(sandbox_action.get("output"), dict):
         target["last_output"] = sandbox_action["output"]
+    if isinstance(sandbox_action.get("backtest_dataset_id"), str):
+        target["backtest_dataset_id"] = sandbox_action["backtest_dataset_id"]
+    if isinstance(sandbox_action.get("backtest_dataset"), dict):
+        target["backtest_dataset"] = sandbox_action["backtest_dataset"]
+        if sandbox_action["backtest_dataset"].get("dataset_id"):
+            target["backtest_dataset_id"] = sandbox_action["backtest_dataset"]["dataset_id"]
     return target
 
 
@@ -141,6 +147,8 @@ def handle_get_sandbox_state(sandbox_state: Optional[Dict[str, Any]]) -> Tuple[D
         "code_lines": len(code.splitlines()) if code else 0,
         "last_output": last_output,
         "terminal_log": terminal_log,
+        "backtest_dataset_id": state.get("backtest_dataset_id"),
+        "backtest_dataset": state.get("backtest_dataset"),
     }
     meta = {
         "tool": "get_sandbox_state",
@@ -238,10 +246,84 @@ def handle_list_sandbox_libraries(args: Dict[str, Any]) -> Tuple[Dict[str, Any],
     return result, meta
 
 
+def handle_prepare_backtest_dataset(
+    args: Dict[str, Any],
+    *,
+    context_data: Optional[Dict[str, Any]] = None,
+    live_fetch_fn=None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Prepara y cachea en Redis un historial extendido (hasta 365 días) para backtesting MCP."""
+    from services.backtest_data import get_or_fetch_backtest_dataset, summarize_backtest_dataset
+
+    ctx = context_data if isinstance(context_data, dict) else {}
+    symbol = args.get("symbol") or ctx.get("symbol") or "ETHUSDT"
+    interval = args.get("interval") or ctx.get("timeframe") or ctx.get("interval") or "15m"
+    market = args.get("market") or ctx.get("market") or ("crypto_perp" if str(symbol).upper().endswith("-PERP") else "crypto")
+    provider = args.get("provider") or ctx.get("provider") or ("kraken" if market == "crypto_perp" else "coinbase")
+    raw_days = args.get("days", 90)
+    force = _parse_bool(args.get("force"), default=False)
+
+    try:
+        days = int(raw_days)
+    except (TypeError, ValueError):
+        days = 90
+
+    try:
+        dataset = get_or_fetch_backtest_dataset(
+            symbol=symbol,
+            interval=interval,
+            market=market,
+            provider=provider,
+            days=days,
+            force=force,
+            live_fetch_fn=live_fetch_fn,
+        )
+    except Exception as exc:
+        return (
+            {"success": False, "error": str(exc)},
+            {"tool": "prepare_backtest_dataset", "success": False, "error": str(exc)},
+        )
+
+    summary = summarize_backtest_dataset(dataset)
+    dataset_id = summary.get("dataset_id")
+    compact_ui = {
+        "dataset_id": dataset_id,
+        "symbol": summary.get("symbol"),
+        "interval": summary.get("interval"),
+        "market": summary.get("market"),
+        "provider": summary.get("provider"),
+        "days_requested": summary.get("days_requested"),
+        "days_covered": summary.get("days_covered"),
+        "candles_count": summary.get("candles_count"),
+        "start_utc": summary.get("start_utc"),
+        "end_utc": summary.get("end_utc"),
+        "order_flow_source": summary.get("order_flow_source"),
+        "is_partial_coverage": summary.get("is_partial_coverage"),
+        "coverage_note": summary.get("coverage_note"),
+    }
+    summary["usage_hint"] = (
+        f"Dataset listo. Llama ahora a `run_sandbox_code` pasando `backtest_dataset_id='{dataset_id}'` "
+        "para inyectar automáticamente todas estas velas e indicadores históricos en `df`."
+    )
+    meta = {
+        "tool": "prepare_backtest_dataset",
+        "success": True,
+        **compact_ui,
+        "sandbox_action": {
+            "action": "attach_backtest_dataset",
+            "open_sandbox": True,
+            "backtest_dataset_id": dataset_id,
+            "backtest_dataset": compact_ui,
+        },
+    }
+    return summary, meta
+
+
 def handle_run_sandbox_code(
     args: Dict[str, Any],
     *,
     context_data: Optional[Dict[str, Any]] = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Escribe código Python en el Sandbox y opcionalmente lo ejecuta con datos reales."""
     code = args.get("code", "")
@@ -254,6 +336,11 @@ def handle_run_sandbox_code(
     execute = _parse_bool(args.get("execute"), default=True)
     open_ui = _parse_bool(args.get("open_ui"), default=True)
     timeout = _parse_timeout(args.get("timeout"), default=10.0)
+    backtest_dataset_id = args.get("backtest_dataset_id")
+    if not isinstance(backtest_dataset_id, str) or not backtest_dataset_id.strip():
+        backtest_dataset_id = (sandbox_state or {}).get("backtest_dataset_id") if isinstance(sandbox_state, dict) else None
+    else:
+        backtest_dataset_id = backtest_dataset_id.strip()
 
     if not execute:
         tab = _normalize_tab(args.get("tab"), default="editor")
@@ -263,9 +350,12 @@ def handle_run_sandbox_code(
             "tab": tab,
             "code": code,
         }
+        if backtest_dataset_id:
+            sandbox_action["backtest_dataset_id"] = backtest_dataset_id
         result = {
             "success": True,
             "executed": False,
+            "backtest_dataset_id": backtest_dataset_id,
             "message": "Código escrito en el editor del Quant Sandbox.",
         }
         meta = {
@@ -280,6 +370,7 @@ def handle_run_sandbox_code(
         code=code,
         context_data=context_data,
         timeout=timeout,
+        backtest_dataset_id=backtest_dataset_id,
     )
     has_metrics = bool(exec_result.get("metrics"))
     default_tab = "terminal"
@@ -293,12 +384,15 @@ def handle_run_sandbox_code(
         "code": code,
         "output": exec_result,
     }
+    if backtest_dataset_id:
+        sandbox_action["backtest_dataset_id"] = backtest_dataset_id
     result = {
         "executed": True,
         "symbol": (context_data or {}).get("symbol"),
         "timeframe": (context_data or {}).get("timeframe"),
         "provider": (context_data or {}).get("provider"),
         "market": (context_data or {}).get("market"),
+        "backtest_dataset_id": backtest_dataset_id,
         "has_metrics": has_metrics,
         "terminal_log": terminal_log,
         **exec_result,

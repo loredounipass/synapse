@@ -434,12 +434,19 @@ def _build_sandbox_runtime_context_block(sandbox_state) -> str:
     last_out = sandbox_state.get("last_output")
     code = sandbox_state.get("code") or ""
     is_open = bool(sandbox_state.get("is_open"))
+    bt_id = sandbox_state.get("backtest_dataset_id")
+    bt_note = (
+        f"Active Historical Backtest Dataset: `{bt_id}` (pass `backtest_dataset_id='{bt_id}'` in `run_sandbox_code` to keep using full history).\n"
+        if bt_id
+        else ""
+    )
     if not isinstance(last_out, dict):
-        if is_open and code.strip():
+        if (is_open and code.strip()) or bt_id:
             return (
                 "=== ACTIVE QUANT SANDBOX STATE ===\n"
                 f"Sandbox Panel Open | Active Tab: {sandbox_state.get('active_tab', 'editor')} | "
-                f"Editor Lines: {len(code.splitlines())} (call `get_sandbox_state` to inspect full script).\n\n"
+                f"Editor Lines: {len(code.splitlines())} (call `get_sandbox_state` to inspect full script).\n"
+                f"{bt_note}\n"
             )
         return ""
 
@@ -479,10 +486,11 @@ def _build_sandbox_runtime_context_block(sandbox_state) -> str:
 
 _QUANT_SANDBOX_MCP_INSTRUCTIONS = (
     "=== QUANT SANDBOX & CODE EXECUTION CAPABILITY (MCP) ===\n"
-    "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_libraries`, `list_sandbox_templates`, and `run_sandbox_code`.\n"
+    "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_libraries`, `list_sandbox_templates`, `prepare_backtest_dataset`, and `run_sandbox_code`.\n"
     "- MANDATORY LIBRARY MENU CHECK BEFORE BACKTESTING / MODELING: Whenever the user asks for a quantitative backtest, statistical hypothesis test, calculus/physics/econophysics model, or predictive simulation, YOU MUST call `list_sandbox_libraries` first so the Sandbox Library Menu opens visibly for the user and you verify which scientific libraries (`numpy`, `pandas`, `scipy`, `sympy`, `statsmodels`, `scikit-learn`, `ta`) have `installed: true` and their exact versions. Use ONLY installed libraries (never import a package marked `installed: false`; fall back cleanly to `numpy`, `scipy`, `math`, or `statistics`).\n"
+    "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), YOU MUST call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE calling `run_sandbox_code`. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Then pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Check `is_partial_coverage` & `order_flow_source` (`exchange_taker_buy` on Binance vs `candle_proxy` on Coinbase/Kraken) and disclose coverage honestly (e.g. Kraken Spot `/OHLC` caps natively at 721 candles in short timeframes, whereas Kraken Futures `-PERP`, Binance, and Coinbase cover full 365 days).\n"
     "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of pasting long scripts into chat.\n"
-    "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
+    "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
     "- CLEAN TERMINAL TABLE FORMATTING: Format console outputs cleanly (e.g. `=== SECTION ===`, key/value rows, fixed-width ASCII tables, and `print('[RESULT] Metric Name: value')` KPI lines) so the Linux TTY terminal renders structured diagnostics cleanly.\n"
     "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (it does NOT have `.values`). Prefer vectorized pandas/numpy operations directly on `df['col']`.\n"
     "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
