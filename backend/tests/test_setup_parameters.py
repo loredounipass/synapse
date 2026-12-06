@@ -232,6 +232,41 @@ class TestSetupParametersMCPAndPrompts(unittest.TestCase):
             self.assertEqual(sync_events[0]["profile"]["global_rules"]["min_rr_ratio"], 2.8)
             self.assertFalse(sync_events[0]["profile"]["indicators_config"]["vpvr"]["enabled"])
 
+    def test_model_can_persist_backtest_tuned_setup_parameters(self):
+        defaults = get_default_setup_parameters()
+        state_box = {**defaults, "preset_name": "Baseline", "user_configured": True}
+
+        def fake_save(owner_id, payload):
+            _, g_rules, inds = validate_and_normalize_parameters(payload, base_payload=state_box)
+            state_box["preset_name"] = payload.get("preset_name", state_box["preset_name"])
+            state_box["global_rules"] = g_rules
+            state_box["indicators_config"] = inds
+            return dict(state_box)
+
+        with patch("services.setups.parameters_service.setup_parameters_store.save_setup_parameters", side_effect=fake_save):
+            res, meta = run_tool_call(
+                "update_user_setup_parameters",
+                {
+                    "preset_name": "Backtest OOS Winner",
+                    "global_rules": {"min_confluence_score": 72},
+                    "indicators_config": {
+                        "rsi": {"oversold": 26},
+                        "adx": {"min_adx": 24.5},
+                    },
+                },
+                prompt="guarda los parámetros que mejoraron el winrate tras validar OOS",
+                owner_id=uuid4(),
+                current_session_id=str(uuid4()),
+            )
+
+        self.assertTrue(res["success"])
+        self.assertEqual(res["preset_name"], "Backtest OOS Winner")
+        self.assertEqual(res["global_rules"]["min_confluence_score"], 72)
+        active_by_id = {item["id"]: item["parameters"] for item in res["active_indicators"]}
+        self.assertEqual(active_by_id["rsi"]["oversold"], 26)
+        self.assertEqual(active_by_id["adx"]["min_adx"], 24.5)
+        self.assertTrue(meta["setup_params_updated"])
+
     def test_create_setup_mcp_blocks_in_strict_mode(self):
         defaults = get_default_setup_parameters()
         defaults["global_rules"]["min_rr_ratio"] = 3.0
@@ -278,6 +313,23 @@ class TestSetupParametersMCPAndPrompts(unittest.TestCase):
         self.assertIn("+75/100", prompt)
         self.assertIn("DISABLED INDICATORS (IGNORED COMPLETELY", prompt)
         self.assertIn("`rsi`", prompt)
+
+    def test_prompt_requires_oos_validated_setup_parameter_optimization(self):
+        prompt = get_trading_system_prompt(
+            indicator_data={"symbol": "BTCUSDT", "precio": 90000.0, "market": "crypto", "timeframe": "15m", "provider": "coinbase"},
+            intent="analysis",
+        )
+        self.assertIn("SETUP PARAMETER OPTIMIZATION", prompt)
+        self.assertIn("training 80%", prompt)
+        self.assertIn("never save each trial", prompt)
+        self.assertIn("OOS winrate is at least baseline minus 5 percentage points", prompt)
+
+        casual_prompt = get_trading_system_prompt(intent="casual")
+        self.assertIn("improve backtest winrate by editing setup parameters", casual_prompt)
+        self.assertIn("validate once on OOS before persisting", casual_prompt)
+
+        update_tool = next(tool for tool in CHAT_TOOLS if tool["function"]["name"] == "update_user_setup_parameters")
+        self.assertIn("nunca guardes cada prueba ni optimices sobre OOS", update_tool["function"]["description"])
 
     def test_mtf_and_swarm_respect_disabled_indicators(self):
         snapshot = {

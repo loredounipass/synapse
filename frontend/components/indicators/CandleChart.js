@@ -11,6 +11,7 @@ import {
   Bar,
   Line,
   ReferenceLine,
+  ReferenceDot,
 } from "recharts"
 import useChartWindow from "@/components/indicators/useChartWindow"
 import ChartNavControls from "@/components/indicators/ChartNavControls"
@@ -20,6 +21,9 @@ export default function CandleChart({
   data = [],
   decimales = 2,
   timeframe = "15m",
+  title = "LIVE MARKET PRICE ACTION",
+  markers = [],
+  height = 380,
 }) {
   const hasData = data.length > 0
 
@@ -89,7 +93,13 @@ export default function CandleChart({
   const isLatestBullish = (latestCandle.close || 0) >= (latestCandle.open || 0)
 
   // Y-axis domain: solo velas VISIBLES (auto-escala al navegar/hacer zoom)
-  const allValues = visibleData.flatMap((d) => [d.high, d.low]).filter((v) => Number.isFinite(v))
+  const visibleMarkers = markers.filter((marker) => (
+    marker.candleIndex >= win.start && marker.candleIndex < visibleRealEnd
+  ))
+  const allValues = [
+    ...visibleData.flatMap((d) => [d.high, d.low]),
+    ...visibleMarkers.map((marker) => marker.price),
+  ].filter((v) => Number.isFinite(v))
   const minVal = allValues.length ? Math.min(...allValues) : 0
   const maxVal = allValues.length ? Math.max(...allValues) : 100
   // Padding RELATIVO al nivel del precio, no absoluto. El viejo piso fijo de
@@ -191,9 +201,41 @@ export default function CandleChart({
     )
   }
 
+  const TradeMarkerShape = ({ cx, cy, marker }) => {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return <g />
+    const isEntry = marker.kind === "entry"
+    const color = isEntry ? "#00f5c4" : "#ff3b69"
+    const direction = isEntry ? 1 : -1
+    const label = isEntry ? "B" : "S"
+    const returnLabel = marker.returnPct !== null && !isEntry
+      ? ` | ${marker.returnPct >= 0 ? "+" : ""}${marker.returnPct.toFixed(2)}%`
+      : ""
+    return (
+      <g transform={`translate(${cx} ${cy})`} pointerEvents="none">
+        <title>{`${label === "B" ? "Entry" : "Exit"} ${marker.direction}: ${fmt(marker.price)}${returnLabel}`}</title>
+        <path
+          d={isEntry ? "M 0 -13 L 6 -3 L -6 -3 Z" : "M 0 13 L 6 3 L -6 3 Z"}
+          fill={color}
+          stroke="#050b0f"
+          strokeWidth={1}
+        />
+        <text
+          x={8 * direction}
+          y={isEntry ? -7 : 10}
+          fill={color}
+          fontSize={9}
+          fontWeight={700}
+          textAnchor={isEntry ? "start" : "end"}
+        >
+          {label}
+        </text>
+      </g>
+    )
+  }
+
   if (!hasData) {
     return (
-      <div className="h-[380px] flex items-center justify-center text-slate-400 font-mono text-xs">
+      <div className="h-[380px] flex items-center justify-center text-slate-400 font-mono text-xs" style={{ height }}>
         Awaiting real-time candlestick data...
       </div>
     )
@@ -209,7 +251,7 @@ export default function CandleChart({
             <div className="w-6 h-6 rounded-md bg-[#00f5c4]/10 border border-[#00f5c4]/30 flex items-center justify-center text-[#00f5c4] shadow-[0_0_8px_rgba(0,245,196,0.25)]">
               <CandlestickChart className="w-3.5 h-3.5" />
             </div>
-            <span className="text-white">LIVE MARKET PRICE ACTION</span>
+            <span className="text-white">{title}</span>
           </div>
 
           {/* OHLC Badges en blanco y cyan */}
@@ -297,7 +339,7 @@ export default function CandleChart({
       <div
         ref={win.containerRef}
         className="h-[380px] w-full relative select-none cursor-grab active:cursor-grabbing"
-        style={{ touchAction: "pan-y" }}
+        style={{ touchAction: "pan-y", height }}
         {...win.pointerHandlers}
       >
         <ResponsiveContainer width="100%" height="100%">
@@ -369,6 +411,22 @@ export default function CandleChart({
               isAnimationActive={false}
               shape={CandleShape}
             />
+
+            {/* Entradas y salidas reales del backtest, alineadas por timestamp. */}
+            {visibleMarkers.map((marker) => {
+              const candle = chartDataWithEma[marker.candleIndex]
+              if (!candle) return null
+              return (
+                <ReferenceDot
+                  key={marker.key}
+                  x={candle.timeLabel}
+                  y={marker.price}
+                  ifOverflow="visible"
+                  isFront={true}
+                  shape={(props) => <TradeMarkerShape {...props} marker={marker} />}
+                />
+              )
+            })}
 
             {/* EMA 50 (Amber solid) - serie canonica del backend */}
             <Line

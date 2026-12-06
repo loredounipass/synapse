@@ -35,6 +35,8 @@ REQUEST_TIMEOUT = 180
 #     finish_reason='length' se recupera ademas con auto-continuacion en
 #     nvidia_chat_stream.
 #   - timeout: los grandes (Ultra 550B, Super VL 120B) son mas lentos -> timeout mayor.
+#   - Kimi K3.1 Pro expone temperature, pero deja top_p fijo y no admite
+#     tool_choice en el endpoint NVIDIA; su configuracion omite ambos.
 AVAILABLE_MODELS = {
     "nvidia-nemotron": {
         "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -101,6 +103,34 @@ AVAILABLE_MODELS = {
         "stream": True,
         "timeout": 180,
         "request_options": {"seed": 0},
+    },
+    "moonshotai-kimi-k3.1-pro": {
+        "id": "moonshotai/kimi-k3.1-pro",
+        "name": "Kimi K3.1 Pro",
+        "provider": "Moonshot AI",
+        "free": False,
+        "reasoning": True,
+        "temperature": 1.0,
+        "max_tokens": 16384,
+        "casual_max_tokens": 16384,
+        "stream": True,
+        "timeout": 240,
+        "supports_tool_choice": False,
+        "request_options": {"seed": 0, "reasoning_effort": "low"},
+    },
+    "mistralai-mistral-large-4": {
+        "id": "mistralai/mistral-large-4-1t-a52b",
+        "name": "Mistral Large 4",
+        "provider": "Mistral AI",
+        "free": False,
+        "reasoning": True,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "max_tokens": 16384,
+        "casual_max_tokens": 16384,
+        "stream": True,
+        "timeout": 240,
+        "request_options": {"seed": 0, "reasoning_effort": "high"},
     },
 }
 
@@ -203,7 +233,7 @@ CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "get_user_setup_parameters",
-            "description": "Consulta los parámetros cuantitativos, reglas globales de riesgo (R:R mínimo, confluencia mínima, riesgo %) y la lista de los 19 indicadores configurados por el usuario actual. OBLIGATORIO llamarla antes de realizar análisis de mercado o crear/proponer un trading setup. Solo los indicadores con enabled=true deben considerarse; los desactivados deben ignorarse por completo.",
+            "description": "Consulta los parámetros cuantitativos, reglas globales de riesgo (R:R mínimo, confluencia mínima, riesgo %) y la lista de los 19 indicadores configurados por el usuario actual. OBLIGATORIO llamarla antes de realizar análisis de mercado, crear/proponer un trading setup o iniciar una optimización de parámetros por backtest. Solo los indicadores con enabled=true deben considerarse; los desactivados deben ignorarse por completo.",
             "parameters": {
                 "type": "object",
                 "properties": {},
@@ -215,7 +245,7 @@ CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "update_user_setup_parameters",
-            "description": "Activa, desactiva y edita los valores de los parámetros de setup del usuario (reglas globales y cualquiera de los 19 indicadores) guardándolos en PostgreSQL y actualizando la interfaz en vivo. Úsala siempre que el usuario pida activar/desactivar indicadores, cambiar umbrales (ej. RSI, ADX, R:R mínimo, confluencia, riesgo %) o restaurar defaults.",
+            "description": "Activa, desactiva y edita los valores de los parámetros de setup del usuario (reglas globales y cualquiera de los 19 indicadores) guardándolos en PostgreSQL y actualizando la interfaz en vivo. Úsala siempre que el usuario pida activar/desactivar indicadores, cambiar umbrales (ej. RSI, ADX, R:R mínimo, confluencia, riesgo %) o restaurar defaults. Para mejorar el winrate de un backtest, ejecuta primero una búsqueda acotada solo en train, valida el candidato elegido una vez en OOS y guarda únicamente el perfil final aceptado; nunca guardes cada prueba ni optimices sobre OOS.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -535,7 +565,7 @@ CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_sandbox_code",
-            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales y `MARKET_CONTEXT`), abriendo automáticamente el panel y mostrando la salida Linux TTY y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
+            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales, `MARKET_CONTEXT` y `SETUP_PARAMETERS` con el perfil de setup guardado), abriendo automáticamente el panel y mostrando la salida Linux TTY y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
             "parameters": {
                 "type": "object",
                 "properties": {

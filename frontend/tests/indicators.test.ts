@@ -8,7 +8,11 @@ import {
   formatZoneTime,
 } from "@/components/indicators/indicatorFormatters"
 import { safeToFixed, ensureMinPoints, TOOLTIP_STYLE } from "@/components/indicators/chartCardUtils"
-import { buildCandleAndVolumeSeries } from "@/components/indicators/indicatorSeries"
+import {
+  buildCandleAndVolumeSeries,
+  buildBacktestChartSeries,
+  formatBacktestTimestamp,
+} from "@/components/indicators/indicatorSeries"
 import {
   getRecommendation,
   getRecommendationColor,
@@ -162,6 +166,56 @@ describe("Technical Indicator Formatters & Utilities", () => {
       const { candleData, volumeChartData } = buildCandleAndVolumeSeries({})
       expect(candleData).toEqual([])
       expect(volumeChartData).toEqual([])
+    })
+  })
+
+  describe("Backtest Chart Series", () => {
+    it("reuses candlestick mapping and aligns real trade markers by timestamp", () => {
+      const timestamps = [1700000000, 1700000900, 1700001800]
+      const result = buildBacktestChartSeries({
+        timestamps,
+        equity: [10000, 10100, 10050],
+        benchmark: [10000, 10050, 10100],
+        drawdown: [0, 0, -0.495],
+        initial_capital: 10000,
+        candles: {
+          timestamp: timestamps,
+          open: [100, 101, 102],
+          high: [102, 103, 104],
+          low: [99, 100, 101],
+          close: [101, 102, 103],
+          volume: [10, 11, 12],
+        },
+        trades: [{
+          entry_timestamp: timestamps[0],
+          exit_timestamp: timestamps[2],
+          entry_price: 100,
+          exit_price: 103,
+          return_pct: 3,
+          direction: "LONG",
+        }],
+      })
+
+      expect(result.equityData).toHaveLength(3)
+      expect(result.equityData[2].equity).toBe(10050)
+      expect(result.candleData).toHaveLength(3)
+      expect(result.candleData[0].wickRange).toEqual([99, 102])
+      expect(result.markers).toHaveLength(2)
+      expect(result.markers[0]).toMatchObject({ kind: "entry", candleIndex: 0, price: 100 })
+      expect(result.markers[1]).toMatchObject({ kind: "exit", candleIndex: 2, price: 103, returnPct: 3 })
+      expect(result.initialCapital).toBe(10000)
+    })
+
+    it("formats Unix seconds as UTC and index-only series without a false 1970 date", () => {
+      expect(formatBacktestTimestamp(1700000000)).toBe("11-14 22:13")
+      expect(formatBacktestTimestamp(0, 0)).toBe("#1")
+      expect(formatBacktestTimestamp(24, 24)).toBe("#25")
+    })
+
+    it("keeps partial KPI-only or invalid chart payloads empty and safe", () => {
+      expect(buildBacktestChartSeries({}).equityData).toEqual([])
+      expect(buildBacktestChartSeries({ equity: [100, null, 102] }).equityData[1].equity).toBeNull()
+      expect(buildBacktestChartSeries({ candles: { close: [null] } }).candleData).toEqual([])
     })
   })
 

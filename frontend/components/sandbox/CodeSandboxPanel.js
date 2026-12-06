@@ -32,6 +32,7 @@ export default function CodeSandboxPanel({
   } = sandbox
 
   const metricsCount = output?.metrics ? Object.keys(output.metrics).length : 0
+  const hasCharts = Boolean(output?.charts?.equity?.length || output?.charts?.candles?.close?.length)
 
   return (
     <div className="sandbox-panel-enter flex flex-col h-full bg-[#050b0f] border-l border-emerald-500/20 select-none overflow-hidden font-sans">
@@ -123,7 +124,12 @@ export default function CodeSandboxPanel({
           }`}
         >
           <BarChart3 className="w-3.5 h-3.5" />
-          <span>Métricas</span>
+          <span>{hasCharts ? "Resultados" : "Métricas"}</span>
+          {hasCharts && (
+            <span className="px-1 py-0.2 bg-cyan-400/15 text-cyan-300 rounded text-[9px] font-bold">
+              CHARTS
+            </span>
+          )}
           {metricsCount > 0 && (
             <span className="px-1 py-0.2 bg-[#00f5c4]/20 text-[#00f5c4] rounded-full text-[9px] font-bold">
               {metricsCount}
@@ -159,7 +165,7 @@ export default function CodeSandboxPanel({
               setIsLibrariesMenuOpen={setIsLibrariesMenuOpen}
             />
           )}
-          {activeTab === "metrics" && <MetricsVisualizer metrics={output?.metrics} />}
+          {activeTab === "metrics" && <MetricsVisualizer metrics={output?.metrics} charts={output?.charts} />}
         </div>
       </div>
     </div>

@@ -1,5 +1,18 @@
 """Utilidades de series y escala de precio compartidas por los indicadores."""
 
+import math
+
+
+def compute_rolling_stdev_population(series, period):
+    """Population standard deviation for each complete fixed-size window."""
+    out = [None] * len(series)
+    for i in range(period - 1, len(series)):
+        window = series[i + 1 - period:i + 1]
+        mean = sum(window) / period
+        variance = sum((value - mean) ** 2 for value in window) / period
+        out[i] = math.sqrt(variance)
+    return out
+
 
 # RETORNA EL ULTIMO VALOR NO-NULO DE UNA SERIE (None si no hay ninguno)
 def last_non_none(series):

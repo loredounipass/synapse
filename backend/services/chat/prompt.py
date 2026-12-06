@@ -491,9 +491,15 @@ _QUANT_SANDBOX_MCP_INSTRUCTIONS = (
     "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), YOU MUST call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE calling `run_sandbox_code`. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Then pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Check `is_partial_coverage` & `order_flow_source` (`exchange_taker_buy` on Binance vs `candle_proxy` on Coinbase/Kraken) and disclose coverage honestly (e.g. Kraken Spot `/OHLC` caps natively at 721 candles in short timeframes, whereas Kraken Futures `-PERP`, Binance, and Coinbase cover full 365 days).\n"
     "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of pasting long scripts into chat.\n"
     "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
+    "- SAVED SETUP PROFILE IN SANDBOX: `SETUP_PARAMETERS` contains the authenticated user's persisted `preset_name`, `global_rules`, `indicators_config`, and `active_indicator_ids`. Use it as the baseline for every setup backtest and work on a copy for candidate trials; mutating this dict does not persist changes.\n"
+    "- SETUP PARAMETER OPTIMIZATION: When the user asks to improve winrate or optimize the setup, first call `get_user_setup_parameters`, then benchmark that exact baseline. Search only a small bounded set of editable thresholds/weights on the training 80%. Evaluate the selected candidate once on OOS. Persist only the final accepted candidate with `update_user_setup_parameters`; never save each trial. If OOS validation fails or the sample is too small, keep the original profile and report that no improvement was proven.\n"
+    "- OPTIMIZATION OBJECTIVE: Do not maximize winrate alone. Rank training candidates by winrate subject to positive expectancy, acceptable profit factor, bounded drawdown, and a meaningful trade count. Report baseline/candidate train and OOS winrate, expectancy, profit factor, max drawdown, and trades. Unless the user specifies otherwise, accept a candidate only if OOS winrate is at least baseline minus 5 percentage points and OOS expectancy remains positive.\n"
     "- CLEAN TERMINAL TABLE FORMATTING: Format console outputs cleanly (e.g. `=== SECTION ===`, key/value rows, fixed-width ASCII tables, and `print('[RESULT] Metric Name: value')` KPI lines) so the Linux TTY terminal renders structured diagnostics cleanly.\n"
     "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (it does NOT have `.values`). Prefer vectorized pandas/numpy operations directly on `df['col']`.\n"
     "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
+    "- BACKTEST RUNTIME BUDGET (HARD 20s): The 20-second cap includes Python startup and imports. Precompute indicators once, vectorize signals with NumPy/pandas, avoid per-row `iterrows`/`rolling.apply` and nested full-history sweeps, and bound parameter combinations. For expensive optimization use a small coarse-to-fine search on the training partition only; never claim a run succeeded when the tool reports `timeout: true`.\n"
+    "- OUT-OF-SAMPLE VALIDATION: Reserve the most recent 20% of candles as untouched OOS data. Tune/select parameters only on the earlier 80%, then evaluate the selected parameters once on OOS. Report train and OOS metrics separately and never reuse OOS results to choose parameters. A smaller bounded search is preferred to dropping OOS validation, metrics, or the chart.\n"
+    "- BACKTEST CHARTS (MANDATORY FOR STRATEGY BACKTESTS): Build `chart_payload` from the actual selected simulation (never invent values): `timestamps` (Unix seconds), `equity`, optional `benchmark` and `drawdown` (percent), `initial_capital`, and `trades` with `entry_index`, `exit_index`, `entry_price`, `exit_price`, `return_pct`, and `direction`. When OHLCV is available, add `candles` with timestamp/open/high/low/close/volume so the UI draws entries and exits. The wrapper provides `compact_chart_payload(payload)`; call it before serialization to cap series at 1200 points and trades at 400 while preserving endpoints and trade timestamps. Print exactly one final line with `print('[CHART] ' + json.dumps(compact_chart_payload(chart_payload), allow_nan=False))` and keep KPI `[RESULT]` lines separate.\n"
     "- FULL TERMINAL ACCESS & ITERATIVE SELF-DEBUGGING: Both `run_sandbox_code` (`stdout`, `stderr`, `terminal_log`, `error`) and `get_sandbox_state` (`code`, `last_output`, `terminal_log`) give you direct access to the exact Python terminal output and tracebacks. Whenever `run_sandbox_code` returns `success: false` OR the user reports an error in their backtest/terminal, YOU MUST read the `stderr`/`terminal_log`, fix the bug in the Python code, and re-run `run_sandbox_code` until `success: true` BEFORE writing your final answer.\n"
     "- INSPECTING USER CODE & LOGS: Call `get_sandbox_state` whenever the user asks about what is currently in their sandbox editor or terminal output/errors.\n\n"
 )
@@ -578,7 +584,9 @@ def get_trading_system_prompt(
                 "\n=== QUANT SANDBOX ACCESS (MCP) ===\n"
                 "If the user asks to open the Quant Sandbox, debug/fix Python backtest code, or inspect terminal errors, "
                 "use `get_sandbox_state`, `list_sandbox_libraries`, and `run_sandbox_code` (inspecting `stderr`/`terminal_log` "
-                "and re-running until `success: true`, ignoring the 2-4 sentence brevity rule while debugging).\n"
+                "and re-running until `success: true`, ignoring the 2-4 sentence brevity rule while debugging). "
+                "If the user asks to improve backtest winrate by editing setup parameters, use `get_user_setup_parameters` and "
+                "`update_user_setup_parameters`; tune on the training partition and validate once on OOS before persisting.\n"
             )
         return base
 
@@ -624,6 +632,7 @@ def get_trading_system_prompt(
         "You are equipped with tools to manage official trading setups and user setup parameters: `get_user_setup_parameters`, `update_user_setup_parameters`, `create_trading_setup`, `list_trading_setups`, `update_trading_setup`, and `delete_trading_setup`. "
         "MANDATORY PARAMETER CHECK & CONTROL: Before performing a market analysis or calling `create_trading_setup`, YOU MUST call `get_user_setup_parameters` to verify the user's saved global rules and which of the 19 indicators are enabled vs disabled! "
         "Whenever the user asks you to activate, deactivate, modify thresholds/weights, change global setup rules (min R:R, min confluence, max risk %, strict validation), or reset their setup parameters (e.g. 'desactiva CCI y MFI', 'activa Squeeze Momentum', 'cambia R:R a 2.5', 'pon RSI sobreventa en 25'), YOU MUST CALL `update_user_setup_parameters` directly to persist the changes and sync the UI in real time! "
+        "For backtest winrate optimization, read the saved profile first, use the injected `SETUP_PARAMETERS` as the baseline, tune a bounded candidate set on training data only, validate the selected candidate once on OOS, and persist only the accepted final profile. Never tune on OOS or save every trial. "
         "Valid indicator IDs for `update_user_setup_parameters`: `rsi`, `stoch`, `stoch_rsi`, `macd`, `cci`, `mfi`, `adx`, `dmi`, `squeeze_momentum`, `bollinger`, `moving_averages`, `volume_candle`, `liquidity_book`, `order_flow`, `order_blocks`, `fair_value_gaps`, `liquidity_swings`, `vpvr`, `pivot_points`. "
         "Whenever the user asks to create, configure, or register a trading setup or alert (e.g., 'crea un setup de compra en BTC', 'pon una alerta con estas condiciones', 'guarda este setup'), "
         "OR when you formulate a formal trade recommendation with Entry, Stop Loss, and Take Profit, YOU MUST CALL `create_trading_setup` shaped strictly around the user's ACTIVE indicators! "
@@ -969,16 +978,35 @@ def get_trading_system_prompt(
         swarm_syn = indicator_data.get('swarm_synthesis')
         if isinstance(swarm_syn, dict) and swarm_syn:
             manifest = swarm_syn.get('handoff_manifest') or {}
-            comp_list = manifest.get('specialists_completed') or list((swarm_syn.get('timeframe_reports') or {}).keys())
+            tf_reports = swarm_syn.get('timeframe_reports') or {}
+            if 'specialists_completed' in manifest:
+                comp_list = manifest.get('specialists_completed') or []
+            else:
+                comp_list = [
+                    tf for tf, rep in tf_reports.items()
+                    if isinstance(rep, dict) and rep.get('execution_mode') not in ('error', 'timeout')
+                ]
             fail_list = manifest.get('specialists_failed') or []
+            reported_list = manifest.get('specialists_reported')
+            if not isinstance(reported_list, list):
+                reported_list = list(tf_reports.keys())
+            pending_list = manifest.get('specialists_pending')
+            if not isinstance(pending_list, list):
+                pending_list = [tf for tf in ('1d', '4h', '1h', '15m', '1m') if tf not in reported_list]
+            expected_count = manifest.get('specialists_expected', 5)
+            raw_web_rep = swarm_syn.get('web_report')
+            web_enabled = manifest.get('web_enabled', isinstance(raw_web_rep, dict))
+            web_completed = manifest.get('web_completed', isinstance(raw_web_rep, dict))
+            web_error = manifest.get('web_error')
             base += "\n=== WOODY PRIME ASYMMETRIC SWARM SYNTHESIS (CONFIRMED BY USER) ===\n"
             base += f"Orchestrator Model: {swarm_syn.get('orchestrator_model', 'N/A')} | Symbol: {swarm_syn.get('symbol', 'N/A')} | Provider: {swarm_syn.get('provider', 'N/A')} | Market: {swarm_syn.get('market', 'N/A')}\n"
             base += f"Swarm Action: {swarm_syn.get('recommended_action', 'WAIT')} | Final Confluence: {swarm_syn.get('final_confluence', 0.0):+.1f}%\n"
-            base += f"Handoff Verification: Specialists Completed={comp_list} | Failed={fail_list} | Web Completed={manifest.get('web_completed', bool(swarm_syn.get('web_report')))} | Findings={manifest.get('web_findings_count', 0)}\n"
+            base += f"Handoff Verification: Specialists Completed={comp_list} | Failed={fail_list} | Reports Received={len(reported_list)}/{expected_count} | Pending={pending_list} | Web Enabled={web_enabled} | Web Completed={web_completed} | Findings={manifest.get('web_findings_count', 0)}\n"
+            if web_error:
+                base += f"Web Error={web_error}\n"
             if swarm_syn.get('summary_markdown'):
                 base += f"{swarm_syn['summary_markdown']}\n"
 
-            tf_reports = swarm_syn.get('timeframe_reports') or {}
             if isinstance(tf_reports, dict) and tf_reports:
                 base += "\nDetailed Specialist Outputs Received by Prime:\n"
                 for tf_key in ("1d", "4h", "1h", "15m", "1m"):
@@ -1013,11 +1041,25 @@ def get_trading_system_prompt(
                         snippet = item.get('snippet', '')
                         if url:
                             base += f"- [{title}]({url}): {snippet}\n"
+            if len(comp_list) == expected_count and not fail_list and not pending_list:
+                specialist_directive = "All 5 timeframe specialists have completed successfully."
+            else:
+                specialist_directive = (
+                    f"{len(comp_list)}/{expected_count} timeframe specialists completed successfully; "
+                    f"Failed={fail_list}; Pending={pending_list}. Every received report, including errors, is included above."
+                )
+            if web_completed:
+                web_directive = "The Asymmetric Web Intelligence Agent has completed and reported above."
+            elif not web_enabled:
+                web_directive = "Web intelligence was disabled for this run; do not infer external confirmation."
+            else:
+                web_directive = "Web intelligence did not complete; use the reported error and do not infer external confirmation."
             base += (
-                "\nORCHESTRATION DIRECTIVE: All 5 timeframe specialists and the Asymmetric Web Intelligence Agent "
-                "have already completed and reported above. Consolidate their cross-timeframe consensus, divergences, "
-                "all active technical indicators, and web catalysts into your final analysis. If the user also asks to verify "
-                "probabilities or backtest in the Quant Sandbox, use `run_sandbox_code`.\n"
+                f"\nORCHESTRATION DIRECTIVE: {specialist_directive} {web_directive} "
+                "Consolidate every available report above, including cross-timeframe consensus, divergences, "
+                "all active technical indicators, and any web catalysts into your final analysis. Never describe failed, "
+                "pending, or disabled agents as successful. If the user also asks to verify probabilities or backtest "
+                "in the Quant Sandbox, use `run_sandbox_code`.\n"
             )
         elif indicator_data.get('swarm_error'):
             base += f"\n=== SWARM EXECUTION NOTICE ===\nThe asymmetric swarm reported an error ({indicator_data.get('swarm_error')}). Acknowledge this transparently and analyze using the live single-timeframe feed.\n"

@@ -20,6 +20,7 @@ from services.chat.tools_setups import (
     handle_delete_trading_setup,
     handle_audit_past_performance,
 )
+from services.setups.parameters_service import get_sandbox_setup_parameters
 from services.chat.tools_sandbox import (
     handle_control_sandbox_ui,
     handle_get_sandbox_state,
@@ -224,8 +225,15 @@ def run_tool_call(
     elif fn_name == "run_sandbox_code":
         data = indicator_data if isinstance(indicator_data, dict) else {}
         resolved_data, _, _ = _resolve_feed_snapshot(data)
+        setup_parameters = None
+        code = args.get("code")
+        if owner_id and isinstance(code, str) and "SETUP_PARAMETERS" in code:
+            setup_parameters = get_sandbox_setup_parameters(owner_id)
         result, meta = handle_run_sandbox_code(
-            args, context_data=resolved_data, sandbox_state=sandbox_state
+            args,
+            context_data=resolved_data,
+            sandbox_state=sandbox_state,
+            setup_parameters=setup_parameters,
         )
     elif fn_name == "web_search":
         query = args.get("query", prompt)

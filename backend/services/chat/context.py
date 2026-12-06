@@ -37,6 +37,15 @@ DEFAULT_MAX_TOKENS = 8192
 CASUAL_MAX_TOKENS = 512
 
 
+def build_tool_request_options(model_config: dict, request_tools: list, tool_choice) -> dict:
+    """Arma tools/tool_choice sin enviar campos no admitidos por el modelo."""
+    if model_config.get("supports_tool_choice", True):
+        return {"tools": request_tools, "tool_choice": tool_choice}
+    if tool_choice == "none":
+        return {}
+    return {"tools": request_tools}
+
+
 def _feed_provenance(msg: dict, active_provider: str | None) -> str:
     """Etiqueta el analisis pasado con el feed que lo produjo.
 
@@ -160,8 +169,8 @@ def resolve_request_context(
     )
 
     # Resuelve los parametros de inferencia POR MODELO (ver AVAILABLE_MODELS),
-    # salvo que el caller los pase explicitos. Los modelos configurados
-    # esperan temperature=1.0 / top_p=0.95; usar 0.3 los degrada.
+    # salvo que el caller los pase explicitos. top_p solo se envia cuando el
+    # modelo lo admite; Kimi K3.1 Pro lo mantiene fijo en el endpoint.
     if temperature is None:
         temperature = float(model_config.get("temperature", DEFAULT_TEMPERATURE))
     cfg_max = int(model_config.get("max_tokens", DEFAULT_MAX_TOKENS))
@@ -190,7 +199,9 @@ def resolve_request_context(
         request_tools.append(FETCH_PAGE_TOOL)
     required_initial_tool = (
         "get_selected_market_data"
-        if intent in ("analysis", "ambiguous") and indicator_data is not None
+        if intent in ("analysis", "ambiguous")
+        and indicator_data is not None
+        and model_config.get("supports_tool_choice", True)
         else None
     )
 

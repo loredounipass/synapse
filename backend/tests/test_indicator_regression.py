@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import statistics
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ from services.indicators import (
     compute_stoch_series,
 )
 from services.payload_builder.builder import build_payload
+from services.indicators.series_utils import compute_rolling_stdev_population
 
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "ethusdt_15m_binance.json"
@@ -257,6 +259,16 @@ class TestFrozenIndicatorRegression(unittest.TestCase):
         self.assertAlmostEqual(flow["sellVolume"], 4253.6076, places=7)
         self.assertAlmostEqual(flow["delta"], 220.8837, places=7)
         self.assertAlmostEqual(flow["buyVolume"] - flow["sellVolume"], flow["delta"], places=8)
+
+    def test_rolling_population_stdev_matches_statistics_reference(self):
+        prices = [100000.0 + ((index * 37) % 23) * 0.01 for index in range(80)]
+        for period in (1, 2, 20):
+            with self.subTest(period=period):
+                actual = compute_rolling_stdev_population(prices, period)
+                self.assertEqual(actual[:period - 1], [None] * (period - 1))
+                for index in range(period - 1, len(prices)):
+                    window = prices[index + 1 - period:index + 1]
+                    self.assertAlmostEqual(actual[index], statistics.pstdev(window), places=12)
 
     def test_edge_cases_for_flat_short_and_zero_volume_series(self):
         flat = [100.0] * 30

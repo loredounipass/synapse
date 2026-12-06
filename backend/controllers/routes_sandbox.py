@@ -13,6 +13,8 @@ from services.sandbox import (
     get_template_by_id,
     inspect_sandbox_libraries,
 )
+from services.sandbox.executor import MAX_TIMEOUT_SECONDS
+from services.setups.parameters_service import get_sandbox_setup_parameters
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +52,8 @@ def run_code():
         timeout = float(data.get("timeout", 10.0))
     except (TypeError, ValueError):
         timeout = 10.0
-    # Limitar el timeout máximo por seguridad a 20 segundos
-    timeout = min(20.0, max(1.0, timeout))
+    # Límite único compartido por REST y MCP para el subproceso Python.
+    timeout = min(MAX_TIMEOUT_SECONDS, max(1.0, timeout))
 
     # Obtener el snapshot del mercado si la función de caché está inyectada
     context_data = None
@@ -67,11 +69,17 @@ def run_code():
     if backtest_dataset_id is not None and not isinstance(backtest_dataset_id, str):
         backtest_dataset_id = None
 
+    setup_parameters = None
+    user = getattr(g, "current_user", None)
+    if user and user.get("id") and "SETUP_PARAMETERS" in code:
+        setup_parameters = get_sandbox_setup_parameters(user["id"])
+
     result = execute_python_code(
         code=code,
         context_data=context_data,
         timeout=timeout,
         backtest_dataset_id=backtest_dataset_id,
+        setup_parameters=setup_parameters,
     )
 
     return jsonify(result), 200

@@ -346,8 +346,11 @@ def run_asymmetric_swarm(
     summary_markdown = "\n".join(md_lines)
 
     handoff_manifest = {
+        "specialists_expected": len(SWARM_TIMEFRAMES),
         "specialists_completed": specialists_completed,
         "specialists_failed": specialists_failed,
+        "specialists_reported": [tf for tf in SWARM_TIMEFRAMES if tf in timeframe_reports],
+        "specialists_pending": [tf for tf in SWARM_TIMEFRAMES if tf not in timeframe_reports],
         "web_enabled": bool(include_web),
         "web_completed": bool(web_report is not None and web_error is None),
         "web_error": web_error,

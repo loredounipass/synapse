@@ -293,6 +293,8 @@ export function useChatSession({
           { key: "nvidia-nemotron-bolt", name: "Nemotron 3.5 Bolt E4B", provider: "NVIDIA", free: true, reasoning: false },
           { key: "nvidia-nemotron-ultra", name: "Nemotron 3 Ultra 550B", provider: "NVIDIA", free: true, reasoning: true },
           { key: "minimax-m3-1-flash", name: "MiniMax M3.1 Flash", provider: "MiniMax", free: false, reasoning: true },
+          { key: "moonshotai-kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Moonshot AI", free: false, reasoning: true },
+          { key: "mistralai-mistral-large-4", name: "Mistral Large 4", provider: "Mistral AI", free: false, reasoning: true },
         ])
       }
     }

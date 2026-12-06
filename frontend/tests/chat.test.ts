@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
+import { act, createElement } from "react"
+import { createRoot } from "react-dom/client"
 import {
   fetchChatModels,
   fetchChatState,
@@ -11,6 +13,7 @@ import {
 } from "@/services/api/chatApi"
 import { INTERVAL_LABELS, isDeepAnalysisPrompt } from "@/components/chat/useChatSession"
 import { fetchSandboxTemplates, fetchSandboxLibraries, runSandboxCode } from "@/services/api/sandboxApi"
+import { useCodeSandbox } from "@/hooks/useCodeSandbox"
 import {
   fetchSetupParameters,
   saveSetupParameters,
@@ -343,6 +346,42 @@ describe("AI Chat Agent Services & Telemetry", () => {
     expect(res.libraries[0].id).toBe("scipy")
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/sandbox\/libraries$/)
     expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer jwt-chat-token-999")
+  })
+
+  it("applies complete agent sandbox code and output without typing delays", async () => {
+    let sandbox: ReturnType<typeof useCodeSandbox> | undefined
+    function Harness() {
+      sandbox = useCodeSandbox({ enabled: false })
+      return null
+    }
+
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+      const output = { success: true, stdout: "42", metrics: { score: 42 } }
+      await act(async () => {
+        sandbox?.applyAgentAction({ code: "print(42)", output, tab: "terminal" })
+      })
+
+      expect(sandbox?.code).toBe("print(42)")
+      expect(sandbox?.output).toEqual(output)
+      expect(sandbox?.activeTab).toBe("terminal")
+      expect(sandbox?.isAgentWriting).toBe(false)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      container.remove()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment
+    }
   })
 })
 

@@ -20,9 +20,10 @@ No dependen de Flask, requests, numpy ni de ningun otro modulo del proyecto;
 solo usan compute_sma de moving_averages, tambien pura.
 """
 
-import statistics
-
 from services.indicators.moving_averages import compute_sma
+from services.indicators.series_utils import (
+    compute_rolling_stdev_population as _rolling_stdev_population,
+)
 
 
 # MAXIMO RODANTE (HHV) de una serie sobre `period`. None hasta tener ventana
@@ -54,17 +55,6 @@ def _rolling_min(series, period):
 # la MISMA que la del panel de Bollinger (oscillators) y que la del chart del
 # exchange. Con ddof=1 las bandas salen sqrt(20/19) = +2,63% mas anchas y el
 # squeeze se enciende de menos.
-def _rolling_stdev_population(series, period):
-    out = []
-    for i in range(len(series)):
-        if i + 1 < period:
-            out.append(None)
-        else:
-            window = series[i + 1 - period:i + 1]
-            out.append(statistics.pstdev(window) if len(window) > 1 else 0.0)
-    return out
-
-
 # RANGO VERDADERO (True Range): max(H-L, |H-Cprev|, |L-Cprev|). La primera vela
 # no tiene cierre previo, asi que usa su propio H-L.
 def _true_range(highs, lows, closes):

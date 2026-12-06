@@ -13,6 +13,7 @@ from services.sandbox import (
     get_template_by_id,
     inspect_sandbox_libraries,
 )
+from services.sandbox.executor import MAX_TIMEOUT_SECONDS
 
 VALID_TABS = {"terminal", "editor", "metrics"}
 
@@ -42,7 +43,7 @@ def _parse_timeout(val: Any, default: float = 10.0) -> float:
         parsed = float(val if val is not None else default)
     except (TypeError, ValueError):
         parsed = default
-    return min(20.0, max(1.0, parsed))
+    return min(MAX_TIMEOUT_SECONDS, max(1.0, parsed))
 
 
 def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -77,6 +78,36 @@ def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dic
         "sandbox_action": sandbox_action,
     }
     return result, meta
+
+
+def _chart_summary(output: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    charts = output.get("charts") if isinstance(output, dict) else None
+    if not isinstance(charts, dict):
+        return None
+    return {
+        "equity_points": len(charts.get("equity") or []),
+        "drawdown_points": len(charts.get("drawdown") or []),
+        "candles_count": len((charts.get("candles") or {}).get("close") or []),
+        "trades_count": len(charts.get("trades") or []),
+        "available_views": [
+            name for name, available in (
+                ("equity", bool(charts.get("equity"))),
+                ("drawdown", bool(charts.get("drawdown"))),
+                ("price_and_trades", bool((charts.get("candles") or {}).get("close"))),
+            ) if available
+        ],
+    }
+
+
+def _without_chart_series(output: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(output, dict):
+        return None
+    compact = {key: value for key, value in output.items() if key != "charts"}
+    summary = _chart_summary(output)
+    if summary:
+        compact["has_charts"] = True
+        compact["chart_summary"] = summary
+    return compact
 
 
 def _build_terminal_log(output: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -145,7 +176,7 @@ def handle_get_sandbox_state(sandbox_state: Optional[Dict[str, Any]]) -> Tuple[D
         "active_tab": state.get("active_tab") or "terminal",
         "code": code,
         "code_lines": len(code.splitlines()) if code else 0,
-        "last_output": last_output,
+        "last_output": _without_chart_series(last_output),
         "terminal_log": terminal_log,
         "backtest_dataset_id": state.get("backtest_dataset_id"),
         "backtest_dataset": state.get("backtest_dataset"),
@@ -302,8 +333,9 @@ def handle_prepare_backtest_dataset(
         "coverage_note": summary.get("coverage_note"),
     }
     summary["usage_hint"] = (
-        f"Dataset listo. Llama ahora a `run_sandbox_code` pasando `backtest_dataset_id='{dataset_id}'` "
-        "para inyectar automáticamente todas estas velas e indicadores históricos en `df`."
+        f"Dataset listo. Llama ahora a `run_sandbox_code` pasando `backtest_dataset_id='{dataset_id}' "
+        "para inyectar automáticamente todas estas velas e indicadores históricos en `df`. "
+        "El perfil guardado del usuario también estará disponible en `SETUP_PARAMETERS`."
     )
     meta = {
         "tool": "prepare_backtest_dataset",
@@ -324,6 +356,7 @@ def handle_run_sandbox_code(
     *,
     context_data: Optional[Dict[str, Any]] = None,
     sandbox_state: Optional[Dict[str, Any]] = None,
+    setup_parameters: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Escribe código Python en el Sandbox y opcionalmente lo ejecuta con datos reales."""
     code = args.get("code", "")
@@ -371,6 +404,7 @@ def handle_run_sandbox_code(
         context_data=context_data,
         timeout=timeout,
         backtest_dataset_id=backtest_dataset_id,
+        setup_parameters=setup_parameters,
     )
     has_metrics = bool(exec_result.get("metrics"))
     default_tab = "terminal"
@@ -397,18 +431,30 @@ def handle_run_sandbox_code(
         "terminal_log": terminal_log,
         **exec_result,
     }
+    # Las series completas viajan en sandbox_action para la UI, no en el
+    # mensaje de herramienta que se vuelve a enviar al modelo.
+    result = _without_chart_series(result) or result
     if not exec_result.get("success"):
-        result["self_debug_instruction"] = (
-            "EJECUCIÓN FALLIDA: Inspecciona 'stderr' y 'terminal_log', corrige el error en el código Python "
-            "y vuelve a llamar inmediatamente a `run_sandbox_code` con el script corregido hasta obtener success=True "
-            "antes de emitir tu respuesta final."
-        )
+        if exec_result.get("timeout"):
+            result["self_debug_instruction"] = (
+                "TIMEOUT: No repitas el mismo barrido. Reduce combinaciones con una búsqueda gruesa y acotada, "
+                "vectoriza señales y calcula cada indicador una sola vez. Conserva la separación train/OOS, "
+                "las métricas y una única gráfica compacta con `compact_chart_payload`; vuelve a ejecutar "
+                "con el script optimizado antes de emitir tu respuesta final."
+            )
+        else:
+            result["self_debug_instruction"] = (
+                "EJECUCIÓN FALLIDA: Inspecciona 'stderr' y 'terminal_log', corrige el error en el código Python "
+                "y vuelve a llamar inmediatamente a `run_sandbox_code` con el script corregido hasta obtener success=True "
+                "antes de emitir tu respuesta final."
+            )
     meta = {
         "tool": "run_sandbox_code",
         "executed": True,
         "success": bool(exec_result.get("success")),
         "execution_time_ms": exec_result.get("execution_time_ms"),
         "metrics_count": len(exec_result.get("metrics") or {}),
+        "setup_parameters_injected": bool(setup_parameters),
         "sandbox_action": sandbox_action,
     }
     return result, meta

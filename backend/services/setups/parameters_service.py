@@ -65,6 +65,23 @@ def get_user_parameters_profile_safe(owner_id: Any) -> Dict[str, Any]:
         return _enrich_profile(defaults)
 
 
+def get_sandbox_setup_parameters(owner_id: Any) -> Dict[str, Any]:
+    """Returns the compact persisted setup profile injected into Python sandboxes."""
+    if not owner_id:
+        return {}
+    profile = get_user_parameters_profile_safe(owner_id)
+    return {
+        key: profile.get(key)
+        for key in (
+            "preset_name",
+            "global_rules",
+            "indicators_config",
+            "active_indicator_ids",
+            "user_configured",
+        )
+    }
+
+
 def update_user_parameters_profile(owner_id: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
     """Valida y guarda cambios en el perfil de parámetros de setup del usuario."""
     saved = setup_parameters_store.save_setup_parameters(owner_id, payload)

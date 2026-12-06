@@ -16,7 +16,7 @@ import logging
 from urllib.request import Request, urlopen
 
 from services.chat.config import NvidiaChatError
-from services.chat.context import resolve_request_context
+from services.chat.context import build_tool_request_options, resolve_request_context
 from services.chat.tool_parsing import (
     StreamingXmlTagFilter,
     extract_xml_tool_calls,
@@ -159,9 +159,24 @@ def nvidia_chat_stream(
                 tf_reps = swarm_syn.get("timeframe_reports") or {}
                 web_rep = swarm_syn.get("web_report") or {}
                 manifest = swarm_syn.get("handoff_manifest") or {}
-                comp_list = manifest.get("specialists_completed") or list(tf_reps.keys())
+                if "specialists_completed" in manifest:
+                    comp_list = manifest.get("specialists_completed") or []
+                else:
+                    comp_list = [
+                        tf for tf, rep in tf_reps.items()
+                        if isinstance(rep, dict) and rep.get("execution_mode") not in ("error", "timeout")
+                    ]
                 fail_list = manifest.get("specialists_failed") or []
+                expected_count = manifest.get("specialists_expected", 5)
+                reported_list = manifest.get("specialists_reported")
+                if not isinstance(reported_list, list):
+                    reported_list = list(tf_reps.keys())
+                pending_list = manifest.get("specialists_pending")
+                if not isinstance(pending_list, list):
+                    pending_list = [tf for tf in ("1d", "4h", "1h", "15m", "1m") if tf not in reported_list]
+                web_enabled = manifest.get("web_enabled", bool(web_rep))
                 web_ok = manifest.get("web_completed", bool(isinstance(web_rep, dict) and web_rep.get("queries_executed")))
+                web_error = manifest.get("web_error")
                 web_cnt = manifest.get("web_findings_count", len(web_rep.get("findings", [])) if isinstance(web_rep, dict) else 0)
 
                 swarm_thought = (
@@ -175,10 +190,12 @@ def nvidia_chat_stream(
                     )
                 swarm_thought += (
                     f"[📥 Handoff Verificado → Prime ({swarm_syn.get('orchestrator_model', model_key)}): "
-                    f"{len(comp_list)}/{len(tf_reps) or 5} especialistas"
-                    f"{f', {len(fail_list)} fallidos' if fail_list else ''} | "
-                    f"Web: {'OK (' + str(web_cnt) + ' hallazgos)' if web_ok else 'Omitido/Sin datos'}]\n"
+                    f"{len(comp_list)}/{expected_count} especialistas exitosos; "
+                    f"reportes={len(reported_list)}/{expected_count}; pendientes={pending_list} | "
+                    f"Web: {'OK (' + str(web_cnt) + ' hallazgos)' if web_ok else ('Deshabilitado' if not web_enabled else 'Error/Sin datos')}]\n"
                 )
+                if web_error:
+                    swarm_thought += f"[⚠️ Agente Web: {web_error}]\n"
                 yield {"type": "thought", "chunk": swarm_thought}
 
                 swarm_event = {
@@ -186,8 +203,11 @@ def nvidia_chat_stream(
                     "tool": "woody_swarm",
                     "name": "woody_swarm",
                     "specialists_count": len(tf_reps),
+                    "specialists_expected": expected_count,
                     "specialists_completed": comp_list,
                     "specialists_failed": fail_list,
+                    "specialists_reported": reported_list,
+                    "specialists_pending": pending_list,
                     "recommended_action": swarm_syn.get("recommended_action"),
                     "final_confluence": swarm_syn.get("final_confluence"),
                     "web_sentiment": web_rep.get("sentiment_bias") if isinstance(web_rep, dict) else None,
@@ -199,9 +219,14 @@ def nvidia_chat_stream(
                 yield swarm_event
                 yield {
                     "type": "swarm_handoff",
+                    "specialists_expected": expected_count,
                     "specialists_completed": comp_list,
                     "specialists_failed": fail_list,
+                    "specialists_reported": reported_list,
+                    "specialists_pending": pending_list,
+                    "web_enabled": web_enabled,
                     "web_completed": web_ok,
+                    "web_error": web_error,
                     "web_findings_count": web_cnt,
                     "prime_model": swarm_syn.get("orchestrator_model", model_key),
                     "models_used": manifest.get("models_used", {}),
@@ -222,8 +247,7 @@ def nvidia_chat_stream(
                 **request_options,
                 # `tools` en TODAS las rondas: si desaparece, el modelo emite el
                 # tool_call como texto (XML) y se filtra al usuario.
-                "tools": request_tools,
-                "tool_choice": tool_choice,
+                **build_tool_request_options(ctx["model_config"], request_tools, tool_choice),
                 "stream": stream_response,
             }
             req = Request(url, data=json.dumps(payload_dict).encode("utf-8"), headers=headers, method="POST")
@@ -341,8 +365,7 @@ def nvidia_chat_stream(
                         **sampling,
                         "max_tokens": effective_max_tokens,
                         **request_options,
-                        "tools": request_tools,
-                        "tool_choice": "none",
+                        **build_tool_request_options(ctx["model_config"], request_tools, "none"),
                         "stream": stream_response,
                     }
                     req2 = Request(url, data=json.dumps(cont_payload).encode("utf-8"), headers=headers, method="POST")
@@ -663,8 +686,7 @@ def nvidia_chat_stream(
                 **sampling,
                 "max_tokens": effective_max_tokens,
                 **request_options,
-                "tools": request_tools,
-                "tool_choice": "none",
+                **build_tool_request_options(ctx["model_config"], request_tools, "none"),
                 "stream": stream_response,
             }
             req = Request(url, data=json.dumps(final_payload).encode("utf-8"), headers=headers, method="POST")

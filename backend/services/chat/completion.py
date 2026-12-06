@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
 from services.chat.config import NvidiaChatError
-from services.chat.context import resolve_request_context
+from services.chat.context import build_tool_request_options, resolve_request_context
 from services.chat.tool_parsing import extract_xml_tool_calls, parse_tool_arguments
 from services.chat.tools import run_tool_call
 from services.chat.tools_sandbox import merge_sandbox_state_from_action
@@ -79,8 +79,7 @@ def nvidia_chat(
                 **request_options,
                 # `tools` se mantiene en TODAS las rondas: si desaparece, el modelo
                 # emite el tool_call como texto (XML) y se filtra al usuario.
-                "tools": request_tools,
-                "tool_choice": tool_choice,
+                **build_tool_request_options(ctx["model_config"], request_tools, tool_choice),
             }
             req = Request(url, data=json.dumps(payload_dict).encode("utf-8"), headers=headers, method="POST")
             with urlopen(req, timeout=timeout) as resp:
@@ -171,8 +170,7 @@ def nvidia_chat(
             **sampling,
             "max_tokens": effective_max_tokens,
             **request_options,
-            "tools": request_tools,
-            "tool_choice": "none",
+            **build_tool_request_options(ctx["model_config"], request_tools, "none"),
         }).encode("utf-8")
         req_final = Request(url, data=payload_final, headers=headers, method="POST")
         with urlopen(req_final, timeout=timeout) as resp_final:

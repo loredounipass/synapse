@@ -1,5 +1,7 @@
 """Pruebas unitarias para el Enjambre Multiagente Asimétrico (Woody Swarm)."""
 
+import os
+
 import pytest
 from unittest.mock import MagicMock, patch
 
@@ -19,7 +21,7 @@ from services.chat.swarm.web_intelligence import (
     formulate_targeted_queries,
     run_web_intelligence,
 )
-from services.chat.swarm.orchestrator import run_asymmetric_swarm
+from services.chat.swarm.orchestrator import SWARM_TIMEFRAMES, run_asymmetric_swarm
 
 
 def test_protocols_to_dict():
@@ -465,7 +467,10 @@ def test_swarm_uses_user_agent_models_invokes_llm_and_verifies_handoff():
     }
     prompt_text = get_trading_system_prompt(indicator_data, intent="analysis")
     assert "Handoff Verification: Specialists Completed=" in prompt_text
-    assert "Specialist Analysis (1D): Análisis real ejecutado por nvidia-nemotron-bolt" in prompt_text
+    for tf in SWARM_TIMEFRAMES:
+        specialist_output = syn.timeframe_reports[tf].llm_analysis
+        assert specialist_output
+        assert f"Specialist Analysis ({tf.upper()}): {specialist_output}" in prompt_text
     assert "Web Agent Synthesis: Análisis real ejecutado por minimax-m3-1-flash" in prompt_text
 
     r1 = [b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_selected_market_data","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n']
@@ -840,4 +845,234 @@ def test_routes_chat_sse_full_swarm_pipeline_specialists_then_web_then_prime():
     assert "https://eth.news/etf" in prime_sys
     assert "ORCHESTRATION DIRECTIVE" in prime_sys
     assert any(e.get("type") == "content" and "Veredicto final de Prime" in e.get("chunk", "") for e in sse_events)
+
+
+def test_swarm_all_specialist_failures_reach_prime_without_false_completion():
+    """Los cinco reportes de error llegan a Prime, pero ninguno cuenta como exitoso."""
+    from services.chat.prompt import get_trading_system_prompt
+    from services.chat.stream import nvidia_chat_stream
+
+    with patch(
+        "services.chat.swarm.orchestrator.analyze_timeframe",
+        side_effect=RuntimeError("feed offline"),
+    ):
+        syn = run_asymmetric_swarm(
+            symbol="BTCUSDT",
+            current_interval="15m",
+            include_web=False,
+            use_llm=False,
+        )
+
+    manifest = syn.handoff_manifest
+    assert manifest["specialists_completed"] == []
+    assert set(manifest["specialists_failed"]) == set(SWARM_TIMEFRAMES)
+    assert set(manifest["specialists_reported"]) == set(SWARM_TIMEFRAMES)
+    assert manifest["specialists_pending"] == []
+
+    prompt_text = get_trading_system_prompt(
+        {"symbol": "BTCUSDT", "timeframe": "15m", "swarm_synthesis": syn.to_dict()},
+        intent="analysis",
+    )
+    assert "Specialists Completed=[]" in prompt_text
+    assert "Reports Received=5/5" in prompt_text
+    assert "All 5 timeframe specialists and the Asymmetric Web Intelligence Agent" not in prompt_text
+    for tf in SWARM_TIMEFRAMES:
+        assert f"- [{tf.upper()}]" in prompt_text
+        assert "Error en worker: feed offline" in prompt_text
+
+    r1 = [b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_selected_market_data","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n']
+    r2 = [b'data: {"choices":[{"delta":{"content":"Prime recibio los errores."},"finish_reason":"stop"}]}\n']
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = iter(lines)
+
+        def __iter__(self):
+            return self._lines
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    with patch("services.chat.context.get_api_key", return_value="k"), \
+         patch("services.chat.stream.urlopen", side_effect=[_FakeResp(r1), _FakeResp(r2)]):
+        events = list(nvidia_chat_stream(
+            prompt="analiza BTCUSDT",
+            indicator_data={"symbol": "BTCUSDT", "timeframe": "15m", "swarm_synthesis": syn.to_dict()},
+            intent="analysis",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    handoff = next(e for e in events if e.get("type") == "swarm_handoff")
+    assert handoff["specialists_completed"] == []
+    assert set(handoff["specialists_failed"]) == set(SWARM_TIMEFRAMES)
+    assert set(handoff["specialists_reported"]) == set(SWARM_TIMEFRAMES)
+    assert handoff["web_enabled"] is False
+    assert handoff["web_completed"] is False
+
+
+def test_prime_prompt_preserves_partial_specialist_output_and_web_error():
+    """Un fallo parcial no oculta los outputs correctos ni el error del agente web."""
+    from services.chat.prompt import get_trading_system_prompt
+
+    def fake_specialist(*, symbol, timeframe, provider, market, model_override=None, **kwargs):
+        if timeframe == "4h":
+            raise RuntimeError("4h feed offline")
+        return TimeframeReport(
+            timeframe=timeframe,
+            bias="BULLISH",
+            score=10.0,
+            symbol=symbol,
+            provider=provider,
+            market=market,
+            notes=f"notes::{timeframe}",
+            model_used=model_override or "nvidia-nemotron",
+            llm_analysis=f"OUTPUT::{timeframe}",
+            execution_mode="llm",
+        )
+
+    with patch("services.chat.swarm.orchestrator.analyze_timeframe", side_effect=fake_specialist), \
+         patch("services.chat.swarm.orchestrator.run_web_intelligence", side_effect=RuntimeError("web unavailable")):
+        syn = run_asymmetric_swarm(
+            symbol="ETHUSDT",
+            current_interval="15m",
+            include_web=True,
+            use_llm=False,
+        )
+
+    assert set(syn.handoff_manifest["specialists_completed"]) == set(SWARM_TIMEFRAMES) - {"4h"}
+    assert syn.handoff_manifest["specialists_failed"] == ["4h"]
+    assert syn.handoff_manifest["web_completed"] is False
+    assert syn.handoff_manifest["web_error"] == "web unavailable"
+
+    prompt_text = get_trading_system_prompt(
+        {"symbol": "ETHUSDT", "timeframe": "15m", "swarm_synthesis": syn.to_dict()},
+        intent="analysis",
+    )
+    for tf in set(SWARM_TIMEFRAMES) - {"4h"}:
+        assert f"Specialist Analysis ({tf.upper()}): OUTPUT::{tf}" in prompt_text
+    assert "- [4H]" in prompt_text
+    assert "Error en worker: 4h feed offline" in prompt_text
+    assert "Web Completed=False" in prompt_text
+    assert "Web Error=web unavailable" in prompt_text
+    assert "Web intelligence did not complete" in prompt_text
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_LIVE_SWARM_TEST") != "1",
+    reason="Prueba externa: ejecutar solo con RUN_LIVE_SWARM_TEST=1 y NVIDIA_API_KEY.",
+)
+def test_live_swarm_all_llm_agents_and_prime_receive_complete_handoff():
+    """Sonda externa opcional: ejecuta 5 especialistas + web + Prime sin simular NVIDIA."""
+    import json
+    from pathlib import Path
+
+    from dotenv import load_dotenv
+    from services.chat.prompt import get_trading_system_prompt
+    from services.chat.swarm.llm_runner import run_agent_llm_step
+
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+    if not os.getenv("NVIDIA_API_KEY"):
+        pytest.skip("NVIDIA_API_KEY no configurada")
+
+    selected_model = "nvidia-nemotron-bolt"
+    agent_models = {
+        key: selected_model
+        for key in (*SWARM_TIMEFRAMES, "web", "prime")
+    }
+
+    def live_fetch(sym, tf, mkt, provider="coinbase"):
+        return {
+            "precio": 2600.0,
+            "ema50": 2500.0,
+            "ema100": 2400.0,
+            "ema200": 2300.0,
+            "rsi": 61.0,
+            "macdHistogram": 4.0,
+            "adx": 29.0,
+            "plusDi": 26.0,
+            "minusDi": 12.0,
+            "buySignals": 4,
+            "sellSignals": 0,
+        }
+
+    def deterministic_search(query, max_results=3, search_type="news"):
+        return {
+            "count": 1,
+            "results": [{
+                "title": "ETH institutional inflow and network upgrade",
+                "snippet": "Institutional inflow surges after the successful network upgrade.",
+                "url": "https://example.com/eth-live-swarm",
+            }],
+        }
+
+    syn = run_asymmetric_swarm(
+        symbol="ETHUSDT",
+        current_interval="15m",
+        market="crypto",
+        provider="coinbase",
+        fetch_fn=live_fetch,
+        search_fn=deterministic_search,
+        include_web=True,
+        agent_models=agent_models,
+        timeout_seconds=180.0,
+        use_llm=True,
+    )
+
+    assert set(syn.handoff_manifest["specialists_completed"]) == set(SWARM_TIMEFRAMES)
+    assert set(syn.handoff_manifest["specialists_reported"]) == set(SWARM_TIMEFRAMES)
+    assert syn.handoff_manifest["specialists_pending"] == []
+    assert syn.handoff_manifest["web_completed"] is True
+    for tf in SWARM_TIMEFRAMES:
+        report = syn.timeframe_reports[tf]
+        assert report.execution_mode == "llm", f"{tf} no completó su llamada LLM"
+        assert report.llm_analysis.strip(), f"{tf} devolvió un análisis vacío"
+    assert syn.web_report is not None
+    assert syn.web_report.execution_mode == "llm"
+    assert syn.web_report.llm_synthesis.strip()
+
+    prime_prompt = get_trading_system_prompt(
+        {"symbol": "ETHUSDT", "timeframe": "15m", "swarm_synthesis": syn.to_dict()},
+        intent="analysis",
+    )
+    for tf in SWARM_TIMEFRAMES:
+        assert syn.timeframe_reports[tf].llm_analysis in prime_prompt
+    assert syn.web_report.llm_synthesis in prime_prompt
+
+    prime_result = run_agent_llm_step(
+        model_key=selected_model,
+        system_prompt=prime_prompt,
+        user_prompt=(
+            "Confirma en una sola frase que recibiste los cinco reportes temporales y el reporte web. "
+            "No agregues recomendaciones financieras ni datos nuevos."
+        ),
+        timeout=120.0,
+        max_tokens=300,
+    )
+    assert prime_result["ok"] is True, prime_result.get("reason")
+    assert prime_result["text"].strip()
+
+    print("\nLIVE_SWARM_OUTPUT=" + json.dumps({
+        "specialists": {
+            tf: {
+                "mode": syn.timeframe_reports[tf].execution_mode,
+                "analysis_chars": len(syn.timeframe_reports[tf].llm_analysis),
+            }
+            for tf in SWARM_TIMEFRAMES
+        },
+        "reported": syn.handoff_manifest["specialists_reported"],
+        "pending": syn.handoff_manifest["specialists_pending"],
+        "web": {
+            "mode": syn.web_report.execution_mode,
+            "synthesis_chars": len(syn.web_report.llm_synthesis),
+        },
+        "prime": {
+            "ok": prime_result["ok"],
+            "response_chars": len(prime_result["text"]),
+            "preview": prime_result["text"][:240],
+        },
+    }, ensure_ascii=False))
 

@@ -1,7 +1,13 @@
 """Pruebas unitarias para el Motor de Código y Sandbox Cuantitativo."""
 
+import json
 import pytest
-from services.sandbox.executor import execute_python_code, _parse_metrics_from_output
+from services.sandbox.executor import (
+    execute_python_code,
+    _parse_metrics_from_output,
+    _parse_charts_from_output,
+    MAX_CHART_POINTS,
+)
 from services.sandbox.templates import get_all_templates, get_template_by_id
 
 
@@ -20,6 +26,185 @@ print("Cálculo finalizado exitosamente.")
     assert result["metrics"]["profit_factor"] == 2.14
     assert result["metrics"]["total_trades"] == 120
     assert result["timeout"] is False
+
+
+def test_execute_python_code_extracts_backtest_charts_and_derives_drawdown():
+    code = """
+import json
+payload = {
+    "timestamps": [1700000000, 1700000900, 1700001800],
+    "equity": [10000.0, 9000.0, 9900.0],
+    "benchmark": [10000.0, 10100.0, 10200.0],
+    "initial_capital": 10000.0,
+    "trades": [{
+        "entry_index": 0,
+        "exit_index": 1,
+        "entry_price": 100.0,
+        "exit_price": 90.0,
+        "return_pct": -10.0,
+        "direction": "LONG",
+    }],
+    "candles": {
+        "timestamp": [1700000000, 1700000900, 1700001800],
+        "open": [99.0, 100.0, 91.0],
+        "high": [101.0, 102.0, 100.0],
+        "low": [98.0, 89.0, 90.0],
+        "close": [100.0, 90.0, 99.0],
+        "volume": [10.0, 12.0, 11.0],
+    },
+}
+print("[RESULT] Return: -1%")
+print("[CHART] " + json.dumps(payload))
+"""
+    result = execute_python_code(code=code, timeout=10.0)
+
+    assert result["success"] is True
+    assert result["metrics"]["return"] == -1
+    assert "[CHART]" not in result["stdout"]
+    assert result["charts"]["equity"] == [10000.0, 9000.0, 9900.0]
+    assert result["charts"]["drawdown"] == pytest.approx([0.0, -10.0, -1.0])
+    assert result["charts"]["candles"]["close"] == [100.0, 90.0, 99.0]
+    assert result["charts"]["trades"][0]["entry_timestamp"] == 1700000000
+    assert result["charts"]["trades"][0]["exit_timestamp"] == 1700000900
+
+
+def test_backtest_charts_are_downsampled_without_losing_endpoints_or_trades():
+    count = MAX_CHART_POINTS + 800
+    payload = {
+        "timestamps": list(range(count)),
+        "equity": [10000.0 + i for i in range(count)],
+        "trades": [{"entry_index": 0, "exit_index": count - 1, "entry_price": 1, "exit_price": 2}],
+    }
+    charts = _parse_charts_from_output("[CHART] " + json.dumps(payload))
+
+    assert charts is not None
+    assert len(charts["equity"]) == MAX_CHART_POINTS
+    assert charts["equity"][0] == 10000.0
+    assert charts["equity"][-1] == 10000.0 + count - 1
+    assert charts["trades"][0]["exit_timestamp"] == count - 1
+
+
+def test_backtest_template_emits_real_chart_series():
+    template = get_template_by_id("backtest_ema_rsi")
+    context = {"history": {"closes": [100.0 + index * 0.01 for index in range(500)]}}
+    result = execute_python_code(code=template["code"], context_data=context, timeout=10.0)
+
+    assert result["success"] is True
+    assert len(result["charts"]["equity"]) == 500
+    assert len(result["charts"]["drawdown"]) == 500
+    assert "[CHART]" not in result["stdout"]
+
+
+def test_scalar_script_skips_pandas_and_reports_timing_breakdown():
+    code = """
+import sys
+print(f"[RESULT] Pandas Loaded: {int('pandas' in sys.modules)}")
+"""
+    result = execute_python_code(code=code, timeout=5.0)
+
+    assert result["success"] is True, result["stderr"]
+    assert result["metrics"]["pandas_loaded"] == 0
+    assert result["timing"]["preparation_ms"] >= 0
+    assert result["timing"]["execution_ms"] > 0
+    assert result["timing"]["output_processing_ms"] >= 0
+    assert result["timing"]["total_ms"] >= result["timing"]["execution_ms"]
+
+
+def test_setup_parameters_are_injected_without_loading_pandas():
+    setup_parameters = {
+        "preset_name": "Train Selected",
+        "global_rules": {"min_rr_ratio": 3.1},
+        "indicators_config": {"adx": {"enabled": True, "min_adx": 24.5}},
+        "active_indicator_ids": ["adx"],
+        "user_configured": True,
+    }
+    code = """
+import sys
+assert SETUP_PARAMETERS["preset_name"] == "Train Selected"
+print(f"[RESULT] Min RR: {SETUP_PARAMETERS['global_rules']['min_rr_ratio']}")
+print(f"[RESULT] ADX Minimum: {SETUP_PARAMETERS['indicators_config']['adx']['min_adx']}")
+print(f"[RESULT] Pandas Loaded: {int('pandas' in sys.modules)}")
+"""
+    result = execute_python_code(code=code, setup_parameters=setup_parameters, timeout=5.0)
+
+    assert result["success"] is True, result["stderr"]
+    assert result["metrics"]["min_rr"] == 3.1
+    assert result["metrics"]["adx_minimum"] == 24.5
+    assert result["metrics"]["pandas_loaded"] == 0
+
+
+def test_binary_backtest_dataset_injection_preserves_aliases_and_rows():
+    count = 2000
+    dataset = {
+        "series": {
+            "close": [100.0 + i * 0.01 for i in range(count)],
+            "timestamp": list(range(count)),
+            "stoch_k": [50.0] * count,
+            "rsi_stoch_d": [55.0] * count,
+        },
+        "meta": {"symbol": "BTCUSDT", "interval": "15m", "market": "crypto", "provider": "binance"},
+    }
+    code = """
+assert len(df) == 2000
+assert "stochK" in df.columns and "rsiStochD" in df.columns
+print(f"[RESULT] Rows: {len(df)}")
+print(f"[RESULT] Last Close: {df['close'].iloc[-1]:.2f}")
+"""
+    result = execute_python_code(code=code, backtest_dataset=dataset, timeout=10.0)
+
+    assert result["success"] is True, result["stderr"]
+    assert result["metrics"]["rows"] == count
+    assert result["metrics"]["last_close"] == 119.99
+    assert result["timing"]["preparation_ms"] < result["timing"]["execution_ms"]
+
+
+def test_chart_compaction_helper_preserves_endpoints_and_trade_timestamps():
+    count = MAX_CHART_POINTS + 800
+    code = f"""
+import json
+payload = {{
+    "timestamps": list(range({count})),
+    "equity": [10000.0 + i for i in range({count})],
+    "candles": {{
+        "timestamp": list(range({count})),
+        "close": [100.0 + i for i in range({count})],
+    }},
+    "trades": [{{
+        "entry_index": 0,
+        "exit_index": {count - 1},
+        "entry_price": 100.0,
+        "exit_price": {99.0 + count},
+    }}],
+}}
+compact = compact_chart_payload(payload)
+print(f"[RESULT] Compact Equity: {{len(compact['equity'])}}")
+print(f"[RESULT] Compact Candles: {{len(compact['candles']['close'])}}")
+print("[CHART] " + json.dumps(compact, allow_nan=False))
+"""
+    result = execute_python_code(code=code, timeout=5.0)
+
+    assert result["success"] is True, result["stderr"]
+    assert result["metrics"]["compact_equity"] == MAX_CHART_POINTS
+    assert result["metrics"]["compact_candles"] == MAX_CHART_POINTS
+    assert result["charts"]["timestamps"][0] == 0
+    assert result["charts"]["timestamps"][-1] == count - 1
+    assert result["charts"]["trades"][0]["entry_timestamp"] == 0
+    assert result["charts"]["trades"][0]["exit_timestamp"] == count - 1
+
+
+def test_timeout_preserves_metrics_emitted_before_the_limit():
+    code = """
+import time
+print("[RESULT] Partial Score: 7.5")
+time.sleep(2.0)
+"""
+    result = execute_python_code(code=code, timeout=1.0)
+
+    assert result["success"] is False
+    assert result["timeout"] is True
+    assert result["metrics"]["partial_score"] == 7.5
+    assert "tiempo límite" in result["stderr"]
+    assert result["timing"]["execution_ms"] >= 1000
 
 
 def test_execute_python_code_with_dataframe_context():
@@ -120,6 +305,26 @@ class TestSandboxRoutes:
 
     @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
     @patch("database.user_store.find_by_id")
+    def test_sandbox_run_injects_saved_setup_parameters(self, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        profile = {
+            "preset_name": "Backtest Winner",
+            "global_rules": {"min_rr_ratio": 2.8},
+            "indicators_config": {"rsi": {"enabled": True, "oversold": 27}},
+            "active_indicator_ids": ["rsi"],
+            "user_configured": True,
+        }
+        code = "print(f\"[RESULT] Min RR: {SETUP_PARAMETERS['global_rules']['min_rr_ratio']}\")\nprint(f\"[RESULT] RSI Oversold: {SETUP_PARAMETERS['indicators_config']['rsi']['oversold']}\")"
+        with patch("controllers.routes_sandbox.get_sandbox_setup_parameters", return_value=profile):
+            res = self.client.post("/api/sandbox/run", json={"code": code}, headers=self.auth_headers)
+        assert res.status_code == 200
+        data = res.get_json()
+        assert data["success"] is True
+        assert data["metrics"]["min_rr"] == 2.8
+        assert data["metrics"]["rsi_oversold"] == 27
+
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
     def test_sandbox_templates_endpoint(self, mock_find, mock_bl):
         mock_find.return_value = self.user
         res = self.client.get("/api/sandbox/templates", headers=self.auth_headers)
@@ -197,7 +402,7 @@ def test_execute_python_code_injects_ohlcv_and_market_context():
 assert "open" in df.columns and "high" in df.columns and "low" in df.columns
 assert "ema50" not in df.columns
 print(f"[RESULT] Market Symbol: {MARKET_CONTEXT['symbol']}")
-print(f"[RESULT] Last Close: {df['close'][-1] if hasattr(df['close'], '__getitem__') else df['close'].iloc[-1]}")
+print(f"[RESULT] Last Close: {df['close'].iloc[-1]}")
 """
     res = execute_python_code(code=code, context_data=context_data, timeout=5.0)
     assert res["success"] is True, res["stderr"]
@@ -268,6 +473,32 @@ def test_mcp_sandbox_tools_dispatch():
     assert res_run["metrics"]["score"] == 99.5
     assert meta_run["sandbox_action"]["open_sandbox"] is True
     assert meta_run["sandbox_action"]["output"]["metrics"]["score"] == 99.5
+
+
+def test_mcp_sandbox_injects_saved_setup_parameters():
+    from services.chat.tools import run_tool_call
+
+    profile = {
+        "preset_name": "OOS Accepted",
+        "global_rules": {"min_confluence_score": 72},
+        "indicators_config": {"rsi": {"enabled": True, "oversold": 26}},
+        "active_indicator_ids": ["rsi"],
+        "user_configured": True,
+    }
+    code = "print(f\"[RESULT] Confluence: {SETUP_PARAMETERS['global_rules']['min_confluence_score']}\")\nprint(f\"[RESULT] Oversold: {SETUP_PARAMETERS['indicators_config']['rsi']['oversold']}\")"
+    with patch("services.chat.tools.get_sandbox_setup_parameters", return_value=profile):
+        res, meta = run_tool_call(
+            "run_sandbox_code",
+            {"code": code, "execute": True},
+            prompt="optimiza el winrate usando los parámetros guardados",
+            owner_id="u1",
+            current_session_id="s1",
+        )
+
+    assert res["success"] is True
+    assert res["metrics"]["confluence"] == 72
+    assert res["metrics"]["oversold"] == 26
+    assert meta["setup_parameters_injected"] is True
 
 
 def test_stream_emits_sandbox_action_event():
@@ -372,6 +603,56 @@ def test_sandbox_tools_resilient_arg_parsing_and_casual_token_limit():
             streaming=True,
         )
     assert ctx["effective_max_tokens"] > 512
+
+
+@patch("services.chat.tools_sandbox.execute_python_code")
+def test_mcp_sends_full_charts_to_ui_but_only_summary_to_model(mock_execute):
+    from services.chat.tools_sandbox import handle_run_sandbox_code
+
+    mock_execute.return_value = {
+        "success": True,
+        "stdout": "[RESULT] Return: 2%",
+        "stderr": "",
+        "execution_time_ms": 12.0,
+        "metrics": {"return": 2},
+        "charts": {
+            "timestamps": [1, 2],
+            "equity": [100, 102],
+            "drawdown": [0, 0],
+            "candles": {"close": [10, 11]},
+            "trades": [{"entry_price": 10, "exit_price": 11}],
+        },
+        "error": None,
+        "timeout": False,
+    }
+    result, meta = handle_run_sandbox_code({"code": "print('ok')"})
+
+    assert "charts" not in result
+    assert result["chart_summary"]["equity_points"] == 2
+    assert result["chart_summary"]["available_views"] == ["equity", "drawdown", "price_and_trades"]
+    assert meta["sandbox_action"]["output"]["charts"]["equity"] == [100, 102]
+
+
+@patch("services.chat.tools_sandbox.execute_python_code")
+def test_mcp_timeout_requests_bounded_search_without_dropping_oos(mock_execute):
+    from services.chat.tools_sandbox import handle_run_sandbox_code
+
+    mock_execute.return_value = {
+        "success": False,
+        "stdout": "",
+        "stderr": "Ejecución abortada: tiempo límite de 20.0s excedido.",
+        "execution_time_ms": 20000.0,
+        "metrics": {},
+        "charts": None,
+        "error": "TimeoutExpired",
+        "timeout": True,
+    }
+    result, meta = handle_run_sandbox_code({"code": "for params in grid: pass", "timeout": 20})
+
+    assert meta["success"] is False
+    assert "No repitas el mismo barrido" in result["self_debug_instruction"]
+    assert "train/OOS" in result["self_debug_instruction"]
+    assert "compact_chart_payload" in result["self_debug_instruction"]
 
 
 def test_templates_include_scientific_models():

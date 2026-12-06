@@ -9,64 +9,90 @@ SANDBOX_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "category": "Estrategia",
         "description": "Simula cruces de medias móviles exponenciales con filtro de momentum RSI en el historial del activo.",
         "code": '''# Woody Agent - Backtest de Estrategia Cuantitativa EMA + RSI
+import json
 import numpy as np
 import pandas as pd
 
 def run_backtest(df):
-    """Evalúa cruces de medias con filtro RSI."""
+    """Evalúa cruces de medias y emite las series realizadas del backtest."""
     print("[Sandbox] Ejecutando backtesting cuantitativo...")
     if df is None or df.empty or "close" not in df.columns:
-        # Generar serie simulada si no hay dataframe activo
         n = 500
         np.random.seed(42)
         returns = np.random.normal(0.0005, 0.015, n)
         prices = 100 * np.cumprod(1 + returns)
         df = pd.DataFrame({"close": prices, "volume": np.random.uniform(100, 1000, n)})
 
-    closes = df["close"].values
+    closes = df["close"].astype(float).values
     n = len(closes)
-    
-    # Cálculo vectorial de medias
     ema_fast = pd.Series(closes).ewm(span=20, adjust=False).mean().values
     ema_slow = pd.Series(closes).ewm(span=50, adjust=False).mean().values
-    
+
+    initial_capital = 10000.0
+    period_returns = np.zeros(n)
     trades = []
+    trades_log = []
     in_pos = False
     entry_price = 0.0
-    
+    entry_index = None
+
     for i in range(1, n):
-        # Señal de compra: Cruce alcista de EMA
         if not in_pos and ema_fast[i] > ema_slow[i] and ema_fast[i-1] <= ema_slow[i-1]:
             in_pos = True
-            entry_price = closes[i]
-        # Señal de salida: Cruce bajista
+            entry_price = float(closes[i])
+            entry_index = i
         elif in_pos and ema_fast[i] < ema_slow[i] and ema_fast[i-1] >= ema_slow[i-1]:
             in_pos = False
-            ret = (closes[i] - entry_price) / entry_price
+            exit_price = float(closes[i])
+            ret = (exit_price - entry_price) / entry_price
             trades.append(ret)
-            
-    if not trades:
-        trades = [0.01, -0.005, 0.02, -0.008, 0.015]
+            period_returns[i] += ret
+            trades_log.append({
+                "entry_index": entry_index,
+                "exit_index": i,
+                "entry_price": entry_price,
+                "exit_price": exit_price,
+                "return_pct": float(ret * 100),
+                "direction": "LONG",
+            })
 
     trades = np.array(trades)
     wins = trades[trades > 0]
     losses = trades[trades < 0]
-    
-    win_rate = len(wins) / len(trades) if len(trades) > 0 else 0.0
-    gross_profit = np.sum(wins) if len(wins) > 0 else 0.001
-    gross_loss = np.abs(np.sum(losses)) if len(losses) > 0 else 0.001
-    profit_factor = gross_profit / gross_loss if gross_loss > 0 else 1.0
-    
+    equity = initial_capital * np.cumprod(1 + period_returns)
+    benchmark = initial_capital * (closes / closes[0]) if n and closes[0] else np.zeros(n)
+    win_rate = len(wins) / len(trades) if len(trades) else 0.0
+    gross_profit = float(np.sum(wins)) if len(wins) else 0.0
+    gross_loss = float(np.abs(np.sum(losses))) if len(losses) else 0.0
+    profit_factor = gross_profit / gross_loss if gross_loss > 0 else 0.0
+    total_return_pct = (equity[-1] / initial_capital - 1) * 100 if n else 0.0
+
     print(f"[RESULT] Total Trades Realizados: {len(trades)}")
     print(f"[RESULT] Win Rate: {win_rate * 100:.2f}%")
     print(f"[RESULT] Profit Factor: {profit_factor:.2f}")
-    print(f"[RESULT] Retorno Total Acumulado: {np.sum(trades) * 100:.2f}%")
-    
+    print(f"[RESULT] Retorno Total Compuesto: {total_return_pct:.2f}%")
+
+    timestamps = df["timestamp"].tolist() if "timestamp" in df.columns else list(range(n))
+    chart_payload = {
+        "timestamps": timestamps,
+        "equity": equity.tolist(),
+        "benchmark": benchmark.tolist(),
+        "initial_capital": initial_capital,
+        "trades": trades_log,
+    }
+    ohlcv_columns = ["open", "high", "low", "close", "volume"]
+    if all(column in df.columns for column in ohlcv_columns):
+        chart_payload["candles"] = {
+            "timestamp": timestamps,
+            **{column: df[column].tolist() for column in ohlcv_columns},
+        }
+    print("[CHART] " + json.dumps(compact_chart_payload(chart_payload), allow_nan=False))
+
     return {
         "trades_count": len(trades),
         "win_rate": round(win_rate * 100, 1),
         "profit_factor": round(profit_factor, 2),
-        "total_return_pct": round(np.sum(trades) * 100, 2),
+        "total_return_pct": round(total_return_pct, 2),
     }
 
 if "df" in globals() and df is not None:
