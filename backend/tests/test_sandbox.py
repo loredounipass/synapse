@@ -1092,5 +1092,149 @@ def test_stream_parallel_sandbox_tool_calls_in_single_turn():
     assert any("Alpha 4.8%" in e.get("chunk", "") for e in events if e.get("type") == "content")
 
 
+def test_sandbox_json_dumps_handles_int64_and_nan_in_chart_payload():
+    code = """
+import json
+import numbers
+from datetime import datetime, timezone
+
+class int64:
+    def __init__(self, value):
+        self._v = int(value)
+    def __int__(self):
+        return self._v
+    def __index__(self):
+        return self._v
+
+numbers.Integral.register(int64)
+
+class ArrayLike:
+    def __init__(self, data):
+        self._data = data
+    def tolist(self):
+        return list(self._data)
+
+# Simula un chart_payload emitido sin compact_chart_payload y con int64 + NaN + ArrayLike
+chart_payload = {
+    "timestamps": ArrayLike([int64(1700000000), int64(1700000900), int64(1700001800)]),
+    "equity": [1000.0, 1020.0, float("nan")],
+    "initial_capital": int64(1000),
+    "trades": [{
+        "entry_index": int64(0),
+        "exit_index": int64(1),
+        "entry_timestamp": int64(1700000000),
+        "exit_timestamp": datetime(2023, 11, 14, 22, 28, 20, tzinfo=timezone.utc),
+        "entry_price": 2927.0,
+        "exit_price": 2998.39,
+        "return_pct": 2.44,
+        "direction": "LONG",
+    }],
+    "candles": {
+        "timestamp": [int64(1700000000), int64(1700000900), int64(1700001800)],
+        "close": [2927.0, 2998.39, 3005.0],
+        "ema50": [float("nan"), 2950.0, 2960.0],
+    },
+}
+print("[CHART] " + json.dumps(chart_payload, allow_nan=False))
+assert json.loads(json.dumps({int64(1): "ok"})) == {"1": "ok"}
+
+try:
+    json.dumps({"unsupported": object()})
+    raise AssertionError("Should still raise TypeError for arbitrary non-JSON objects")
+except TypeError:
+    pass
+print("[RESULT] Serialized Cleanly: 1")
+"""
+    res = execute_python_code(code=code, timeout=10.0)
+    assert res["success"] is True, res["stderr"]
+    assert res["stderr"].strip() == ""
+    assert res["metrics"]["serialized_cleanly"] == 1
+    assert res["charts"] is not None
+    assert res["charts"]["timestamps"] == [1700000000, 1700000900, 1700001800]
+    assert res["charts"]["equity"] == [1000.0, 1020.0, None]
+    assert res["charts"]["trades"][0]["entry_index"] == 0
+    assert res["charts"]["trades"][0]["exit_index"] == 1
+    assert res["charts"]["candles"]["ema50"][0] is None
+
+
+def test_compact_chart_payload_supports_array_sequences_and_integral_indices():
+    count = MAX_CHART_POINTS + 400
+    code = f"""
+import json
+import numbers
+
+class FakeInt64:
+    def __init__(self, v): self._v = int(v)
+    def __int__(self): return self._v
+    def __index__(self): return self._v
+
+numbers.Integral.register(FakeInt64)
+
+class Seq:
+    def __init__(self, items): self._items = items
+    def tolist(self): return list(self._items)
+
+payload = {{
+    "timestamps": Seq([FakeInt64(1700000000 + i * 900) for i in range({count})]),
+    "equity": Seq([1000.0 + i for i in range({count})]),
+    "candles": {{
+        "timestamp": Seq([FakeInt64(1700000000 + i * 900) for i in range({count})]),
+        "close": Seq([100.0 + i for i in range({count})]),
+    }},
+    "trades": [{{
+        "entry_index": FakeInt64(5),
+        "exit_index": FakeInt64({count - 1}),
+        "entry_price": 105.0,
+        "exit_price": 200.0,
+    }}],
+}}
+compact = compact_chart_payload(payload)
+assert isinstance(compact["trades"][0]["entry_index"], int)
+assert compact["trades"][0]["entry_timestamp"] == 1700000000 + 5 * 900
+assert compact["trades"][0]["exit_timestamp"] == 1700000000 + ({count - 1}) * 900
+print("[CHART] " + json.dumps(compact, allow_nan=False))
+"""
+    res = execute_python_code(code=code, timeout=10.0)
+    assert res["success"] is True, res["stderr"]
+    assert len(res["charts"]["equity"]) == MAX_CHART_POINTS
+    assert len(res["charts"]["candles"]["close"]) == MAX_CHART_POINTS
+    assert res["charts"]["trades"][0]["entry_timestamp"] == 1700000000 + 5 * 900
+    assert res["charts"]["trades"][0]["exit_timestamp"] == 1700000000 + (count - 1) * 900
+
+
+def test_real_numpy_pandas_backtest_shift_and_int64_chart_serialization():
+    pytest.importorskip("pandas")
+    pytest.importorskip("numpy")
+    context = {
+        "history": {
+            "opens": [100.0 + i for i in range(40)],
+            "highs": [102.0 + i for i in range(40)],
+            "lows": [99.0 + i for i in range(40)],
+            "closes": [101.0 + i for i in range(40)],
+            "volumes": [500.0 for _ in range(40)],
+            "times": [1700000000 + i * 900 for i in range(40)],
+        }
+    }
+    code = """
+import json
+import numpy as np
+df["sig"] = df["close"] > 105.0
+df["entry_signal"] = df["sig"] & (~df["sig"].shift(1).fillna(False))
+entry_idx = np.where(df["entry_signal"].values)[0][0]
+chart_payload = {
+    "timestamps": df["timestamp"].values,
+    "equity": np.linspace(1000.0, 1200.0, len(df)),
+    "trades": [{"entry_index": entry_idx, "exit_index": np.int64(len(df) - 1), "entry_price": 106.0, "exit_price": 140.0}],
+}
+print("[CHART] " + json.dumps(chart_payload, allow_nan=False))
+"""
+    res = execute_python_code(code=code, context_data=context, timeout=10.0)
+    assert res["success"] is True, res["stderr"]
+    assert res["stderr"].strip() == ""
+    assert res["charts"] is not None
+    assert res["charts"]["trades"][0]["entry_timestamp"] == 1700000000 + int(res["charts"]["trades"][0]["entry_index"]) * 900
+
+
+
 
 

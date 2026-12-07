@@ -137,8 +137,8 @@ export default function AiChat({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 md:p-4 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
       {/* Contenedor Principal de la Ventana del Chat (Translúcido / Glassmorphism) */}
       <div
-        className={`relative flex flex-col w-full ${isSandboxOpen ? "max-w-[1560px]" : "max-w-[1080px]"
-          } h-[95vh] sm:h-[92vh] max-h-[960px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
+        className={`relative flex flex-col w-full min-w-0 min-h-0 ${isSandboxOpen ? "max-w-[1560px]" : "max-w-[1080px]"
+          } h-[95dvh] sm:h-[92dvh] max-h-[960px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
         style={{
           background: "linear-gradient(180deg, rgba(8, 18, 25, 0.52) 0%, rgba(5, 12, 17, 0.58) 100%)",
         }}

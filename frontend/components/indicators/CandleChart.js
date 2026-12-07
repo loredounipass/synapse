@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo } from "react"
+import React, { useEffect, useMemo, useRef } from "react"
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -24,6 +24,8 @@ export default function CandleChart({
   title = "LIVE MARKET PRICE ACTION",
   markers = [],
   height = 380,
+  initialFocus = "latest",
+  focusRequest = null,
 }) {
   const hasData = data.length > 0
 
@@ -45,21 +47,69 @@ export default function CandleChart({
       const isLast = i === data.length - 1
       return {
         ...d,
+        _xKey: `c_${i}`,
         timeLabel: isLast ? `${d.time} (NOW)` : d.time,
       }
     })
   }, [data])
 
+  const hasEmaSeries = useMemo(
+    () =>
+      data.some(
+        (d) =>
+          Number.isFinite(d.ema50) ||
+          Number.isFinite(d.ema100) ||
+          Number.isFinite(d.ema200)
+      ),
+    [data]
+  )
+
   // Ventana visible con espacio a la derecha y pan más allá del último precio.
   const total = chartDataWithEma.length
+  const isBacktestView = initialFocus === "trades" || markers.length > 0
   const win = useChartWindow(total, {
-    defaultCount: 60,
+    defaultCount: isBacktestView ? Math.min(120, Math.max(60, total || 60)) : 60,
     minCount: 10,
-    rightMargin: 12,
+    rightMargin: isBacktestView ? 4 : 12,
     allowRightPan: true,
   })
+
+  const autoFocusedKeyRef = useRef(null)
+  const lastFocusNonceRef = useRef(null)
+  useEffect(() => {
+    if (!total) return
+    if (focusRequest && focusRequest.nonce && focusRequest.nonce !== lastFocusNonceRef.current) {
+      lastFocusNonceRef.current = focusRequest.nonce
+      if (focusRequest.fitAll) {
+        win.fitAll()
+      } else if (Number.isFinite(focusRequest.start) && Number.isFinite(focusRequest.end)) {
+        win.focusRange(focusRequest.start, focusRequest.end)
+      }
+      return
+    }
+    if (initialFocus === "trades" && markers.length > 0) {
+      const markerKey = `${total}:${markers.length}:${markers[0]?.key}:${markers[markers.length - 1]?.key}`
+      if (autoFocusedKeyRef.current === markerKey) return
+      autoFocusedKeyRef.current = markerKey
+      const indices = markers.map((m) => m.candleIndex).filter((idx) => Number.isFinite(idx))
+      if (!indices.length) return
+      const minIdx = Math.min(...indices)
+      const maxIdx = Math.max(...indices)
+      const defaultStart = Math.max(0, total - 60)
+      const hasVisibleInDefault = indices.some((idx) => idx >= defaultStart && idx < total)
+      if (!hasVisibleInDefault) {
+        if (maxIdx - minIdx <= 200) {
+          win.focusRange(Math.max(0, minIdx - 8), Math.min(total, maxIdx + 12))
+        } else {
+          win.focusRange(Math.max(0, maxIdx - 90), Math.min(total, maxIdx + 12))
+        }
+      }
+    }
+  }, [total, markers, initialFocus, focusRequest])
+
   const visibleData = Array.from({ length: win.effCount }, (_, index) => (
     chartDataWithEma[win.start + index] || {
+      _xKey: `ph_${index}`,
       timeLabel: "",
       open: null,
       high: null,
@@ -73,6 +123,13 @@ export default function CandleChart({
       isPlaceholder: true,
     }
   ))
+  const labelByXKey = useMemo(() => {
+    const map = {}
+    visibleData.forEach((item) => {
+      if (item?._xKey) map[item._xKey] = item.timeLabel || ""
+    })
+    return map
+  }, [visibleData])
   const visibleRealEnd = Math.min(win.effEnd, total)
   const visibleRealCount = Math.max(0, visibleRealEnd - win.start)
   const visibleRange = visibleRealCount > 0 ? `${win.start + 1}–${visibleRealEnd}` : "0–0"
@@ -107,7 +164,11 @@ export default function CandleChart({
   // las velas a una linea plana con eje Y negativo. Ahora el minimo de padding
   // es 0.1% del precio, que escala con la magnitud (BTC/ETH no cambian; SHIB y
   // otros micro-caps dejan de aplastarse porque el piso ya no es absoluto).
-  const pad = Math.max((maxVal - minVal) * 0.08, Math.abs(maxVal) * 0.001, 1e-12)
+  const pad = Math.max(
+    (maxVal - minVal) * (markers.length > 0 ? 0.14 : 0.08),
+    Math.abs(maxVal) * 0.001,
+    1e-12
+  )
   // Un precio jamas es negativo: recorta el borde inferior en 0 cuando el
   // padding empujaria el minimo por debajo de cero (solo afecta a velas muy
   // planas cerca de 0; no cambia BTC/ETH cuyo minimo ya es positivo con holgura).
@@ -205,27 +266,47 @@ export default function CandleChart({
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return <g />
     const isEntry = marker.kind === "entry"
     const color = isEntry ? "#00f5c4" : "#ff3b69"
-    const direction = isEntry ? 1 : -1
     const label = isEntry ? "B" : "S"
     const returnLabel = marker.returnPct !== null && !isEntry
       ? ` | ${marker.returnPct >= 0 ? "+" : ""}${marker.returnPct.toFixed(2)}%`
       : ""
     return (
-      <g transform={`translate(${cx} ${cy})`} pointerEvents="none">
+      <g transform={`translate(${cx} ${cy})`} pointerEvents="none" data-testid={`trade-marker-${marker.key}`}>
         <title>{`${label === "B" ? "Entry" : "Exit"} ${marker.direction}: ${fmt(marker.price)}${returnLabel}`}</title>
+        {/* Punto exacto sobre el precio real de compra/venta */}
+        <circle
+          cx={0}
+          cy={0}
+          r={3.8}
+          fill={color}
+          stroke="#050b0f"
+          strokeWidth={1.5}
+        />
+        {/* Flecha direccional: Entrada (B) apunta arriba desde abajo; Salida (S) apunta abajo desde arriba */}
         <path
-          d={isEntry ? "M 0 -13 L 6 -3 L -6 -3 Z" : "M 0 13 L 6 3 L -6 3 Z"}
+          d={isEntry ? "M 0 5 L 5 13 L -5 13 Z" : "M 0 -5 L 5 -13 L -5 -13 Z"}
           fill={color}
           stroke="#050b0f"
           strokeWidth={1}
         />
+        <rect
+          x={-8}
+          y={isEntry ? 14 : -26}
+          width={16}
+          height={12}
+          rx={3}
+          fill="#050b0f"
+          fillOpacity={0.92}
+          stroke={color}
+          strokeWidth={0.9}
+        />
         <text
-          x={8 * direction}
-          y={isEntry ? -7 : 10}
+          x={0}
+          y={isEntry ? 23 : -17}
           fill={color}
-          fontSize={9}
+          fontSize={8.5}
           fontWeight={700}
-          textAnchor={isEntry ? "start" : "end"}
+          textAnchor="middle"
         >
           {label}
         </text>
@@ -242,34 +323,34 @@ export default function CandleChart({
   }
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0">
       {/* Chart Top Sub-header matching the reference design */}
-      <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-4 pb-3 mb-2 border-b border-[#142335] text-xs font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-3 pb-3 mb-2 border-b border-[#142335] text-xs font-mono min-w-0">
         {/* Left: LIVE MARKET PRICE ACTION + OHLC */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-          <div className="flex items-center gap-2 text-[#00f5c4] font-bold text-xs tracking-wider">
-            <div className="w-6 h-6 rounded-md bg-[#00f5c4]/10 border border-[#00f5c4]/30 flex items-center justify-center text-[#00f5c4] shadow-[0_0_8px_rgba(0,245,196,0.25)]">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 text-[#00f5c4] font-bold text-xs tracking-wider min-w-0">
+            <div className="w-6 h-6 rounded-md bg-[#00f5c4]/10 border border-[#00f5c4]/30 flex items-center justify-center text-[#00f5c4] shadow-[0_0_8px_rgba(0,245,196,0.25)] flex-shrink-0">
               <CandlestickChart className="w-3.5 h-3.5" />
             </div>
-            <span className="text-white">{title}</span>
+            <span className="text-white truncate">{title}</span>
           </div>
 
           {/* OHLC Badges en blanco y cyan */}
-          {latestCandle.open && (
-            <div className="flex items-center gap-2 text-[11px] bg-[#09111b] px-2.5 py-0.5 rounded-md border border-[#16283d]">
-              <span className="text-slate-300">
+          {latestCandle.open != null && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[11px] bg-[#09111b] px-2 sm:px-2.5 py-0.5 rounded-md border border-[#16283d] max-w-full">
+              <span className="text-slate-300 whitespace-nowrap">
                 O: <span className="text-white font-medium">{fmt(latestCandle.open)}</span>
               </span>
-              <span className="text-slate-600">|</span>
-              <span className="text-slate-300">
+              <span className="text-slate-600 hidden min-[420px]:inline">|</span>
+              <span className="text-slate-300 whitespace-nowrap">
                 H: <span className="text-white font-medium">{fmt(latestCandle.high)}</span>
               </span>
-              <span className="text-slate-600">|</span>
-              <span className="text-slate-300">
+              <span className="text-slate-600 hidden min-[420px]:inline">|</span>
+              <span className="text-slate-300 whitespace-nowrap">
                 L: <span className="text-white font-medium">{fmt(latestCandle.low)}</span>
               </span>
-              <span className="text-slate-600">|</span>
-              <span className="text-slate-300">
+              <span className="text-slate-600 hidden min-[420px]:inline">|</span>
+              <span className="text-slate-300 whitespace-nowrap">
                 C:{" "}
                 <span
                   className={`font-bold ${isLatestBullish ? "text-[#00f5c4]" : "text-[#ff3b69]"
@@ -283,42 +364,46 @@ export default function CandleChart({
         </div>
 
         {/* Right stats: Candles + EMA + Controles de navegación */}
-        <div className="flex items-center gap-2 text-[11px]">
-          <span className="px-2 py-0.5 rounded bg-[#09111b] border border-[#16283d] text-white font-medium uppercase hidden sm:inline">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] min-w-0 max-w-full">
+          <span className="px-2 py-0.5 rounded bg-[#09111b] border border-[#16283d] text-white font-medium uppercase hidden sm:inline whitespace-nowrap">
             CANDLES {timeframe}
           </span>
 
-          {/* Live EMA values badge row (Desktop) */}
-          <div className="hidden lg:flex items-center gap-2 px-2 py-0.5 rounded bg-[#09111b] border border-[#16283d] font-mono text-[10px]">
-            <span className="flex items-center gap-1 text-[#f59e0b]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" />
-              <span>EMA 50:</span>
-              <span className="text-white font-medium">
-                {latestCandle.ema50 ? `$${fmt(latestCandle.ema50)}` : "—"}
+          {/* Live EMA values badge row solo cuando hay espacio real en el contenedor */}
+          {hasEmaSeries && win.width >= 780 && (
+            <div className="flex items-center gap-2 px-2 py-0.5 rounded bg-[#09111b] border border-[#16283d] font-mono text-[10px] whitespace-nowrap">
+              <span className="flex items-center gap-1 text-[#f59e0b] whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" />
+                <span>EMA 50:</span>
+                <span className="text-white font-medium">
+                  {latestCandle.ema50 ? `$${fmt(latestCandle.ema50)}` : "—"}
+                </span>
               </span>
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="flex items-center gap-1 text-[#38bdf8]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8]" />
-              <span>EMA 100:</span>
-              <span className="text-white font-medium">
-                {latestCandle.ema100 ? `$${fmt(latestCandle.ema100)}` : "—"}
+              <span className="text-slate-600">|</span>
+              <span className="flex items-center gap-1 text-[#38bdf8] whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8]" />
+                <span>EMA 100:</span>
+                <span className="text-white font-medium">
+                  {latestCandle.ema100 ? `$${fmt(latestCandle.ema100)}` : "—"}
+                </span>
               </span>
-            </span>
-            <span className="text-slate-600">|</span>
-            <span className="flex items-center gap-1 text-[#a855f7]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#a855f7]" />
-              <span>EMA 200:</span>
-              <span className="text-white font-medium">
-                {latestCandle.ema200 ? `$${fmt(latestCandle.ema200)}` : "—"}
+              <span className="text-slate-600">|</span>
+              <span className="flex items-center gap-1 text-[#a855f7] whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#a855f7]" />
+                <span>EMA 200:</span>
+                <span className="text-white font-medium">
+                  {latestCandle.ema200 ? `$${fmt(latestCandle.ema200)}` : "—"}
+                </span>
               </span>
-            </span>
-          </div>
+            </div>
+          )}
 
-          {/* Compact badge for mobile/tablet */}
-          <span className="px-2 py-0.5 rounded bg-[#00f5c4]/10 border border-[#00f5c4]/30 text-[#00f5c4] font-semibold text-[10px] inline lg:hidden">
-            EMA 50/100/200
-          </span>
+          {/* Compact badge para contenedores estrechos */}
+          {hasEmaSeries && win.width < 780 && (
+            <span className="px-2 py-0.5 rounded bg-[#00f5c4]/10 border border-[#00f5c4]/30 text-[#00f5c4] font-semibold text-[10px] whitespace-nowrap">
+              EMA 50/100/200
+            </span>
+          )}
 
           {/* Controles de navegación del gráfico (llevar hasta atrás / zoom / live) */}
           <ChartNavControls
@@ -338,14 +423,19 @@ export default function CandleChart({
       {/* Main Chart Canvas: arrastrar = pan, rueda = zoom */}
       <div
         ref={win.containerRef}
-        className="h-[380px] w-full relative select-none cursor-grab active:cursor-grabbing"
+        className="h-[380px] w-full min-w-0 relative select-none cursor-grab active:cursor-grabbing overflow-hidden"
         style={{ touchAction: "pan-y", height }}
         {...win.pointerHandlers}
       >
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart
             data={visibleData}
-            margin={{ top: 12, right: chartRightMargin, left: 0, bottom: 5 }}
+            margin={{
+              top: markers.length > 0 ? 28 : 12,
+              right: chartRightMargin,
+              left: 0,
+              bottom: markers.length > 0 ? 22 : 5,
+            }}
           >
             <defs>
               <filter id="neonGlowCyan" x="-20%" y="-20%" width="140%" height="140%">
@@ -364,7 +454,8 @@ export default function CandleChart({
             />
 
             <XAxis
-              dataKey="timeLabel"
+              dataKey="_xKey"
+              tickFormatter={(key) => labelByXKey[key] ?? ""}
               tick={{ fill: "#94a3b8", fontSize: 10 }}
               minTickGap={45}
               axisLine={{ stroke: "#142335" }}
@@ -394,9 +485,9 @@ export default function CandleChart({
                 strokeOpacity={0.8}
                 label={{
                   value: `$${fmt(currentPrice)}`,
-                  position: "right",
+                  position: "insideTopRight",
                   fill: "#00f5c4",
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 700,
                   fontFamily: "ui-monospace, monospace",
                 }}
@@ -412,14 +503,14 @@ export default function CandleChart({
               shape={CandleShape}
             />
 
-            {/* Entradas y salidas reales del backtest, alineadas por timestamp. */}
+            {/* Entradas y salidas reales del backtest, alineadas por clave única de vela. */}
             {visibleMarkers.map((marker) => {
               const candle = chartDataWithEma[marker.candleIndex]
               if (!candle) return null
               return (
                 <ReferenceDot
                   key={marker.key}
-                  x={candle.timeLabel}
+                  x={candle._xKey}
                   y={marker.price}
                   ifOverflow="visible"
                   isFront={true}
@@ -466,17 +557,25 @@ export default function CandleChart({
       </div>
 
       {/* Hint de navegación + rango visible con texto en blanco */}
-      <div className="flex items-center justify-between pt-2 text-[10px] font-mono text-slate-400">
-        <span className="flex items-center gap-1.5 text-slate-300">
-          <Activity className="w-3 h-3 text-[#00f5c4]" />
-          <span>DRAG: DESPLAZAR · RUEDA: ZOOM · &lt;&lt; LLEVAR HASTA ATRÁS</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-[10px] font-mono text-slate-400 min-w-0">
+        <span className="flex items-center gap-1.5 text-slate-300 min-w-0">
+          <Activity className="w-3 h-3 text-[#00f5c4] flex-shrink-0" />
+          <span className="hidden sm:inline">DRAG: DESPLAZAR · RUEDA: ZOOM · &lt;&lt; LLEVAR HASTA ATRÁS</span>
+          <span className="sm:hidden">ARRASTRAR · ZOOM</span>
         </span>
-        <span className="text-white font-medium">
-          {visibleRange} de {total} velas
-          {!isLive && win.effEnd <= total && (
-            <span className="text-amber-400 ml-2 font-bold tracking-wider">· HISTORIAL</span>
+        <div className="flex items-center gap-2.5 text-white font-medium ml-auto">
+          {markers.length > 0 && (
+            <span className="text-cyan-300">
+              {visibleMarkers.length}/{markers.length} órdenes visibles
+            </span>
           )}
-        </span>
+          <span>
+            {visibleRange} de {total} velas
+            {!isLive && win.effEnd <= total && (
+              <span className="text-amber-400 ml-2 font-bold tracking-wider">· HISTORIAL</span>
+            )}
+          </span>
+        </div>
       </div>
     </div>
   )

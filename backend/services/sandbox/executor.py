@@ -29,6 +29,127 @@ MAX_CHART_TRADES = 400
 
 
 _CHART_COMPACTION_HELPER = r'''
+import math as _sb_math
+import numbers as _sb_numbers
+
+
+def _sb_to_json_safe(value, replace_nonfinite=True):
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if _sb_math.isfinite(value):
+            return value
+        return None if replace_nonfinite else value
+    type_name = type(value).__name__
+    if type_name in ("bool_", "bool8"):
+        return bool(value)
+    if type_name in ("NAType", "NaTType"):
+        return None
+    if isinstance(value, _sb_numbers.Integral):
+        return int(value)
+    if isinstance(value, _sb_numbers.Real):
+        fval = float(value)
+        if _sb_math.isfinite(fval):
+            return fval
+        return None if replace_nonfinite else fval
+    if isinstance(value, dict):
+        return {
+            (str(int(k)) if isinstance(k, _sb_numbers.Integral) and not isinstance(k, bool) else str(k)):
+            _sb_to_json_safe(v, replace_nonfinite=replace_nonfinite)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sb_to_json_safe(v, replace_nonfinite=replace_nonfinite) for v in value]
+    if type_name == "datetime64":
+        if "NaT" in str(value):
+            return None
+        try:
+            return int(value.astype("datetime64[s]").astype("int64"))
+        except Exception:
+            return str(value)
+    if hasattr(value, "timestamp") and callable(value.timestamp):
+        try:
+            return _sb_to_json_safe(value.timestamp(), replace_nonfinite=replace_nonfinite)
+        except Exception:
+            return None
+    if hasattr(value, "isoformat") and callable(value.isoformat):
+        try:
+            return value.isoformat()
+        except Exception:
+            return str(value)
+    if hasattr(value, "item") and callable(value.item) and getattr(value, "ndim", 1) == 0:
+        try:
+            return _sb_to_json_safe(value.item(), replace_nonfinite=replace_nonfinite)
+        except Exception:
+            pass
+    if hasattr(value, "tolist") and callable(value.tolist):
+        try:
+            return _sb_to_json_safe(value.tolist(), replace_nonfinite=replace_nonfinite)
+        except Exception:
+            pass
+    return value
+
+
+def _sb_json_default(value):
+    converted = _sb_to_json_safe(value, replace_nonfinite=True)
+    if converted is not value:
+        return converted
+    raise TypeError(f"Object of type {value.__class__.__name__} is not JSON serializable")
+
+
+def _sb_as_list(seq):
+    if isinstance(seq, list):
+        return seq
+    if isinstance(seq, tuple):
+        return list(seq)
+    if hasattr(seq, "tolist") and callable(seq.tolist) and not isinstance(seq, (str, bytes)):
+        try:
+            converted = seq.tolist()
+            if isinstance(converted, list):
+                return converted
+        except Exception:
+            pass
+    return None
+
+
+def _sb_as_nonneg_int(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, _sb_numbers.Integral):
+        iv = int(value)
+        return iv if iv >= 0 else None
+    if isinstance(value, _sb_numbers.Real):
+        fval = float(value)
+        if _sb_math.isfinite(fval) and fval >= 0 and fval.is_integer():
+            return int(fval)
+    return None
+
+
+if not getattr(json, "_synapse_safe_dumps_patched", False):
+    _orig_json_dumps = json.dumps
+
+    def _sandbox_json_dumps(obj, *args, **kwargs):
+        if "default" in kwargs or "cls" in kwargs:
+            return _orig_json_dumps(obj, *args, **kwargs)
+        try:
+            return _orig_json_dumps(obj, *args, default=_sb_json_default, **kwargs)
+        except TypeError as exc:
+            if "keys must be" in str(exc):
+                cleaned = _sb_to_json_safe(obj, replace_nonfinite=kwargs.get("allow_nan") is False)
+                return _orig_json_dumps(cleaned, *args, default=_sb_json_default, **kwargs)
+            raise
+        except ValueError:
+            if kwargs.get("allow_nan") is False:
+                cleaned = _sb_to_json_safe(obj, replace_nonfinite=True)
+                return _orig_json_dumps(cleaned, *args, default=_sb_json_default, **kwargs)
+            raise
+
+    json.dumps = _sandbox_json_dumps
+    json._synapse_safe_dumps_patched = True
+
+
 def _chart_sample_indices(length, limit):
     if length <= limit:
         return list(range(length))
@@ -40,45 +161,50 @@ def _chart_sample_indices(length, limit):
 def compact_chart_payload(payload, max_points=1200, max_trades=400):
     """Compacta series largas antes de serializarlas sin inventar datos."""
     if not isinstance(payload, dict):
-        return payload
+        return _sb_to_json_safe(payload, replace_nonfinite=True)
     max_points = max(2, int(max_points))
     max_trades = max(1, int(max_trades))
     compact = dict(payload)
     series_names = ("timestamps", "equity", "benchmark", "drawdown")
-    series_lengths = {
-        name: len(payload[name])
-        for name in series_names
-        if isinstance(payload.get(name), list)
-    }
-    series_count = max(series_lengths.values(), default=0)
+    normalized_series = {}
+    for name in series_names:
+        seq = _sb_as_list(payload.get(name))
+        if seq is not None:
+            normalized_series[name] = seq
+    series_count = max((len(seq) for seq in normalized_series.values()), default=0)
     if series_count:
         indices = _chart_sample_indices(series_count, max_points)
-        for name in series_names:
-            values = payload.get(name)
-            if isinstance(values, list) and len(values) == series_count:
+        for name, values in normalized_series.items():
+            if len(values) == series_count:
                 compact[name] = [values[i] for i in indices]
+            else:
+                compact[name] = values
 
     candles = payload.get("candles")
-    candle_times = candles.get("timestamp") if isinstance(candles, dict) else None
-    if not isinstance(candle_times, list):
-        candle_times = candles.get("times") if isinstance(candles, dict) else None
+    candle_times = None
     if isinstance(candles, dict):
+        candle_times = _sb_as_list(candles.get("timestamp"))
+        if candle_times is None:
+            candle_times = _sb_as_list(candles.get("times"))
         compact_candles = dict(candles)
-        close_values = candles.get("close")
-        candle_count = len(close_values) if isinstance(close_values, list) else 0
+        close_values = _sb_as_list(candles.get("close"))
+        if close_values is None:
+            close_values = _sb_as_list(candles.get("closes"))
+        candle_count = len(close_values) if close_values is not None else 0
         if candle_count:
             candle_indices = _chart_sample_indices(candle_count, max_points)
-            for name, values in candles.items():
-                if isinstance(values, list) and len(values) == candle_count:
+            for name, raw_values in candles.items():
+                values = _sb_as_list(raw_values)
+                if values is not None and len(values) == candle_count:
                     compact_candles[name] = [values[i] for i in candle_indices]
+                elif values is not None:
+                    compact_candles[name] = values
         compact["candles"] = compact_candles
 
     trades = payload.get("trades")
     if isinstance(trades, list) and trades:
-        timestamps = payload.get("timestamps")
-        if not isinstance(timestamps, list):
-            timestamps = []
-        if not isinstance(candle_times, list):
+        timestamps = normalized_series.get("timestamps") or []
+        if candle_times is None:
             candle_times = []
         trade_indices = _chart_sample_indices(len(trades), max_trades)
         compact_trades = []
@@ -88,14 +214,18 @@ def compact_chart_payload(payload, max_points=1200, max_trades=400):
                 compact_trades.append(trade)
                 continue
             normalized = dict(trade)
+            if normalized.get("entry_timestamp") is None and normalized.get("entry_time") is not None:
+                normalized["entry_timestamp"] = normalized.get("entry_time")
+            if normalized.get("exit_timestamp") is None and normalized.get("exit_time") is not None:
+                normalized["exit_timestamp"] = normalized.get("exit_time")
             for index_field, timestamp_field in (
                 ("entry_index", "entry_timestamp"),
                 ("exit_index", "exit_timestamp"),
             ):
-                if normalized.get(timestamp_field) is not None:
-                    continue
-                idx = normalized.get(index_field)
-                if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0:
+                idx = _sb_as_nonneg_int(normalized.get(index_field))
+                if idx is not None:
+                    normalized[index_field] = idx
+                if normalized.get(timestamp_field) is not None or idx is None:
                     continue
                 if idx < len(candle_times):
                     normalized[timestamp_field] = candle_times[idx]
@@ -105,7 +235,7 @@ def compact_chart_payload(payload, max_points=1200, max_trades=400):
                     normalized[timestamp_field] = idx
             compact_trades.append(normalized)
         compact["trades"] = compact_trades
-    return compact
+    return _sb_to_json_safe(compact, replace_nonfinite=True)
 '''
 
 
@@ -249,9 +379,12 @@ def _normalize_backtest_charts(payload: Any) -> Optional[Dict[str, Any]]:
             value = trade.get(field)
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 normalized[field] = value
-        for field in ("entry_timestamp", "exit_timestamp"):
-            if trade.get(field) is not None:
-                normalized[field] = trade[field]
+            elif isinstance(value, float) and math.isfinite(value) and value >= 0 and value.is_integer():
+                normalized[field] = int(value)
+        for field, alt_field in (("entry_timestamp", "entry_time"), ("exit_timestamp", "exit_time")):
+            raw_ts = trade.get(field) if trade.get(field) is not None else trade.get(alt_field)
+            if raw_ts is not None:
+                normalized[field] = raw_ts
         for index_field, timestamp_field in (("entry_index", "entry_timestamp"), ("exit_index", "exit_timestamp")):
             idx = normalized.get(index_field)
             if idx is None or timestamp_field in normalized:
@@ -489,6 +622,12 @@ if not _hist.get("close"):
 df = None
 if %r:
     try:
+        import warnings as _warnings
+        _warnings.filterwarnings(
+            "ignore",
+            message=r".*Downcasting object dtype arrays on [.]fillna, [.]ffill, [.]bfill.*",
+            category=FutureWarning,
+        )
         import pandas as pd
         df = pd.DataFrame(_hist)
     except ImportError:

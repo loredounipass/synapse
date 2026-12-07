@@ -1,15 +1,16 @@
 // Construcción de series OHLC/volumen a partir de `datos.history`.
 // Se extrae de IndicatorGrid para que el orquestador solo mapee y renderice.
 
-// Prepara velas (hasta 500 para navegación profunda) y barras de volumen
-// alineadas con el mismo eje temporal.
-export function buildCandleAndVolumeSeries(datos) {
+// Prepara velas (hasta 500 por defecto en vivo, o todas las compactadas en backtest)
+// y barras de volumen alineadas con el mismo eje temporal.
+export function buildCandleAndVolumeSeries(datos, { maxCandles = 500 } = {}) {
   const candleData = []
   const volumeChartData = []
 
   if (datos.history && Array.isArray(datos.history.opens)) {
     const len = datos.history.closes.length
-    const startIdx = Math.max(0, len - 500)
+    const limit = Number.isFinite(maxCandles) && maxCandles > 0 ? maxCandles : 500
+    const startIdx = Math.max(0, len - limit)
 
     for (let i = startIdx; i < len; i++) {
       const o = Number(datos.history.opens[i])
@@ -99,6 +100,8 @@ export function buildBacktestChartSeries(charts = {}) {
   const equityData = Array.from({ length: pointCount }, (_, index) => {
     const timestamp = timestamps[index] ?? index
     return {
+      xKey: String(index),
+      index,
       timestamp,
       time: formatBacktestTimestamp(timestamp, index),
       equity: finiteOrNull(equity[index]),
@@ -137,7 +140,9 @@ export function buildBacktestChartSeries(charts = {}) {
       ema200: validCandles.map((candle) => candle.ema200),
     },
   }
-  const built = validCandles.length ? buildCandleAndVolumeSeries(candleInput) : { candleData: [], volumeChartData: [] }
+  const built = validCandles.length
+    ? buildCandleAndVolumeSeries(candleInput, { maxCandles: validCandles.length })
+    : { candleData: [], volumeChartData: [] }
   const hiddenCandleCount = validCandles.length - built.candleData.length
   const candleData = built.candleData.map((candle, index) => {
     const source = validCandles[hiddenCandleCount + index]
@@ -152,9 +157,19 @@ export function buildBacktestChartSeries(charts = {}) {
     time: candleData[index]?.time || volume.time,
   }))
 
-  const nearestCandleIndex = (timestamp) => {
+  const nearestCandleIndex = (timestamp, fallbackIndex = null) => {
     const target = timestampMillis(timestamp)
-    if (target === null || candleData.length === 0) return null
+    if (target === null || candleData.length === 0) {
+      if (
+        typeof fallbackIndex === "number" &&
+        Number.isInteger(fallbackIndex) &&
+        fallbackIndex >= 0 &&
+        fallbackIndex < candleData.length
+      ) {
+        return fallbackIndex
+      }
+      return null
+    }
     let nearest = 0
     let distance = Infinity
     candleData.forEach((candle, index) => {
@@ -166,26 +181,68 @@ export function buildBacktestChartSeries(charts = {}) {
         distance = nextDistance
       }
     })
+    if (distance === Infinity) {
+      if (
+        typeof fallbackIndex === "number" &&
+        Number.isInteger(fallbackIndex) &&
+        fallbackIndex >= 0 &&
+        fallbackIndex < candleData.length
+      ) {
+        return fallbackIndex
+      }
+      return null
+    }
     return nearest
   }
 
   const markers = []
+  const tradesList = []
   const trades = Array.isArray(charts?.trades) ? charts.trades : []
   trades.forEach((trade, tradeIndex) => {
-    ;[
-      { kind: "entry", timestamp: trade.entry_timestamp, price: finiteOrNull(trade.entry_price) },
-      { kind: "exit", timestamp: trade.exit_timestamp, price: finiteOrNull(trade.exit_price) },
-    ].forEach((marker) => {
-      const candleIndex = nearestCandleIndex(marker.timestamp)
-      if (candleIndex === null || marker.price === null) return
+    const entryPrice = finiteOrNull(trade.entry_price)
+    const exitPrice = finiteOrNull(trade.exit_price)
+    const returnPct = finiteOrNull(trade.return_pct)
+    const direction = trade.direction || "LONG"
+    const entryIdx = nearestCandleIndex(trade.entry_timestamp, trade.entry_index)
+    const exitIdx = nearestCandleIndex(trade.exit_timestamp, trade.exit_index)
+
+    if (entryIdx !== null && entryPrice !== null) {
       markers.push({
-        ...marker,
-        candleIndex,
-        direction: trade.direction || "LONG",
-        returnPct: finiteOrNull(trade.return_pct),
-        key: `${tradeIndex}-${marker.kind}`,
+        kind: "entry",
+        timestamp: trade.entry_timestamp ?? candleData[entryIdx]?.timestamp,
+        price: entryPrice,
+        candleIndex: entryIdx,
+        tradeIndex,
+        direction,
+        returnPct,
+        key: `${tradeIndex}-entry`,
       })
-    })
+    }
+    if (exitIdx !== null && exitPrice !== null) {
+      markers.push({
+        kind: "exit",
+        timestamp: trade.exit_timestamp ?? candleData[exitIdx]?.timestamp,
+        price: exitPrice,
+        candleIndex: exitIdx,
+        tradeIndex,
+        direction,
+        returnPct,
+        key: `${tradeIndex}-exit`,
+      })
+    }
+    if ((entryIdx !== null && entryPrice !== null) || (exitIdx !== null && exitPrice !== null)) {
+      tradesList.push({
+        index: tradeIndex,
+        direction,
+        entryCandleIndex: entryIdx,
+        exitCandleIndex: exitIdx,
+        entryTime: entryIdx !== null ? candleData[entryIdx]?.time : null,
+        exitTime: exitIdx !== null ? candleData[exitIdx]?.time : null,
+        entryPrice,
+        exitPrice,
+        returnPct,
+      })
+    }
   })
 
   return {
@@ -193,6 +250,7 @@ export function buildBacktestChartSeries(charts = {}) {
     candleData,
     volumeChartData,
     markers,
+    tradesList,
     initialCapital: finiteOrNull(charts?.initial_capital),
     currency: charts?.currency || "",
   }

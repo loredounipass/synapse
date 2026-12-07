@@ -107,6 +107,22 @@ export default function useChartWindow(total, {
   const goLive = () => setEnd(null)
   // Ir al punto mas antiguo del historial (inicio absoluto)
   const goStart = () => setEnd(effCount)
+  // Enfocar una ventana arbitraria [rangeStart, rangeEnd) manteniendo los limites validos
+  const focusRange = (rangeStart, rangeEnd) => {
+    if (total === 0) return
+    const safeStart = clamp(Math.floor(rangeStart), 0, Math.max(0, total - 1))
+    const safeEnd = clamp(Math.ceil(rangeEnd), safeStart + 1, total)
+    const nextCount = clamp(safeEnd - safeStart, minCount, total)
+    const nextEnd = clamp(safeStart + nextCount, nextCount, maxEnd)
+    setCount(nextCount)
+    setEnd(nextEnd === liveEnd ? null : nextEnd)
+  }
+  // Mostrar todo el historial disponible en una sola vista
+  const fitAll = () => {
+    if (total === 0) return
+    setCount(total)
+    setEnd(total)
+  }
 
   return {
     containerRef,
@@ -120,6 +136,8 @@ export default function useChartWindow(total, {
     panBy,
     goLive,
     goStart,
+    focusRange,
+    fitAll,
     pointerHandlers: {
       onPointerDown,
       onPointerMove,

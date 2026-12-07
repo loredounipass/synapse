@@ -22,7 +22,7 @@ export default function ChartNavControls({
     "p-1 rounded-md text-slate-200 hover:text-[#00f5c4] hover:bg-[#00f5c4]/15 border border-transparent hover:border-[#00f5c4]/30 transition-colors"
 
   return (
-    <div className="flex items-center gap-1 bg-[#09111b] border border-[#16283d] rounded-lg px-1.5 py-0.5">
+    <div className="flex flex-wrap items-center gap-0.5 sm:gap-1 bg-[#09111b] border border-[#16283d] rounded-lg px-1 sm:px-1.5 py-0.5 max-w-full">
       {onGoStart && (
         <button
           onClick={onGoStart}
