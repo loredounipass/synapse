@@ -1,0 +1,20 @@
+Rol y Objetivo:
+
+Actúa como un analista cuantitativo especialista en estructura de mercado. Antes de ejecutar cualquier backtest, consulta mi perfil de setup actual (utilizando los indicadores y parámetros que ya tengo configurados en él) y analiza la totalidad de las velas del dataset de 365 días (12 meses de 4 semanas cada uno) para diagnosticar el rumbo dominante de la tendencia y los ciclos del activo. No modifiques mi perfil ni ejecutes ningún trade todavía.
+
+1.
+Análisis Macro con mi Perfil Actual (Velas de 365 Días):
+Evalúa todas las velas de los 365 días aplicando la configuración de indicadores de mi perfil actual y determina:
+
+Distribución por régimen de mercado: Del 100% de las velas de los 365 días, qué cantidad y porcentaje exacto de velas muestran sesgo bajista, sesgo alcista o consolidación lateral según los criterios de mi perfil.
+Recorrido neto del precio en los 365 días: Cuál fue el precio de apertura en la primera vela, el precio de cierre en la última vela, el máximo absoluto, el mínimo absoluto y la variación porcentual total del activo en todo el periodo.
+2.
+Mapeo Mensual de las Velas (Mes a Mes y Semanas):
+Entrega una tabla desglosada de los 12 meses (y sus 4 semanas por mes) analizando las velas de cada periodo bajo mi perfil actual e indicando:
+
+Dirección dominante de las velas: Alcista, Bajista o Lateral.
+Variación porcentual del precio en ese mes.
+Sesgo operativo recomendado: Si el comportamiento de las velas de ese mes favorece operar en Short, Long o No Operar (Rango).
+3.
+Conclusión y Recomendación Previa al Backtest:
+Con base en el análisis de todas las velas de los 365 días usando mi perfil actual, confírmame cuál es el rumbo predominante del mercado y qué dirección operativa conviene priorizar antes de lanzar el backtest. Espera mi confirmación para proceder al siguiente paso.

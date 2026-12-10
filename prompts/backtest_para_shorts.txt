@@ -1,0 +1,294 @@
+PROMT
+
+Rol y Objetivo:
+Actúa como un analista cuantitativo y ejecutor de backtesting. Tu objetivo principal, antes de ejecutar cualquier operación, es configurar los parámetros y valores de mi perfil de setup exactamente como te lo pido a continuación. Una vez configurado, deberás analizar un dataset de 365 días (equivalente a 12 meses de 4 semanas cada uno) y ejecutar un backtest completo en Sandbox, operando todos los meses exclusivamente en Short (Short-Only). Deberás abrir las operaciones válidas en corto (apuntando al rango óptimo validado de ~30 a 50 señales anuales), ejecutando un trade cada vez que exista una confluencia real calculada estrictamente por mi setup bajista calibrado y libre de Look-Ahead Bias.
+
+1. Configuración Obligatoria del Perfil e Indicadores (Paso Previo):
+Antes de iniciar el backtest, revisa el dataset completo, consulta el perfil de mi setup actual y configura sus parámetros y valores manteniendo los indicadores activos existentes, además de activar las EMAs (EMA50, EMA100, EMA200), Volumen y Order Flow. Ajusta las Confirmaciones Activas Mínimas dentro del perfil exigiendo un mínimo de 6 confirmaciones activas para operaciones en Short entre las siguientes 8 condiciones:
+• Tendencia Macro y Separación de Medias (Obligatoria): Precio por debajo de la EMA200 (close < EMA200), medias alineadas a la baja (EMA50 < EMA100 < EMA200) y con separación mínima del 0.5% entre ellas ((EMA200 - EMA50) / EMA200 >= 0.005) para evitar rangos laterales.
+• RSI: = 40 (a favor de short).
+• MACD: < 0 (línea y señal negativas).
+• ADX: > 24.
+• Order Block: Estricto, con presión vendedora activa (impulse_atr > 2.0, máximo 2 retesteos previos y proximidad = 1.0%, sin mirar velas futuras).
+• Squeeze: Negativo y en descenso (momentum bajista creciente).
+• Volumen (volume_candle): Activo cuando el volumen base de la vela sea superior en un 20% al promedio de 20 períodos (volume > 1.2 * volume_ma20).
+• Order Flow (order_flow): Activo cuando exista presión vendedora con delta negativo inferior al -10% en la vela del trigger ((buy_vol - sell_vol) / total_vol < -10%).
+
+2. Reglas de Entrada y Control de Frecuencia (Gatillos Exclusivos en Short):
+Ejecuta entradas en Short en la apertura de la vela siguiente siempre que se cumpla la Tendencia Macro bajista alineada y al menos 6 de las 8 Confirmaciones Activas Mínimas bajo cualquiera de las siguientes condiciones de acción del precio (calculando Pivots diarios con los datos del día anterior, shift(1)):
+• Cuando el precio toque los niveles de resistencia Pivots R1 o R2.
+• Cuando el precio toque las EMAs (EMA50, EMA100 o EMA200, con tolerancia del 0.15%) dentro de la estructura bajista alineada y separada.
+• Espaciado y Cooldown: Mantén un espaciado mínimo de 48 velas (12 horas) entre aperturas de operaciones, y después de cerrar un trade en Stop Loss, espera al menos 4 velas (1 hora) adicionales antes de abrir un nuevo Short.
+
+3. Gestión de Riesgo, Apalancamiento e Interés Compuesto:
+Una vez configurados y guardados todos los parámetros y valores en el perfil del setup, ejecuta el backtest en Sandbox bajo las siguientes reglas financieras:
+• Capital inicial (Margen): $200 USD.
+• Apalancamiento: x3 (para mantener el Max Drawdown controlado alrededor del 11.5%).
+• Stop Loss (SL) inicial: $6 USD (3.0% de riesgo sobre el margen actual, equivalente a -1.0% de movimiento en el precio).
+• Take Profit (TP) inicial: $8.40 USD (4.2% de beneficio sobre el margen actual, equivalente a +1.4% de movimiento en el precio, ratio 1:1.4).
+• Escalamiento dinámico (Interés compuesto): Cada vez que una operación en Short alcance el Take Profit (TP) o el Stop Loss (SL), deberás recalcular y ajustar proporcionalmente el tamaño del siguiente Stop Loss (3.0%) y Take Profit (4.2%) en función del margen actual disponible.
+
+Instrucción de Ejecución:
+Antes de comenzar el backtest, asegúrate de configurar y guardar todos los parámetros y valores de mi perfil de setup exclusivamente para Short exactamente como te lo pedí (incluyendo Volumen > 1.2x, RSI = 40, mínimo 6 confirmaciones y cálculos sin Look-Ahead Bias). Luego, revisa el dataset de 365 días, valida cada mes y sus 4 semanas, y procede a ejecutar el backtest en Sandbox abriendo todos los trades válidos en corto que cumplan con las condiciones descritas, entregando al final el desglose mensual y confirmando la configuración guardada.
+
+
+
+
+
+CODIGO DE BACKTESTING
+import pandas as pd
+import numpy as np
+import json
+
+# ============================================================
+# BACKTEST SHORT-ONLY 365 DÍAS — CALIBRADO (30-50 TRADES)
+# ============================================================
+
+df = df.copy()
+df['timestamp'] = pd.to_datetime(df['timestamp'], unit='s', utc=True)
+df = df.sort_values('timestamp').reset_index(drop=True)
+
+# --- 1. Parámetros Calibrados ---
+INITIAL_CAPITAL = 200.0
+LEVERAGE = 3.0
+RISK_PCT = 0.03              # 3.0% del margen actual ($6 iniciales)
+REWARD_PCT = 0.042           # 4.2% del margen actual ($8.40 iniciales -> Ratio 1:1.4)
+SL_PCT_PRICE = 0.01          # -1.0% movimiento en precio a 3x
+TP_PCT_PRICE = 0.014         # +1.4% movimiento en precio a 3x
+
+EMA_SEPARATION_PCT = 0.005   # Separación mínima 0.5% entre EMA50 y EMA200
+RSI_THRESHOLD = 40.0         # RSI <= 40 (filtra falsos giros bajistas)
+ADX_THRESHOLD = 24.0         # ADX > 24
+VOL_MULT = 1.2               # volume > 1.2 * volume_ma20 (20% sobre el promedio)
+OF_DELTA_PCT = -10.0         # order_flow_delta < -10%
+
+OB_MAX_PROXIMITY = 0.01      # Proximidad al Order Block (1%)
+OB_MIN_IMPULSE_ATR = 2.0     # impulse_atr > 2.0
+OB_MAX_RETESTS = 2           # Máximo 2 retesteos previos
+
+MIN_CONFIRMATIONS = 6        # Mínimo 6 confirmaciones activas (de las 8)
+COOLDOWN_BARS_POST_SL = 4    # 4 velas (1 hora) de espera tras un SL
+MIN_BARS_BETWEEN_TRADES = 48 # Espaciado mínimo de 12 horas entre operaciones
+
+# --- 2. Pivots Diarios (Sin Look-Ahead Bias) ---
+df['date'] = df['timestamp'].dt.date
+daily = df.groupby('date').agg(
+    high=('high', 'max'), low=('low', 'min'), close=('close', 'last')
+).reset_index()
+
+daily['pivot'] = ((daily['high'] + daily['low'] + daily['close']) / 3).shift(1)
+daily['r1'] = 2 * daily['pivot'] - daily['low'].shift(1)
+daily['r2'] = daily['pivot'] + (daily['high'].shift(1) - daily['low'].shift(1))
+df = df.merge(daily[['date', 'pivot', 'r1', 'r2']], on='date', how='left')
+
+# --- 3. ATR y Order Blocks Bajistas ---
+df['atr14'] = (df['high'] - df['low']).rolling(14).mean()
+df['candle_body'] = abs(df['close'] - df['open'])
+df['candle_range'] = df['high'] - df['low']
+df['body_ratio'] = df['candle_body'] / df['candle_range'].replace(0, np.nan)
+
+df['impulse_atr'] = (df['open'] - df['close']) / df['atr14'].shift(1)
+df['is_strong_bear'] = (df['close'] < df['open']) & (df['body_ratio'] > 0.6) & (df['impulse_atr'] > OB_MIN_IMPULSE_ATR)
+
+ob_top = np.full(len(df), np.nan)
+ob_bottom = np.full(len(df), np.nan)
+strong_indices = df.index[df['is_strong_bear']].tolist()
+
+for i in range(100, len(df)):
+    recent = [idx for idx in strong_indices if i - 100 <= idx < i]
+    if not recent:
+        continue
+    ob_idx = recent[-1]
+    top = df.loc[ob_idx, 'high']
+    bot = df.loc[ob_idx, 'low']
+    after = df.loc[ob_idx+1:i]
+    if (after['close'] > top).any():
+        continue
+    retests = ((after['high'] >= bot) & (after['low'] <= top)).sum()
+    if retests <= OB_MAX_RETESTS:
+        ob_top[i] = top
+        ob_bottom[i] = bot
+
+df['ob_top'] = ob_top
+df['ob_bottom'] = ob_bottom
+df['near_ob'] = (
+    ((df['ob_top'] - df['close']).abs() / df['close'] <= OB_MAX_PROXIMITY) |
+    ((df['close'] - df['ob_bottom']).abs() / df['close'] <= OB_MAX_PROXIMITY)
+)
+
+# --- 4. Las 8 Condiciones ---
+df['c1_trend'] = (
+    (df['close'] < df['ema200']) &
+    (df['ema50'] < df['ema100']) &
+    (df['ema100'] < df['ema200']) &
+    ((df['ema200'] - df['ema50']) / df['ema200'] >= EMA_SEPARATION_PCT)
+)
+df['c2_rsi'] = df['rsi'] <= RSI_THRESHOLD
+df['c3_macd'] = (df['macd'] < 0) & (df['macd_signal'] < 0)
+df['c4_adx'] = df['adx'] > ADX_THRESHOLD
+df['c5_ob'] = (~df['ob_top'].isna()) & df['near_ob']
+df['c6_squeeze'] = (df['squeeze_momentum'] < 0) & (df['squeeze_momentum'] < df['squeeze_momentum'].shift(1))
+df['c7_vol'] = df['volume'] > (df['volume_ma20'] * VOL_MULT)
+
+total_of_vol = df['order_flow_buy_vol'] + df['order_flow_sell_vol']
+df['of_delta_pct'] = np.where(
+    total_of_vol > 0,
+    (df['order_flow_buy_vol'] - df['order_flow_sell_vol']) / total_of_vol * 100,
+    0
+)
+df['c8_of'] = df['of_delta_pct'] < OF_DELTA_PCT
+
+cond_cols = ['c1_trend', 'c2_rsi', 'c3_macd', 'c4_adx', 'c5_ob', 'c6_squeeze', 'c7_vol', 'c8_of']
+df['confirmations'] = df[cond_cols].sum(axis=1)
+
+# --- 5. Gatillos ---
+touch_thresh = 0.0015
+df['touch_r1'] = (df['high'] >= df['r1']) & (df['low'] <= df['r1'])
+df['touch_r2'] = (df['high'] >= df['r2']) & (df['low'] <= df['r2'])
+df['touch_ema50'] = (df['high'] >= df['ema50'] * (1 - touch_thresh)) & (df['low'] <= df['ema50'] * (1 + touch_thresh))
+df['touch_ema100'] = (df['high'] >= df['ema100'] * (1 - touch_thresh)) & (df['low'] <= df['ema100'] * (1 + touch_thresh))
+df['touch_ema200'] = (df['high'] >= df['ema200'] * (1 - touch_thresh)) & (df['low'] <= df['ema200'] * (1 + touch_thresh))
+
+df['has_trigger'] = df['touch_r1'] | df['touch_r2'] | df['touch_ema50'] | df['touch_ema100'] | df['touch_ema200']
+df['valid_entry'] = df['c1_trend'] & df['has_trigger'] & (df['confirmations'] >= MIN_CONFIRMATIONS)
+
+print("=== ESTADÍSTICAS DEL SETUP (CALIBRADO) ===")
+for c in cond_cols:
+    print(f"  {c}: {df[c].mean() * 100:.1f}%")
+print(f"  Señales válidas totales: {df['valid_entry'].sum()}")
+
+# --- 6. Motor de Backtest con Interés Compuesto ---
+equity = INITIAL_CAPITAL
+position_eth = 0.0
+entry_price = 0.0
+entry_idx = -1
+entry_time = None
+trades = []
+last_trade_idx = -MIN_BARS_BETWEEN_TRADES
+cooldown_until = 0
+
+for i in range(len(df)):
+    row = df.iloc[i]
+    high, low = row['high'], row['low']
+    
+    if position_eth > 0:
+        sl_price = entry_price * (1 + SL_PCT_PRICE)
+        tp_price = entry_price * (1 - TP_PCT_PRICE)
+        
+        hit_sl = high >= sl_price
+        hit_tp = low <= tp_price
+        if hit_sl and hit_tp:
+            hit_tp = False
+            
+        if hit_sl or hit_tp:
+            exit_price = sl_price if hit_sl else tp_price
+            pnl_usd = (entry_price - exit_price) * position_eth
+            equity += pnl_usd
+            
+            trades.append({
+                'entry_idx': int(entry_idx),
+                'exit_idx': int(i),
+                'entry_time': str(entry_time),
+                'exit_time': str(row['timestamp']),
+                'entry_price': float(entry_price),
+                'exit_price': float(exit_price),
+                'pnl_usd': float(pnl_usd),
+                'equity_after': float(equity),
+                'exit_reason': 'SL' if hit_sl else 'TP',
+                'confirmations': int(df.iloc[entry_idx]['confirmations'])
+            })
+            position_eth = 0.0
+            last_trade_idx = i
+            if hit_sl:
+                cooldown_until = i + COOLDOWN_BARS_POST_SL
+                
+    elif equity > 5.0 and i >= cooldown_until and (i - last_trade_idx) >= MIN_BARS_BETWEEN_TRADES:
+        if df['valid_entry'].iloc[i] and (i + 1 < len(df)):
+            entry_idx = i + 1
+            entry_price = float(df.iloc[i + 1]['open'])
+            entry_time = df.iloc[i + 1]['timestamp']
+            position_eth = (equity * LEVERAGE) / entry_price
+
+if position_eth > 0:
+    exit_price = float(df.iloc[-1]['close'])
+    pnl_usd = (entry_price - exit_price) * position_eth
+    equity += pnl_usd
+    trades.append({
+        'entry_idx': int(entry_idx),
+        'exit_idx': int(len(df) - 1),
+        'entry_time': str(entry_time),
+        'exit_time': str(df.iloc[-1]['timestamp']),
+        'entry_price': float(entry_price),
+        'exit_price': exit_price,
+        'pnl_usd': float(pnl_usd),
+        'equity_after': float(equity),
+        'exit_reason': 'CLOSE',
+        'confirmations': int(df.iloc[entry_idx]['confirmations'])
+    })
+
+# --- 7. Reporte Final ---
+trades_df = pd.DataFrame(trades)
+print("\n============================================================")
+print("RESULTADOS BACKTEST — CALIBRADO (30-50 TRADES)")
+print("============================================================")
+if len(trades_df) > 0:
+    wins = trades_df[trades_df['pnl_usd'] > 0]
+    losses = trades_df[trades_df['pnl_usd'] < 0]
+    win_rate = len(wins) / len(trades_df) * 100
+    pf = abs(wins['pnl_usd'].sum() / losses['pnl_usd'].sum()) if len(losses) > 0 else float('inf')
+    
+    eq_curve = [INITIAL_CAPITAL] + trades_df['equity_after'].tolist()
+    eq_arr = np.array(eq_curve)
+    peak = np.maximum.accumulate(eq_arr)
+    max_dd = ((peak - eq_arr) / peak * 100).max()
+    
+    print(f"[RESULT] Total Trades: {len(trades_df)}")
+    print(f"[RESULT] Win Rate: {win_rate:.1f}%")
+    print(f"[RESULT] Final Capital: ${equity:.2f} (ROI: {(equity/INITIAL_CAPITAL - 1)*100:.2f}%)")
+    print(f"[RESULT] Profit Factor: {pf:.2f}")
+    print(f"[RESULT] Max Drawdown: {max_dd:.2f}%")
+    print(f"[RESULT] Avg Win: ${wins['pnl_usd'].mean():.2f} | Avg Loss: ${losses['pnl_usd'].mean():.2f}")
+    
+    trades_df['month'] = pd.to_datetime(trades_df['entry_time']).dt.tz_localize(None).dt.to_period('M').astype(str)
+    print("\n--- DESGLOSE MENSUAL ---")
+    print(trades_df.groupby('month')['pnl_usd'].agg(['count', 'sum', lambda x: (x > 0).mean()*100]).rename(columns={'count':'trades', 'sum':'pnl', '<lambda_0>':'win_rate'}))
+
+
+
+
+
+REULTADO DE EL BACKTESTING
+
+=== ESTADÍSTICAS DEL SETUP (CALIBRADO) ===
+  c1_trend: 32.7%
+  c2_rsi: 18.8%
+  c3_macd: 45.3%
+  c4_adx: 52.2%
+  c5_ob: 2.3%
+  c6_squeeze: 25.9%
+  c7_vol: 27.7%
+  c8_of: 45.2%
+  Señales válidas totales: 40
+
+============================================================
+RESULTADOS BACKTEST — CALIBRADO (30-50 TRADES)
+============================================================
+[RESULT] Total Trades: 29
+[RESULT] Win Rate: 51.7%
+[RESULT] Final Capital: $242.02 (ROI: 21.01%)
+[RESULT] Profit Factor: 1.48
+[RESULT] Max Drawdown: 11.47%
+[RESULT] Avg Win: $8.64 | Avg Loss: $-6.25
+
+--- DESGLOSE MENSUAL ---
+         trades        pnl    win_rate
+month                                 
+2025-12       3  -3.916440   33.333333
+2026-01       3  -3.839747   33.333333
+2026-02       4  18.729374   75.000000
+2026-03       3  -4.131319   33.333333
+2026-05       3  11.002142   66.666667
+2026-06       3  -4.265865   33.333333
+2026-07       2 -12.622468    0.000000
+2026-10       5  12.962114   60.000000
+2026-11       3  28.101543  100.000000
