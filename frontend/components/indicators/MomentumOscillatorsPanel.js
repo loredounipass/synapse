@@ -22,13 +22,13 @@ const MomentumOscillatorsPanel = ({ datos = {} }) => {
     : "bg-[#ff3b69]/15 border border-[#ff3b69]/40 text-[#ff3b69]"
   const mfiLabel = !hasMfi
     ? "NO DATA"
-    : mfiVal > 80
-    ? "Accumulation (OB)"
-    : mfiVal < 20
-      ? "Distribution (OS)"
+    : mfiVal >= 80
+    ? "Overbought (>80)"
+    : mfiVal <= 20
+      ? "Oversold (<20)"
       : mfiGreen
-        ? "Net Inflow"
-        : "Net Outflow"
+        ? "Inflow"
+        : "Outflow"
   const mfiTextCls = !hasMfi
     ? "text-slate-400"
     : mfiGreen
@@ -113,7 +113,7 @@ const MomentumOscillatorsPanel = ({ datos = {} }) => {
       >
         <div className="space-y-2.5 font-mono">
           <div className="flex justify-between items-center bg-[#09111b] p-2.5 rounded-md border border-[#16283d]">
-            <span className="text-[10px] text-slate-300 uppercase tracking-wider">Institutional Flow Index</span>
+            <span className="text-[10px] text-slate-300 uppercase tracking-wider">Money Flow Index</span>
             <span className={`text-lg font-bold tabular-nums ${mfiTextCls}`}>
               {hasMfi ? fmt(mfiVal) : "\u2014"}
             </span>

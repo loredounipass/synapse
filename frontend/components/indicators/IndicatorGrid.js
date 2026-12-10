@@ -9,6 +9,7 @@ import PriceActionZonesPanel from "@/components/indicators/PriceActionZonesPanel
 import MomentumOscillatorsPanel from "@/components/indicators/MomentumOscillatorsPanel"
 import OrderFlowSwingsPanel from "@/components/indicators/OrderFlowSwingsPanel"
 import SupportResistancePanel from "@/components/indicators/SupportResistancePanel"
+import VpvrPanel from "@/components/indicators/VpvrPanel"
 import { buildCandleAndVolumeSeries } from "@/components/indicators/indicatorSeries"
 import { Gauge, Crosshair, Waves, GitCompare } from "lucide-react"
 
@@ -125,7 +126,10 @@ const IndicatorGrid = ({ datos = {} }) => {
         />
       </div>
 
-      {/* 9. Support and Resistance Levels */}
+      {/* 8b. VPVR: Volume Profile Visible Range (Number of Rows) */}
+      <VpvrPanel datos={datos} dec={dec} />
+
+      {/* 9. Support and Resistance Levels (Pivot Points) */}
       <SupportResistancePanel datos={datos} dec={dec} />
     </div>
   )
@@ -138,6 +142,7 @@ export default React.memo(IndicatorGrid, (prev, next) => {
   if (p.symbol !== n.symbol || p.timeframe !== n.timeframe) return false
   if (p.orderBlocks !== n.orderBlocks || p.fairValueGaps !== n.fairValueGaps) return false
   if (p.orderFlow !== n.orderFlow || p.liquiditySwings !== n.liquiditySwings) return false
+  if (p.vpvr !== n.vpvr || p.pivot !== n.pivot) return false
   const pTime = p.history?.times?.[p.history.times.length - 1]
   const nTime = n.history?.times?.[n.history.times.length - 1]
   if (pTime !== nTime) return false

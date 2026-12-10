@@ -5,8 +5,8 @@ usa cuando DuckDuckGo da 0 o esta bloqueado (IP de datacenter/Render), o como
 proveedor principal si WEB_SEARCH_PROVIDER=serpapi. Requiere SERPAPI_API_KEY
 (free tier 250/mes; se gasta lo minimo).
 
-SerpApi ignora `site:`, asi que para source reddit/x se filtra por host en
-cliente y, si no queda ninguno, `_serp_search` reintenta sin filtro (widened).
+El modelo construye queries profesionales con operadores avanzados (site:,
+terminos exactos, booleanos, exclusiones) que Google/SerpApi soporta nativamente.
 """
 
 import json
@@ -20,31 +20,26 @@ from services.chat.search_config import (
     _SERPAPI_API_KEY,
     _SERPAPI_ENDPOINT,
     _SERPAPI_TIMEOUT,
-    _SERPAPI_SOURCE_HOSTS,
 )
-from services.chat.search_html import _clean, _is_junk, _matches_hosts
+from services.chat.search_html import _clean, _is_junk
 
 logger = logging.getLogger(__name__)
 
-# Simbolo que consume la fachada services.chat.web_search; evita el falso
-# "not accessed" del linter al analizar este modulo aislado.
 __all__ = ["_serp_search"]
 
 
-def _serpapi_search(query_text, n, df=None, src_key="all"):
+def _serpapi_search(query_text, n, df=None, is_news=False):
     """Un solo GET al Search API de SerpApi (engine=google). Devuelve (results, err).
 
     results=None -> fallo de red/auth/cuota (caller cae a DDG).
     results=[]   -> SerpApi respondio OK pero sin items utiles.
-
-    Para src_key reddit/x: SerpApi ignora `site:`, asi que filtramos los
-    organic_results por host en cliente. Si ninguno coincide, devuelve [] y el
-    caller decide ampliar.
     """
     params = {"engine": "google", "q": query_text, "num": str(n),
               "api_key": _SERPAPI_API_KEY, "hl": "en"}
     if df:
         params["tbs"] = "qdr:" + df
+    if is_news:
+        params["tbm"] = "nws"
     url = _SERPAPI_ENDPOINT + "?" + urlencode(params)
     req = Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
@@ -67,15 +62,14 @@ def _serpapi_search(query_text, n, df=None, src_key="all"):
     except (json.JSONDecodeError, ValueError):
         return None, "invalid json"
 
-    hosts = _SERPAPI_SOURCE_HOSTS.get(src_key)
+    # Para news, los resultados vienen en news_results; para web en organic_results
+    results_key = "news_results" if is_news else "organic_results"
     out = []
-    for it in (data.get("organic_results") or []):
+    for it in (data.get(results_key) or data.get("organic_results") or []):
         title = _clean(it.get("title", ""))
         url_r = it.get("link", "") or ""
         snippet = _clean(it.get("snippet", ""))
         if not title or not url_r or _is_junk(url_r):
-            continue
-        if hosts and not _matches_hosts(url_r, hosts):
             continue
         out.append({"title": title, "url": url_r, "snippet": snippet})
         if len(out) >= n:
@@ -83,15 +77,10 @@ def _serpapi_search(query_text, n, df=None, src_key="all"):
     return out, None
 
 
-def _serp_search(query, n, df, src_key, has_domain):
-    """SerpApi con widening por host. Devuelve (results, widened, err).
+def _serp_search(query, n, df, is_news=False):
+    """SerpApi simple. Devuelve (results, err).
     err no-None => SerpApi no respondio (red/auth/cuota)."""
-    sres, serr = _serpapi_search(query, n, df, src_key)
+    sres, serr = _serpapi_search(query, n, df, is_news)
     if sres is None:
-        return [], False, serr
-    widened = False
-    if not sres and has_domain:
-        plain, _ = _serpapi_search(query, n, df, "all")
-        if plain:
-            sres, widened = plain, True
-    return sres, widened, None
+        return [], serr
+    return sres, None

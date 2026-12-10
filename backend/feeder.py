@@ -54,24 +54,82 @@ class _NullSocket:
         time.sleep(seconds)
 
 
+def _handle_backtest_seed(command):
+    """Atiende 'backtest_seed' descargando historial de hasta 1 año y escribiendo en ta:bt:*."""
+    from common.backtest_store import write_backtest_job_status
+    from services.backtest_data import (
+        compute_and_store_backtest_dataset,
+        get_backtest_dataset_by_id,
+        normalize_backtest_request,
+    )
+    from services.payload_builder import fetch_trading_data
+
+    raw_symbol = (command.get('symbol') or '').upper()
+    raw_interval = command.get('interval') or '15m'
+    raw_market = command.get('market') or ('crypto_perp' if raw_symbol.endswith('-PERP') else 'crypto')
+    raw_provider = command.get('provider') or 'coinbase'
+    raw_days = command.get('days', 90)
+    force = bool(command.get('force', False))
+
+    try:
+        sym, iv, mkt, prov, days_int = normalize_backtest_request(
+            raw_symbol, raw_interval, raw_market, raw_provider, raw_days
+        )
+    except ValueError as e:
+        logger.warning(f"[Feeder:Backtest] Parámetros inválidos: {e}")
+        return
+
+    dataset_id = command.get('dataset_id') or f"{prov}:{sym}:{iv}:{days_int}d"
+    existing = None if force else get_backtest_dataset_by_id(dataset_id)
+
+    started = time.time()
+    write_backtest_job_status(dataset_id, 'running')
+    try:
+        ds = compute_and_store_backtest_dataset(
+            symbol=sym,
+            interval=iv,
+            market=mkt,
+            provider=prov,
+            days=days_int,
+            dataset_id=dataset_id,
+            live_fetch_fn=fetch_trading_data,
+            existing_dataset=existing,
+            write_redis=True,
+        )
+        write_backtest_job_status(dataset_id, 'ready')
+        logger.info(
+            f"[Feeder:Backtest] {dataset_id} listo en {time.time() - started:.2f}s "
+            f"({ds.get('meta', {}).get('candles_count', 0)} velas)"
+        )
+    except Exception as e:
+        write_backtest_job_status(dataset_id, 'error', error=str(e))
+        logger.warning(f"[Feeder:Backtest] Falló {dataset_id}: {e}")
+
+
 def _handle_command(command):
-    """Atiende 'refresh' (boton Refresh Data o arranque en frio de una sala)."""
+    """Atiende 'refresh' (vivo) y 'backtest_seed' (histórico 1 año aislado)."""
     from common import market_store
     from services.payload_builder import fetch_trading_data
 
     action = command.get('action')
+    if action == 'backtest_seed':
+        _handle_backtest_seed(command)
+        return
     if action != 'refresh':
         logger.debug(f"[Feeder] comando ignorado (no soportado): {action}")
         return
 
     symbol = (command.get('symbol') or '').upper()
     interval = command.get('interval') or '15m'
-    market = command.get('market') or 'crypto'
+    market = command.get('market') or ('crypto_perp' if symbol.endswith('-PERP') else 'crypto')
     if not symbol:
         return
     if market == 'stock':
         from common.cache import get_stock_provider
         provider = get_stock_provider(symbol)
+    elif market == 'crypto_perp' or symbol.endswith('-PERP'):
+        provider = 'kraken'
+        market = 'crypto_perp'
     else:
         provider = command.get('provider') or 'coinbase'
 
@@ -170,7 +228,7 @@ def main():
     market_store.subscribe_commands(_enqueue_command)
 
     init_market_streams(_NullSocket())
-    logger.info("[Feeder] streams iniciados (Binance + Coinbase + Yahoo). Ctrl+C para salir.")
+    logger.info("[Feeder] streams iniciados (Binance + Coinbase + Kraken Spot + Kraken Futures + Alpaca + Yahoo). Ctrl+C para salir.")
 
     try:
         while True:

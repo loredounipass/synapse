@@ -13,9 +13,161 @@ from services.setups.setup_service import (
     get_single_setup,
     modify_trading_setup,
     remove_trading_setup,
+    get_performance_summary,
+    calculate_setup_metrics,
+)
+from services.setups.parameters_catalog import INDICATORS_BY_ID
+from services.setups.parameters_service import (
+    build_active_setup_policy,
+    reset_user_parameters_profile,
+    update_user_parameters_profile,
+    validate_setup_against_user_policy,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def handle_get_user_setup_parameters(
+    args: Dict[str, Any], owner_id: Any
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Ejecuta la tool MCP get_user_setup_parameters para leer el perfil configurado del usuario."""
+    try:
+        policy = build_active_setup_policy(owner_id)
+        meta = {
+            "tool": "get_user_setup_parameters",
+            "preset_name": policy.get("preset_name"),
+            "active_count": policy.get("active_count", 0),
+            "total_count": policy.get("total_count", 19),
+            "user_configured": policy.get("user_configured", False),
+            "success": True,
+        }
+        result = {
+            "success": True,
+            "preset_name": policy.get("preset_name"),
+            "user_configured": policy.get("user_configured", False),
+            "global_rules": policy.get("global_rules", {}),
+            "active_count": policy.get("active_count", 0),
+            "total_count": policy.get("total_count", 19),
+            "active_indicators": policy.get("active_indicators", []),
+            "disabled_indicators": [
+                item["id"] for item in policy.get("disabled_indicators", [])
+            ],
+            "directive": (
+                "Usa EXCLUSIVAMENTE `active_indicators` y sus umbrales junto con `global_rules` "
+                "para analizar el mercado y formular setups. NO exijas ni incluyas en `conditions` "
+                "ninguno de los `disabled_indicators`."
+            ),
+        }
+        return result, meta
+    except Exception as exc:
+        logger.warning(f"[ToolsSetups] Error leyendo parámetros de usuario: {exc}")
+        return (
+            {"success": False, "error": str(exc)},
+            {"tool": "get_user_setup_parameters", "success": False, "error": str(exc)},
+        )
+
+
+def handle_update_user_setup_parameters(
+    args: Dict[str, Any], owner_id: Any
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Ejecuta la tool MCP update_user_setup_parameters para activar, desactivar o editar parámetros."""
+    if not owner_id:
+        return (
+            {"success": False, "error": "Se requiere usuario autenticado (owner_id) para modificar parámetros."},
+            {"tool": "update_user_setup_parameters", "success": False},
+        )
+
+    args = args if isinstance(args, dict) else {}
+    reset_flag = bool(args.get("reset_to_defaults", False))
+    enable_list = args.get("enable_indicators") or []
+    disable_list = args.get("disable_indicators") or []
+    raw_ind_cfg = args.get("indicators_config")
+    raw_global = args.get("global_rules")
+    preset_name = args.get("preset_name")
+
+    merged_ind_cfg: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_ind_cfg, dict):
+        for k, v in raw_ind_cfg.items():
+            norm_k = str(k).strip().lower()
+            if norm_k not in INDICATORS_BY_ID:
+                return (
+                    {
+                        "success": False,
+                        "error": f"Indicador desconocido: '{k}'. Válidos: {', '.join(INDICATORS_BY_ID.keys())}",
+                    },
+                    {"tool": "update_user_setup_parameters", "success": False},
+                )
+            if isinstance(v, dict):
+                merged_ind_cfg[norm_k] = dict(v)
+
+    for ind_id in enable_list if isinstance(enable_list, list) else []:
+        norm_k = str(ind_id).strip().lower()
+        if norm_k not in INDICATORS_BY_ID:
+            return (
+                {
+                    "success": False,
+                    "error": f"Indicador desconocido en enable_indicators: '{ind_id}'. Válidos: {', '.join(INDICATORS_BY_ID.keys())}",
+                },
+                {"tool": "update_user_setup_parameters", "success": False},
+            )
+        merged_ind_cfg.setdefault(norm_k, {})["enabled"] = True
+
+    for ind_id in disable_list if isinstance(disable_list, list) else []:
+        norm_k = str(ind_id).strip().lower()
+        if norm_k not in INDICATORS_BY_ID:
+            return (
+                {
+                    "success": False,
+                    "error": f"Indicador desconocido en disable_indicators: '{ind_id}'. Válidos: {', '.join(INDICATORS_BY_ID.keys())}",
+                },
+                {"tool": "update_user_setup_parameters", "success": False},
+            )
+        merged_ind_cfg.setdefault(norm_k, {})["enabled"] = False
+
+    try:
+        if reset_flag:
+            reset_user_parameters_profile(owner_id)
+
+        patch_payload: Dict[str, Any] = {}
+        if isinstance(preset_name, str) and preset_name.strip():
+            patch_payload["preset_name"] = preset_name.strip()
+        if isinstance(raw_global, dict) and raw_global:
+            patch_payload["global_rules"] = raw_global
+        if merged_ind_cfg:
+            patch_payload["indicators_config"] = merged_ind_cfg
+
+        if patch_payload:
+            updated_profile = update_user_parameters_profile(owner_id, patch_payload)
+        else:
+            updated_profile = reset_user_parameters_profile(owner_id) if reset_flag else update_user_parameters_profile(owner_id, {})
+
+        policy = build_active_setup_policy(owner_id, profile=updated_profile)
+        meta = {
+            "tool": "update_user_setup_parameters",
+            "preset_name": policy.get("preset_name"),
+            "active_count": policy.get("active_count", 0),
+            "total_count": policy.get("total_count", 19),
+            "setup_params_updated": True,
+            "profile": updated_profile,
+            "success": True,
+        }
+        result = {
+            "success": True,
+            "message": f"Parámetros de setup actualizados ({policy.get('active_count')}/{policy.get('total_count')} indicadores activos).",
+            "preset_name": policy.get("preset_name"),
+            "global_rules": policy.get("global_rules", {}),
+            "active_count": policy.get("active_count", 0),
+            "total_count": policy.get("total_count", 19),
+            "active_indicators": policy.get("active_indicators", []),
+            "disabled_indicators": [item["id"] for item in policy.get("disabled_indicators", [])],
+        }
+        return result, meta
+    except Exception as exc:
+        logger.warning(f"[ToolsSetups] Error actualizando parámetros de usuario: {exc}")
+        return (
+            {"success": False, "error": str(exc)},
+            {"tool": "update_user_setup_parameters", "success": False, "error": str(exc)},
+        )
 
 
 def handle_create_trading_setup(
@@ -28,7 +180,7 @@ def handle_create_trading_setup(
     stop_loss = args.get("stop_loss")
     take_profit = args.get("take_profit")
     market = args.get("market", "crypto")
-    provider = args.get("provider", "coinbase")
+    provider = "kraken" if market == "crypto_perp" else args.get("provider", "coinbase")
     timeframe = args.get("timeframe", "15m")
     conditions = args.get("conditions") or []
     notes = args.get("notes") or "Setup formulado por Woody AI Agent"
@@ -45,6 +197,25 @@ def handle_create_trading_setup(
         )
 
     try:
+        preview_metrics = calculate_setup_metrics(
+            direction=direction,
+            entry_price=float(entry_price),
+            stop_loss=float(stop_loss),
+            take_profit=float(take_profit),
+            risk_amount=float(risk_amount or 0.0),
+            risk_percent=float(risk_percent or 0.0),
+        )
+        policy_ok, policy_err, policy_warnings = validate_setup_against_user_policy(
+            owner_id=owner_id,
+            rr_ratio=preview_metrics["rr_ratio"],
+            conditions=conditions,
+        )
+        if not policy_ok:
+            return (
+                {"success": False, "error": policy_err, "policy_violation": True},
+                {"tool": "create_trading_setup", "success": False, "error": policy_err},
+            )
+
         setup = create_trading_setup(
             owner_id=owner_id,
             symbol=str(symbol).strip().upper(),
@@ -77,6 +248,8 @@ def handle_create_trading_setup(
             "message": f"Setup {setup.get('direction')} creado para {setup.get('symbol')} en {setup.get('entry_price')}.",
             "setup": setup,
         }
+        if policy_warnings:
+            result["policy_warnings"] = policy_warnings
         return result, meta
     except Exception as exc:
         logger.warning(f"[ToolsSetups] Error al crear setup: {exc}")
@@ -183,5 +356,37 @@ def handle_delete_trading_setup(
         return (
             {"success": False, "error": str(exc)},
             {"tool": "delete_trading_setup", "success": False, "error": str(exc)},
+        )
+
+
+def handle_audit_past_performance(
+    args: Dict[str, Any], owner_id: Any
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Ejecuta la tool audit_past_performance invocada por el modelo (Self-Learning Loop)."""
+    lookback_days = args.get("lookback_days")
+    symbol = args.get("symbol")
+
+    try:
+        summary = get_performance_summary(
+            owner_id=owner_id,
+            lookback_days=int(lookback_days) if lookback_days is not None else None,
+            symbol=str(symbol).strip().upper() if symbol else None,
+        )
+        meta = {
+            "tool": "audit_past_performance",
+            "total_setups": summary.get("total_setups", 0),
+            "win_rate": summary.get("win_rate_percent", 0.0),
+            "profit_factor": summary.get("profit_factor", 0.0),
+            "recommendation_mode": summary.get("recommendation_mode", "STANDARD"),
+        }
+        return {
+            "success": True,
+            "performance_summary": summary,
+        }, meta
+    except Exception as exc:
+        logger.warning(f"[ToolsSetups] Error auditando performance: {exc}")
+        return (
+            {"success": False, "error": str(exc)},
+            {"tool": "audit_past_performance", "success": False, "error": str(exc)},
         )
 

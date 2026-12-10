@@ -97,6 +97,10 @@ class TestPrivateRoutesProtection(unittest.TestCase):
             ("GET", "/api/search/health"),
             ("GET", "/api/auth/profile"),
             ("POST", "/api/auth/logout"),
+            ("GET", "/api/setups/parameters"),
+            ("PATCH", "/api/setups/parameters"),
+            ("POST", "/api/setups/parameters/reset"),
+            ("GET", "/api/sandbox/libraries"),
         ]
 
         for method, path in private_routes:

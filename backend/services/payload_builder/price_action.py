@@ -36,7 +36,7 @@ def compute_price_action(klines, symbol, market, opens, highs, lows,
             )
         except Exception as e:
             logger.error(f"[TradingData] price action fallo para {symbol}: {e}")
-    if market == 'crypto':
+    if market in ('crypto', 'crypto_perp'):
         try:
             order_flow = compute_order_flow(
                 get_order_flow_trades(symbol, provider=provider),

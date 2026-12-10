@@ -10,6 +10,21 @@ from services.setups.setup_service import (
     remove_trading_setup,
     evaluate_user_setup,
     calculate_setup_metrics,
+    get_performance_summary,
+)
+from services.setups.sentinel_daemon import (
+    SentinelDaemon,
+    start_sentinel_daemon,
+    stop_sentinel_daemon,
+    get_sentinel_daemon,
+)
+from services.setups.parameters_service import (
+    get_user_parameters_profile,
+    get_user_parameters_profile_safe,
+    update_user_parameters_profile,
+    reset_user_parameters_profile,
+    build_active_setup_policy,
+    validate_setup_against_user_policy,
 )
 
 __all__ = [
@@ -24,5 +39,16 @@ __all__ = [
     "remove_trading_setup",
     "evaluate_user_setup",
     "calculate_setup_metrics",
+    "get_performance_summary",
+    "SentinelDaemon",
+    "start_sentinel_daemon",
+    "stop_sentinel_daemon",
+    "get_sentinel_daemon",
+    "get_user_parameters_profile",
+    "get_user_parameters_profile_safe",
+    "update_user_parameters_profile",
+    "reset_user_parameters_profile",
+    "build_active_setup_policy",
+    "validate_setup_against_user_policy",
 ]
 

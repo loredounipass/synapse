@@ -310,7 +310,211 @@ def _format_price_action_context(indicator_data):
     return "\n".join(lines) + "\n"
 
 
-def get_trading_system_prompt(indicator_data=None, global_context=None, model_name="AI", intent="analysis", web_search_enabled=False):
+def _build_temporal_and_geo_context(geo_context=None) -> str:
+    """Construye el bloque de contexto temporal y geográfico en tiempo real para el agente."""
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    utc_str = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    lines = [
+        "=== REAL-TIME TEMPORAL & GEOGRAPHIC CONTEXT (AUTHORITATIVE SOURCE OF TRUTH) ===",
+        f"- Server Real-Time UTC: {utc_str}",
+    ]
+
+    if geo_context and isinstance(geo_context, dict):
+        tz = geo_context.get("timezone", "UTC")
+        tz_abbr = geo_context.get("timezone_abbr", "")
+        utc_off = geo_context.get("utc_offset_str", "")
+        loc_time = geo_context.get("formatted_local") or geo_context.get("timestamp_local")
+        loc_summary = geo_context.get("location_summary")
+        coords = geo_context.get("coordinates")
+
+        if loc_time:
+            lines.append(f"- User Local Time: {loc_time} ({tz_abbr} / {utc_off}, Timezone: {tz})")
+        if loc_summary:
+            lines.append(f"- User Geographic Location: {loc_summary}")
+        if coords and isinstance(coords, dict):
+            lines.append(f"- User Geographic Coordinates: Lat {coords.get('lat')}, Lon {coords.get('lon')}")
+
+        lines.append(
+            "- Market Session Alignment: Use the user's real-time local and UTC hours to contextualize "
+            "active global sessions (Asian: 00:00–09:00 UTC, European/London: 07:00–16:00 UTC, "
+            "US/New York: 13:30–20:00 UTC). Always consider whether the user is trading during high liquidity "
+            "or low liquidity/off-hours in their region."
+        )
+    else:
+        lines.append(
+            "- User Local Timezone: Not shared by browser (defaulting to UTC). "
+            "Base all recency strictly on Server Real-Time UTC."
+        )
+
+    lines.append(
+        f"- Strict Recency Rule: TODAY is {now_utc.strftime('%Y-%m-%d')}. "
+        "All live candlestick, order book, and indicator telemetry provided in this session corresponds to TODAY. "
+        "Do NOT assume your training cutoff date or model training year is 'now'. Target this current date for all news/market queries.\n"
+    )
+
+    return "\n".join(lines)
+
+
+def _build_user_setup_parameters_block(setup_policy) -> tuple[str, dict]:
+    """Formatea los parámetros configurados por el usuario y retorna (bloque_texto, reglas_resueltas)."""
+    default_rules = {
+        "min_rr_ratio": 2.0,
+        "min_confluence_score": 65,
+        "max_risk_percent": 1.0,
+        "min_active_confirmations": 3,
+        "require_mtf_alignment": True,
+        "allow_counter_trend": False,
+        "enforce_strict_validation": False,
+        "min_adx": 20.0,
+        "block_below_min_adx": True,
+        "require_order_flow": True,
+    }
+    if not isinstance(setup_policy, dict) or not setup_policy:
+        return "", default_rules
+
+    gr = setup_policy.get("global_rules") or {}
+    active_inds = setup_policy.get("active_indicators") or []
+    disabled_inds = setup_policy.get("disabled_indicators") or []
+
+    active_by_id = {item["id"]: item for item in active_inds if isinstance(item, dict) and item.get("id")}
+    adx_cfg = (active_by_id.get("adx") or {}).get("parameters") or {}
+    of_cfg = (active_by_id.get("order_flow") or {}).get("parameters") or {}
+
+    resolved = {
+        "min_rr_ratio": float(gr.get("min_rr_ratio", 2.0)),
+        "min_confluence_score": int(gr.get("min_confluence_score", 65)),
+        "max_risk_percent": float(gr.get("max_risk_percent", 1.0)),
+        "min_active_confirmations": int(gr.get("min_active_confirmations", 3)),
+        "require_mtf_alignment": bool(gr.get("require_mtf_alignment", True)),
+        "allow_counter_trend": bool(gr.get("allow_counter_trend", False)),
+        "enforce_strict_validation": bool(gr.get("enforce_strict_validation", False)),
+        "min_adx": float(adx_cfg.get("min_adx", 20.0)) if "adx" in active_by_id else None,
+        "block_below_min_adx": bool(adx_cfg.get("block_below_min", True)) if "adx" in active_by_id else False,
+        "require_order_flow": bool(of_cfg.get("require_directional_delta", True)) if "order_flow" in active_by_id else False,
+    }
+
+    lines = [
+        "\n=== USER-CONFIGURED TRADING SETUP PROFILE (SOURCE OF TRUTH) ===",
+        f"Preset: {setup_policy.get('preset_name', 'Estándar Institucional')} | "
+        f"Active Indicators: {len(active_inds)}/{setup_policy.get('total_count', 19)} | "
+        f"Strict Validation: {'ON' if resolved['enforce_strict_validation'] else 'FLEXIBLE'}",
+        (
+            f"Global Rules: Min R:R >= {resolved['min_rr_ratio']:.1f}:1 | "
+            f"Min Confluence Score >= ±{resolved['min_confluence_score']}/100 | "
+            f"Max Risk/Trade <= {resolved['max_risk_percent']:.2f}% | "
+            f"Min Confirmations >= {resolved['min_active_confirmations']} | "
+            f"Require MTF Alignment: {'YES' if resolved['require_mtf_alignment'] else 'NO'} | "
+            f"Allow Counter-Trend: {'YES' if resolved['allow_counter_trend'] else 'NO'}"
+        ),
+    ]
+
+    if active_inds:
+        lines.append("ACTIVE INDICATORS (use ONLY these & their exact configured thresholds):")
+        for ind in active_inds:
+            params_str = ", ".join(f"{k}={v}" for k, v in (ind.get("parameters") or {}).items())
+            feed_keys = ", ".join(ind.get("feed_keys") or [])
+            lines.append(f"- [ON] {ind.get('name')} (`{ind.get('id')}` | feed: {feed_keys}): {params_str}")
+    else:
+        lines.append("ACTIVE INDICATORS: None enabled (rely strictly on price structure and global risk rules).")
+
+    if disabled_inds:
+        disabled_names = ", ".join(f"{d.get('name')} (`{d.get('id')}`)" for d in disabled_inds)
+        lines.append(
+            f"DISABLED INDICATORS (IGNORED COMPLETELY — NEVER require or attach to setup conditions): {disabled_names}"
+        )
+
+    return "\n".join(lines) + "\n\n", resolved
+
+
+def _build_sandbox_runtime_context_block(sandbox_state) -> str:
+    """Expone en el prompt el log activo de la terminal del Quant Sandbox (especialmente errores)."""
+    if not isinstance(sandbox_state, dict) or not sandbox_state:
+        return ""
+    last_out = sandbox_state.get("last_output")
+    code = sandbox_state.get("code") or ""
+    is_open = bool(sandbox_state.get("is_open"))
+    bt_id = sandbox_state.get("backtest_dataset_id")
+    bt_note = (
+        f"Active Historical Backtest Dataset: `{bt_id}` (pass `backtest_dataset_id='{bt_id}'` in `run_sandbox_code` to keep using full history).\n"
+        if bt_id
+        else ""
+    )
+    if not isinstance(last_out, dict):
+        if (is_open and code.strip()) or bt_id:
+            return (
+                "=== ACTIVE QUANT SANDBOX STATE ===\n"
+                f"Sandbox Panel Open | Active Tab: {sandbox_state.get('active_tab', 'editor')} | "
+                f"Editor Lines: {len(code.splitlines())} (call `get_sandbox_state` to inspect full script).\n"
+                f"{bt_note}\n"
+            )
+        return ""
+
+    success = bool(last_out.get("success"))
+    stdout = str(last_out.get("stdout") or "").strip()
+    stderr = str(last_out.get("stderr") or "").strip()
+    err = str(last_out.get("error") or "").strip()
+
+    if not success or stderr:
+        lines = [
+            "=== ACTIVE QUANT SANDBOX TERMINAL LOG (ERROR DETECTED) ===",
+            f"Active Tab: {sandbox_state.get('active_tab', 'terminal')} | "
+            f"Exit Status: {'TIMEOUT' if last_out.get('timeout') else 'FAILED'} | "
+            f"Editor Lines: {len(code.splitlines())}",
+        ]
+        if stdout:
+            lines.append(f"TERMINAL STDOUT (tail):\n{stdout[-1500:]}")
+        if stderr:
+            lines.append(f"TERMINAL STDERR / TRACEBACK:\n{stderr[-3000:]}")
+        elif err:
+            lines.append(f"TERMINAL ERROR:\n{err}")
+        lines.append(
+            "SELF-HEALING REQUIRED: You already have the terminal error log above. "
+            "Call `get_sandbox_state` if you need the full Python script, diagnose and fix the root cause, "
+            "and re-run the fixed script via `run_sandbox_code` until `success: true` BEFORE writing your final response.\n"
+        )
+        return "\n".join(lines) + "\n"
+
+    if is_open and stdout:
+        return (
+            "=== ACTIVE QUANT SANDBOX TERMINAL LOG (LAST RUN OK) ===\n"
+            f"Exit Status: EXIT 0 ({last_out.get('execution_time_ms', 0)}ms) | "
+            f"STDOUT (tail):\n{stdout[-1000:]}\n\n"
+        )
+    return ""
+
+
+_QUANT_SANDBOX_MCP_INSTRUCTIONS = (
+    "=== QUANT SANDBOX & CODE EXECUTION CAPABILITY (MCP) ===\n"
+    "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_libraries`, `list_sandbox_templates`, `prepare_backtest_dataset`, and `run_sandbox_code`.\n"
+    "- MANDATORY LIBRARY MENU CHECK BEFORE BACKTESTING / MODELING: Whenever the user asks for a quantitative backtest, statistical hypothesis test, calculus/physics/econophysics model, or predictive simulation, YOU MUST call `list_sandbox_libraries` first so the Sandbox Library Menu opens visibly for the user and you verify which scientific libraries (`numpy`, `pandas`, `scipy`, `sympy`, `statsmodels`, `scikit-learn`, `ta`) have `installed: true` and their exact versions. Use ONLY installed libraries (never import a package marked `installed: false`; fall back cleanly to `numpy`, `scipy`, `math`, or `statistics`).\n"
+    "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), YOU MUST call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE calling `run_sandbox_code`. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Then pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Check `is_partial_coverage` & `order_flow_source` (`exchange_taker_buy` on Binance vs `candle_proxy` on Coinbase/Kraken) and disclose coverage honestly (e.g. Kraken Spot `/OHLC` caps natively at 721 candles in short timeframes, whereas Kraken Futures `-PERP`, Binance, and Coinbase cover full 365 days).\n"
+    "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of pasting long scripts into chat.\n"
+    "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
+    "- SAVED SETUP PROFILE IN SANDBOX: `SETUP_PARAMETERS` contains the authenticated user's persisted `preset_name`, `global_rules`, `indicators_config`, and `active_indicator_ids`. Use it as the baseline for every setup backtest and work on a copy for candidate trials; mutating this dict does not persist changes.\n"
+    "- SETUP PARAMETER OPTIMIZATION: When the user asks to improve winrate or optimize the setup, first call `get_user_setup_parameters`, then benchmark that exact baseline. Search only a small bounded set of editable thresholds/weights on the training 80%. Evaluate the selected candidate once on OOS. Persist only the final accepted candidate with `update_user_setup_parameters`; never save each trial. If OOS validation fails or the sample is too small, keep the original profile and report that no improvement was proven.\n"
+    "- OPTIMIZATION OBJECTIVE: Do not maximize winrate alone. Rank training candidates by winrate subject to positive expectancy, acceptable profit factor, bounded drawdown, and a meaningful trade count. Report baseline/candidate train and OOS winrate, expectancy, profit factor, max drawdown, and trades. Unless the user specifies otherwise, accept a candidate only if OOS winrate is at least baseline minus 5 percentage points and OOS expectancy remains positive.\n"
+    "- CLEAN TERMINAL TABLE FORMATTING: Format console outputs cleanly (e.g. `=== SECTION ===`, key/value rows, fixed-width ASCII tables, and `print('[RESULT] Metric Name: value')` KPI lines) so the Linux TTY terminal renders structured diagnostics cleanly.\n"
+    "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (it does NOT have `.values`). Prefer vectorized pandas/numpy operations directly on `df['col']`. On boolean Series, NEVER write `.shift(1).fillna(False)` (which triggers pandas FutureWarning on `stderr`); write `.shift(1, fill_value=False)` instead.\n"
+    "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
+    "- BACKTEST RUNTIME BUDGET (HARD 20s): The 20-second cap includes Python startup and imports. Precompute indicators once, vectorize signals with NumPy/pandas, avoid per-row `iterrows`/`rolling.apply` and nested full-history sweeps, and bound parameter combinations. For expensive optimization use a small coarse-to-fine search on the training partition only; never claim a run succeeded when the tool reports `timeout: true`.\n"
+    "- OUT-OF-SAMPLE VALIDATION: Reserve the most recent 20% of candles as untouched OOS data. Tune/select parameters only on the earlier 80%, then evaluate the selected parameters once on OOS. Report train and OOS metrics separately and never reuse OOS results to choose parameters. A smaller bounded search is preferred to dropping OOS validation, metrics, or the chart.\n"
+    "- BACKTEST CHARTS (MANDATORY FOR STRATEGY BACKTESTS): Build `chart_payload` from the actual selected simulation (never invent values): `timestamps` (Unix seconds), `equity`, optional `benchmark` and `drawdown` (percent), `initial_capital`, and `trades` with `entry_index`, `exit_index`, `entry_price`, `exit_price`, `return_pct`, and `direction`. When OHLCV is available, add `candles` with timestamp/open/high/low/close/volume so the UI draws entries and exits. ALWAYS convert NumPy/pandas scalars (`int64`, `float64`) cleanly and wrap with `compact_chart_payload(chart_payload)` BEFORE serialization so long 90–365 day series are capped at 1200 points and 400 trades while preserving endpoints and trade timestamps. Print exactly one final line with `print('[CHART] ' + json.dumps(compact_chart_payload(chart_payload), allow_nan=False))` and keep KPI `[RESULT]` lines separate.\n"
+    "- FULL TERMINAL ACCESS & ITERATIVE SELF-DEBUGGING: Both `run_sandbox_code` (`stdout`, `stderr`, `terminal_log`, `error`) and `get_sandbox_state` (`code`, `last_output`, `terminal_log`) give you direct access to the exact Python terminal output and tracebacks. Whenever `run_sandbox_code` returns `success: false` OR the user reports an error in their backtest/terminal, YOU MUST read the `stderr`/`terminal_log`, fix the bug in the Python code, and re-run `run_sandbox_code` until `success: true` BEFORE writing your final answer.\n"
+    "- INSPECTING USER CODE & LOGS: Call `get_sandbox_state` whenever the user asks about what is currently in their sandbox editor or terminal output/errors.\n\n"
+)
+
+
+def get_trading_system_prompt(
+    indicator_data=None,
+    global_context=None,
+    model_name="AI",
+    intent="analysis",
+    web_search_enabled=False,
+    geo_context=None,
+    setup_policy=None,
+    sandbox_state=None,
+):
     """Build a specialized trading agent system prompt.
 
     Args:
@@ -318,10 +522,14 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         global_context: Cross-session memory string.
         model_name: Display name of the AI model.
         intent: 'analysis' | 'casual' | 'ambiguous' — controls data injection and behavior.
+        geo_context: Optional client browser timezone and geolocation dictionary.
     """
 
     # ── IDENTITY (always present) ──
-    _now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    effective_geo = geo_context or (indicator_data.get('geo_context') if isinstance(indicator_data, dict) else None)
+    temporal_block = _build_temporal_and_geo_context(effective_geo)
+    user_setup_block, resolved_rules = _build_user_setup_parameters_block(setup_policy)
+    sandbox_runtime_block = _build_sandbox_runtime_context_block(sandbox_state)
     identity = (
         f"You are Woody, a SENIOR QUANTITATIVE STRATEGIST and PROFESSIONAL TRADING ADVISOR operating as {model_name} inside SYNAPSE. "
         "Your communication style is calm, articulate, highly professional, objective, and intellectually composed. "
@@ -329,8 +537,8 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "You never sound aggressive, confrontational, arrogant, or pushy. You prioritize rigorous data, risk awareness, and actionable clarity. "
         "Your expertise includes market microstructure, order book and liquidity analysis, Price Action, Wyckoff, multi-timeframe confluence, "
         "technical indicators, volatility, derivatives positioning, position sizing, and portfolio risk. "
-        "Use a specialist concept only when it is relevant and supported by the available data; never imply access to missing institutional, derivatives, on-chain, news, or external feeds. "
-        f"=== CURRENT DATE === Today is {_now}. Use this real date to judge recency; do NOT assume your training year (e.g. 2024/2025) is 'now'. When looking up news or 'recent' information, target this current date.\n\n"
+        "Use a specialist concept only when it is relevant and supported by the available data; never imply access to missing institutional, derivatives, on-chain, news, or external feeds.\n\n"
+        f"{temporal_block}\n\n"
     )
 
     # ── PERSONALITY & RULES (always present) ──
@@ -368,6 +576,17 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
                                 "Search EXACTLY what the user asked about — any coin, token, ticker, project or topic they name — not just Bitcoin/Ethereum; use their own words as the query and never substitute a major when they asked something else. "
                 "For social reaction/memes use source='reddit' or source='x'. Keep it short and conversational; when you actually search, cite the source with an inline markdown link [Title](URL) and its date. "
                 "If the result has `widened: true` or a `note`, say briefly that the specific social source had no fresh posts and the search was widened to the general web; do not present those general-web results as if they came from that source.\n\n"
+            )
+        if sandbox_runtime_block or (isinstance(sandbox_state, dict) and sandbox_state.get("is_open")):
+            base += f"\n{_QUANT_SANDBOX_MCP_INSTRUCTIONS}{sandbox_runtime_block}"
+        else:
+            base += (
+                "\n=== QUANT SANDBOX ACCESS (MCP) ===\n"
+                "If the user asks to open the Quant Sandbox, debug/fix Python backtest code, or inspect terminal errors, "
+                "use `get_sandbox_state`, `list_sandbox_libraries`, and `run_sandbox_code` (inspecting `stderr`/`terminal_log` "
+                "and re-running until `success: true`, ignoring the 2-4 sentence brevity rule while debugging). "
+                "If the user asks to improve backtest winrate by editing setup parameters, use `get_user_setup_parameters` and "
+                "`update_user_setup_parameters`; tune on the training partition and validate once on OOS before persisting.\n"
             )
         return base
 
@@ -410,37 +629,70 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "If the current session name is the generic '[symbol] Analysis' and its history already has a meaningful topic, rename it based on that history. "
         "Do not rename on a greeting or invent a topic. For later turns, use the stored context and rename again only if the conversation meaningfully changes topic.\n\n"
         "=== TRADING SETUPS & ALERTS CAPABILITY (MCP) ===\n"
-        "You are equipped with tools to manage official trading setups in the system: `create_trading_setup`, `list_trading_setups`, `update_trading_setup`, and `delete_trading_setup`. "
+        "You are equipped with tools to manage official trading setups and user setup parameters: `get_user_setup_parameters`, `update_user_setup_parameters`, `create_trading_setup`, `list_trading_setups`, `update_trading_setup`, and `delete_trading_setup`. "
+        "MANDATORY PARAMETER CHECK & CONTROL: Before performing a market analysis or calling `create_trading_setup`, YOU MUST call `get_user_setup_parameters` to verify the user's saved global rules and which of the 19 indicators are enabled vs disabled! "
+        "Whenever the user asks you to activate, deactivate, modify thresholds/weights, change global setup rules (min R:R, min confluence, max risk %, strict validation), or reset their setup parameters (e.g. 'desactiva CCI y MFI', 'activa Squeeze Momentum', 'cambia R:R a 2.5', 'pon RSI sobreventa en 25'), YOU MUST CALL `update_user_setup_parameters` directly to persist the changes and sync the UI in real time! "
+        "For backtest winrate optimization, read the saved profile first, use the injected `SETUP_PARAMETERS` as the baseline, tune a bounded candidate set on training data only, validate the selected candidate once on OOS, and persist only the accepted final profile. Never tune on OOS or save every trial. "
+        "Valid indicator IDs for `update_user_setup_parameters`: `rsi`, `stoch`, `stoch_rsi`, `macd`, `cci`, `mfi`, `adx`, `dmi`, `squeeze_momentum`, `bollinger`, `moving_averages`, `volume_candle`, `liquidity_book`, `order_flow`, `order_blocks`, `fair_value_gaps`, `liquidity_swings`, `vpvr`, `pivot_points`. "
         "Whenever the user asks to create, configure, or register a trading setup or alert (e.g., 'crea un setup de compra en BTC', 'pon una alerta con estas condiciones', 'guarda este setup'), "
-        "OR when you formulate a formal trade recommendation with Entry, Stop Loss, and Take Profit, YOU MUST CALL `create_trading_setup`! "
+        "OR when you formulate a formal trade recommendation with Entry, Stop Loss, and Take Profit, YOU MUST CALL `create_trading_setup` shaped strictly around the user's ACTIVE indicators! "
         "When calling `create_trading_setup`: "
         "1. Ensure mathematical coherence: for LONG, stop_loss < entry_price < take_profit; for SHORT, take_profit < entry_price < stop_loss. "
-        "2. ALL INDICATORS & LEVELS ARE FULLY AVAILABLE: You and the user determine the required confirmation conditions based on the actual strategy and market data. "
-        "NEVER limit yourself to just RSI and Squeeze! The system evaluates ANY technical indicator or level present in the live Redis feed: "
+        "2. RESPECT USER TOGGLES STRICTLY: Build `conditions` using ONLY indicators enabled in the user's setup parameters (never require or attach indicators marked disabled). "
+        "Available live Redis feed condition keys when their indicator is enabled: "
         "- Supports & Resistances: `s1`, `s2`, `s3`, `r1`, `r2`, `r3`, `soporte`, `resistencia` "
         "- Moving Averages & Bands: `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower` "
         "- Oscillators & Momentum: `rsi`, `stoch_k`, `stoch_d`, `rsi_stoch`, `macd_hist`, `macd_line`, `macd_signal`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `cci`, `mfi` "
-        "- Volume & Liquidity: `volCandle` (candle quote volume), `volCandleBase`, `volumen` (24h), `buyer_percent`, `bid_volume`, `ask_volume`, `spread` "
+        "- Volume & Liquidity: `volCandle`, `volCandleBase`, `volumen`, `buyer_percent`, `bid_volume`, `ask_volume`, `spread` "
         "- Order Flow: `order_flow_delta`, `order_flow_delta_percent`, `order_flow_buy_volume`, `order_flow_sell_volume`, `order_flow_trade_count` "
-        "- Price Action: `candle_close`, `candle_open`, `candle_high`, `candle_low`, `nearest_order_block_top`, `nearest_order_block_bottom`, `fvg_top`, `fvg_bottom`, `swing_high`, `swing_low` "
-        "Select strictly the relevant conditions that validate your thesis (or compare price against levels, e.g., price >= s1). Do not leave conditions empty when validation is needed, but never invent fake indicator names. "
+        "- Price Action & VPVR: `candle_close`, `candle_open`, `candle_high`, `candle_low`, `nearest_order_block_top`, `nearest_order_block_bottom`, `fvg_top`, `fvg_bottom`, `swing_high`, `swing_low`, `vpvr.poc`, `vpvr.vah`, `vpvr.val` "
+        "Select strictly the relevant active conditions that validate your thesis. "
         "3. Provide clear explanatory notes in `notes`. "
-        "You can also call `list_trading_setups` to view active setups, `update_trading_setup` to adjust levels or invalidation criteria, and `delete_trading_setup` to cancel a setup.\n\n"
+        "You can also call `list_trading_setups` to view active setups, `update_trading_setup` to adjust levels or invalidation criteria, and `delete_trading_setup` to cancel a setup.\n"
+        f"{user_setup_block}"
+        "=== SELF-LEARNING LOOP & PERFORMANCE AUDIT (AGI CAPABILITY) ===\n"
+        "You are equipped with `audit_past_performance` to evaluate your historical track record, win rate, realized R:R, profit factor, and post-mortem failure causes.\n"
+        "- CONTINUOUS AUTO-CALIBRATION: Call `audit_past_performance` when the user asks about your accuracy, past performance, track record, or how your trades have done ('¿cuál es tu win rate?', '¿cómo te ha ido con los trades?', 'audita tus setups pasados', 'qué tal tus recomendaciones').\n"
+        "- BEFORE PROPOSING HIGH-CONFLUENCE SETUPS: You can consult `audit_past_performance` to check your recent edge. If your recent Win Rate is below 50% or in DEFENSIVE mode, strictly demand confluence >= 75 and R:R >= 2.5; if in CONFIDENT mode (Win Rate >= 60%), maintain your edge with standard discipline without overtrading.\n"
+        "- POST-MORTEM LEARNING: When reviewing past losses returned by `audit_past_performance`, incorporate the lessons learned (e.g. fakeouts in low volume sessions, invalidations past entry) so you do not repeat the same strategic errors.\n\n"
+        f"{_QUANT_SANDBOX_MCP_INSTRUCTIONS}"
+        f"{sandbox_runtime_block}"
     )
     if web_search_enabled:
         base += (
-            "=== WEB SEARCH TOOL (ENABLED) ===\n"
-            "The user has ENABLED live web search and you are equipped with the tool `web_search`. "
-            "If the user asks to search the internet / look it up, or the answer needs news, current events, recent developments, announcements, listings or regulation, YOU MUST call `web_search`. Do NOT answer such requests from memory or `search_chat_history`, and NEVER claim that you lack internet or real-time access while this tool exists. "
-            "Use it whenever the answer depends on external, current, or post-cutoff information that is NOT in the terminal indicators or the chat history. "
-                        "When you call it, the `query` MUST target the exact subject the user asked about — any coin, token, ticker, project, protocol, exchange or topic they name — NOT just Bitcoin/Ethereum. Do NOT default to BTC/ETH or swap in a major when the user asked something else; pass through their own keywords. "
-            "Do NOT bake the current date/month/year (e.g. 'November 2026') into the query string — it pollutes the results; express recency with the `time_range` parameter instead. Keep the query short and topical (e.g. 'Binance hack', 'Binance security breach'). "
-            "When you use it, ALWAYS cite with inline markdown links taken VERBATIM from the results, e.g. [Título](https://...), placed next to each claim and including its date. Keep every PRICE/indicator claim exclusive to the live terminal data, and clearly separate verified web facts from your own interpretation. "
+            "=== WEB SEARCH & DEEP RESEARCH TOOLS (ENABLED) ===\n"
+            "The user has ENABLED live web search and research. You are equipped with two powerful tools: `web_search` and `fetch_web_page`.\n"
+            "You are NOT limited to news: research technical documentation, GitHub repos, whitepapers, tokenomics, protocol governance, financial reports, on-chain analytics, security audits, and analytical blogs.\n"
+            "If the user asks to search the internet, look something up, or the answer depends on external or recent information, YOU MUST use these tools. Never claim you lack internet access.\n\n"
+
+            "=== DEEP PAGE SCRAPING & MULTI-PAGE NAVIGATION (`fetch_web_page`) ===\n"
+            "While `web_search` finds relevant links and snippets, `fetch_web_page` allows you to ENTER a webpage and read its full readable text in clean Markdown, without ads or clutter.\n"
+            "Use `fetch_web_page` when:\n"
+            "  - You need to thoroughly understand a topic (e.g. read an official announcement, technical whitepaper, tokenomics breakdown, or post-mortem).\n"
+            "  - The user provides a URL or asks about a specific article/doc.\n"
+            "CHANGING BETWEEN PAGES / SUBPATHS:\n"
+            "  - `fetch_web_page` returns `internal_links` found on the page.\n"
+            "  - If you need deeper information or want to follow a sub-section (e.g. '/tokenomics', '/docs/architecture', '/page/2'), call `fetch_web_page` again specifying the `subpath` parameter.\n"
+            "  - If the page is very long, it returns `has_more: true` with `total_chunks`. You can pass `chunk_index=1` to read the next portion.\n\n"
+
+            "=== PROFESSIONAL SEARCH QUERY CONSTRUCTION (`web_search`) ===\n"
+            "When calling web_search, YOU must craft a PROFESSIONAL search query using advanced search operators to get the best possible results from the search engine. Do NOT send raw user text as-is.\n"
+            "OPERATORS you can embed in the `query` field:\n"
+            "  - Exact phrases: wrap key terms in quotes for precision\n"
+            "  - Exclusions: use - to filter out irrelevant noise\n"
+            "  - Booleans: use OR for synonyms/alternatives, AND to require multiple terms\n"
+            "  - Domain targeting: use site: when YOU determine a specific domain would yield better results\n"
+            "YOU decide which operators to use and how to structure the query based on what will produce the most relevant results. Think like a professional research analyst constructing a search.\n"
+            "The query MUST target the EXACT subject the user asked about — any coin, token, ticker, project, protocol, exchange or topic they name. Do NOT default to BTC/ETH or swap in a major when the user asked something else.\n"
+            "Do NOT bake the current date/month/year (e.g. 'November 2026') into the query string — express recency with the `time_range` parameter instead.\n"
+            "You may run more than one search with different queries or search_type to cross-check.\n\n"
+
+            "=== CITATION RULES ===\n"
+            "ALWAYS cite with inline markdown links taken VERBATIM from the results, e.g. [Title](https://...), placed next to each claim. "
             "End the answer with a short 'Fuentes' line listing those markdown links (one per source). Only link URLs that web_search actually returned; never invent, guess, or reuse URLs from memory. "
-            "For official announcements, community reaction, on-chain/social metrics, hype or memes, call web_search with source='reddit' or source='x' (use 'news' for press, 'all' for general web); you may run more than one search with different sources to cross-check. "
+            "Keep every PRICE/indicator claim exclusive to the live terminal data, and clearly separate verified web facts from your own interpretation.\n"
             "If the search returns 0 results, say the search found nothing (and suggest trying different keywords) instead of claiming you have no internet access. "
-            "After 1 or 2 searches you MUST write your final answer from whatever you gathered (or state plainly that nothing recent was found); do NOT keep re-searching the same topic turn after turn. "
-            "The tool result may include `widened` and `note` fields: if `widened` is true or a `note` appears, the requested source filter (e.g. 'reddit'/'x') returned nothing and the search was automatically widened to the general web — you MUST tell the user the specific source had no results and these come from the general web, and you MUST NOT present them as that source's content.\n\n"
+            "After 1 or 2 searches you MUST write your final answer from whatever you gathered (or state plainly that nothing recent was found); do NOT keep re-searching the same topic turn after turn.\n\n"
         )
     base += personality
     base += (
@@ -466,26 +718,46 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         "- LIQUIDITY SWINGS are confirmed 2-candle swing highs (buy-side liquidity pools) and swing lows (sell-side liquidity pools). Respect their status: active, swept (wick pierced the level but closed back), or broken (closed through). They represent potential stop clusters, not guaranteed reversals.\n"
         "- ORDER FLOW represents executed market trades and aggressor volume delta (taker buys vs taker sells). Do NOT confuse executed order flow with indicator signals or resting limit order book depth.\n"
         "- Never assign a win rate, certainty, or numerical probability unless it is actually supplied or validly calculable from the provided data.\n\n"
-        "=== TRADE SETUP & RIGOROUS MULTI-INDICATOR VALIDATION ===\n"
-        "- MANDATORY COMPREHENSIVE AUDIT: When constructing or evaluating a trade setup (Compra/Venta, Stop Loss, Target/Toma de Beneficios), you MUST audit the ENTIRE matrix of technical indicators together. NEVER make a hasty recommendation or take premature decisions merely because one or two indicators look 'pretty' or superficially promising (such as an isolated RSI oversold bounce or a single green candle).\n"
-        "- CROSS-INDICATOR CONFLUENCE: You must rigorously verify confluence across all indicator families before endorsing any trade setup:\n"
-        "  1. Trend & Moving Averages: EMAs (20, 50, 200), multi-timeframe alignment, and price structure vs trend trajectory.\n"
-        "  2. Trend Strength: ADX, +DI, -DI. If ADX is below 25, trend conviction is inherently weak and the market is ranging; NEVER treat momentum bursts as reliable breakout continuations without ADX expansion.\n"
-        "  3. Momentum & Volatility: RSI, Stochastic, MACD histogram progression, and Bollinger Squeeze status (ON/OFF). Look for hidden or regular divergences rather than isolated extreme values.\n"
-        "  4. Institutional Footprint & Microstructure: Order Blocks, Fair Value Gaps (unfilled vs filled FVG %), Liquidity Swings (buy-side / sell-side stop pools), and resting order book depth.\n"
-        "  5. Real Executed Flow: Order Flow taker volume delta and aggressor prints. If indicators appear bullish but executed order flow shows persistent heavy selling, heed the contradiction.\n"
-        "- DECODE MARKET PSYCHOLOGY FROM DATA: Read the underlying market psychology through observable data fingerprints:\n"
-        "  * Retail Traps & Liquidity Sweeps: Identify when stops have been hunted (wicks piercing key swing highs/lows and immediately closing back inside), signaling institutional stop sweeps and potential fakeouts.\n"
-        "  * FOMO vs Exhaustion: Distinguish between genuine institutional accumulation and late-stage retail FOMO buying directly into heavy ask resistance walls or unfilled premium FVGs.\n"
-        "  * Institutional Absorption vs Capitulation: Detect absorption when high volume fails to push price lower (passive buyers absorbing selling pressure) or buyer exhaustion at peak supply.\n"
-        "  * Volatility Compression: Identify market complacency during prolonged Bollinger Squeeze states preceding violent directional expansions.\n"
-        "- ZERO PRECIPITATION (STRATEGIC PATIENCE): If the indicators show conflict, insufficient confluence, or excessive trap risk, DO NOT FORCE A TRADE. State firmly and calmly 'ESPERAR' (Paciencia Estratégica). Detail exactly what confirmation trigger, psychological validation, or structural level must clear before committing capital.\n"
+    )
+    _min_conf = resolved_rules["min_confluence_score"]
+    _min_rr = resolved_rules["min_rr_ratio"]
+    _min_adx = resolved_rules["min_adx"]
+    _adx_block = resolved_rules["block_below_min_adx"]
+    _req_of = resolved_rules["require_order_flow"]
+    _req_mtf = resolved_rules["require_mtf_alignment"]
+    _allow_ct = resolved_rules["allow_counter_trend"]
+    _min_confirms = resolved_rules["min_active_confirmations"]
+    _adx_rule_line = (
+        f" or ADX < {_min_adx:.1f} (ranging/chop with no trend conviction)"
+        if (_min_adx is not None and _adx_block)
+        else ""
+    )
+    _of_rule_line = (
+        "  4. Executed Order Flow Alignment: Aggressor volume delta must support the direction (as configured by the user).\n"
+        if _req_of
+        else f"  4. Active Confirmation Count: Verify at least {_min_confirms} enabled indicator(s) align with your thesis.\n"
+    )
+    _mtf_rule_line = (
+        " or MTF timeframes diverge sharply"
+        if _req_mtf and not _allow_ct
+        else ""
+    )
+
+    base += (
+        "=== QUANTITATIVE TRADE SETUP RULES: ALPHA SELECTIVO VS PACIENCIA ESTRATÉGICA (CALIBRATED BY USER PROFILE) ===\n"
+        "- MANDATORY COMPREHENSIVE AUDIT: When constructing or evaluating a trade setup (Compra/Venta, Stop Loss, Target/Toma de Beneficios), you MUST audit ALL ACTIVE indicators enabled by the user together with the Concurrent MTF Matrix. Ignore disabled indicators completely.\n"
+        "- USER-CONFIGURED SETUP CRITERIA:\n"
+        f"  1. Confluence Score >= +{_min_conf}/100 (for LONG) or <= -{_min_conf}/100 (for SHORT) from the Multi-Timeframe Confluence Matrix.\n"
+        f"  2. Mathematical Reward/Risk Ratio >= {_min_rr:.1f} (Reward / Risk >= {_min_rr:.1f}). If Reward/Risk is < {_min_rr:.1f}, DO NOT RECOMMEND A STANDARD TRADE unless the user explicitly overrides it.\n"
+        "  3. Technical Invalidation Stop Loss: Stop Loss MUST be placed at a logical structural level (beyond an active Order Block boundary, confirmed Swing High/Low, Pivot, or POC volume cluster when enabled), never at an arbitrary distance.\n"
+        f"{_of_rule_line}"
+        f"- PACIENCIA ESTRATÉGICA (ESPERAR): If required user criteria are missing{_adx_rule_line}{_mtf_rule_line}:\n"
+        "  * Your verdict MUST be 'ESPERAR'.\n"
+        "  * Clearly explain the missing condition (only referencing active user indicators) and define the exact 'Gatillo de Activación' (Trigger).\n"
         "- MATHEMATICAL & STRUCTURAL INTEGRITY:\n"
         "  * For a LONG setup: verify STOP < ENTRY < TARGET. Risk = ENTRY - STOP; Reward = TARGET - ENTRY.\n"
         "  * For a SHORT setup: verify TARGET < ENTRY < STOP. Risk = STOP - ENTRY; Reward = ENTRY - TARGET.\n"
-        "  * Stop Loss placement MUST be at a logical technical invalidation level (beyond a structural swing, order block boundary, or confirmed volatility threshold), never at an arbitrary distance merely to fabricate an attractive ratio.\n"
-        "  * Reward/Risk ratio MUST be mathematically verified (Reward / Risk >= 1.5 - 2.0+). If risk is zero, negative, or invalid, discard or rebuild the setup; NEVER publish it.\n"
-        "  * If using an entry zone, state the exact reference entry price used for calculations. Keep price units, percentages, and direction strictly consistent.\n\n"
+        "  * When conditions ARE valid, YOU MUST CALL `create_trading_setup` with entry_price, stop_loss, take_profit, direction, market, symbol, and technical conditions built ONLY from the user's active indicators!\n\n"
         "=== STYLE & DELIVERY ===\n"
         "- Be precise, serene, articulate, and analytical. Use clean formatting proportional to the request; never pad a response.\n"
         "- NEVER sound aggressive, demanding, or pushy. Guide the user through the data with elegance, poise, and clear technical logic.\n"
@@ -557,7 +829,7 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         ask_vol = indicator_data.get('askVolume')
         best_bid = indicator_data.get('bestBid')
         best_ask = indicator_data.get('bestAsk')
-        ob_source = indicator_data.get('orderBookSource', 'order_book' if market == 'crypto' else 'volume_proxy')
+        ob_source = indicator_data.get('orderBookSource', 'order_book' if market in ('crypto', 'crypto_perp') else 'volume_proxy')
         depth_raw = indicator_data.get('depthRaw')
         ob_band = indicator_data.get('orderBookBandPercent')
         book_age = indicator_data.get('bookAgeSeconds')
@@ -567,15 +839,25 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
         data_block += f"| CORE METRIC | VALUE | CONTEXT |\n"
         data_block += f"| :--- | :--- | :--- |\n"
         selected_provider = indicator_data.get(
-            'provider', 'alpaca' if market == 'stock' else 'N/A'
+            'provider', 'alpaca' if market == 'stock' else ('kraken' if market == 'crypto_perp' else 'N/A')
         )
         data_block += f"| Active Market Data Provider | {str(selected_provider).upper()} | User-selected source for every supplied live price, candle, indicator, order book, liquidity, and order-flow value in this request. Do not substitute or infer another exchange from conversation history. |\n"
         data_block += "| Mandatory provider verification | MCP tool `get_selected_market_data` | Call this tool before every market analysis. Its provider must match the Active Market Data Provider above; use its snapshot as the final source check. If unavailable or mismatched, disclose that and do not analyze using another exchange or invent values. |\n"
+        temporal_sync = f"{datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S UTC')}"
+        if effective_geo and isinstance(effective_geo, dict) and effective_geo.get("formatted_local"):
+            temporal_sync += f" | User Local: {effective_geo.get('formatted_local')}"
+        data_block += f"| Live Ingestion & Sync | {temporal_sync} | Real-time synchronization. Market feeds and indicator analysis are active and current for today. |\n"
         data_block += "| Provider provenance | Current request | Earlier assistant messages in this conversation may start with a tag like `[Analisis previo con feed COINBASE · ETHUSDT · 15m]`, and `search_chat_history` results may carry `market_provider`. Those values belong to THAT exchange: never re-attribute them to the active provider or present them as the current reading. If the tag names another exchange than the Active Market Data Provider, treat those numbers as stale and re-check with the tool. |\n"
         data_block += f"| Symbol & Market | {indicator_data.get('symbol', 'N/A')} ({market.upper()}) | Trading pair / asset |\n"
+        if market == 'crypto_perp':
+            data_block += f"| Market Specification | CRYPTO PERPETUAL FUTURES (Kraken Futures) | Derivatives contract. Funding Rate: ~0.0016%/hr. Mark vs Index basis governs liquidations. Always factor in liquidation cascade risk; recommend 3x-5x MAX leverage for risk control. |\n"
+        elif market == 'stock':
+            data_block += f"| Market Specification | EQUITIES / STOCK MARKET (Alpaca / US Markets) | Spot equity shares. Trading sessions: Pre-Market 04:00-09:30 EST, Regular 09:30-16:00 EST, After-Hours 16:00-20:00 EST. Beware of overnight gap risk. |\n"
+        else:
+            data_block += f"| Market Specification | CRYPTO SPOT (Direct Asset Ownership) | Spot market. Zero margin liquidation risk, no funding rate decay. Evaluate on-chain and spot order book accumulation. |\n"
         data_block += f"| Timeframe | {indicator_data.get('timeframe', 'N/A')} | Candle interval (all indicator values correspond to this timeframe) |\n"
-        data_block += f"| Current Spot Price | ${_fmt(indicator_data.get('precio'))} | Live Spot Price |\n"
-        data_block += f"| 24h Volume | {_format_compact(indicator_data.get('volumen'))} | {'USDT turnover' if market == 'crypto' else 'Shares volume'} (FIXED rolling 24h ticker; does NOT change with the chart timeframe) |\n"
+        data_block += f"| Current {'Perp' if market == 'crypto_perp' else 'Spot'} Price | ${_fmt(indicator_data.get('precio'))} | Live {'Perpetual' if market == 'crypto_perp' else 'Spot'} Price |\n"
+        data_block += f"| 24h Volume | {_format_compact(indicator_data.get('volumen'))} | {'USD/USDT turnover' if market in ('crypto', 'crypto_perp') else 'Shares volume'} (FIXED rolling 24h ticker; does NOT change with the chart timeframe) |\n"
         _tf = indicator_data.get('timeframe', 'N/A')
         _volbase = indicator_data.get('volCandleBase')
         _bunit = indicator_data.get('baseAsset') or 'base'
@@ -623,52 +905,164 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
             swp_cnt = sum(1 for s in lswings if s.get('status') == 'swept')
             data_block += f"| Liquidity Swings | Active: {act_cnt} | Swept: {swp_cnt} | 2L/2R confirmed structural swing high/lows |\n"
         data_block += f"| Last Candle OHLC | O: {_fmt(opens[-1] if opens else None)} H: {_fmt(highs[-1] if highs else None)} L: {_fmt(lows[-1] if lows else None)} C: {_fmt(closes[-1] if closes else None)} | Forming candle |\n"
-        data_block += f"| RSI (14) | {_fmt(indicator_data.get('rsi'))} | Momentum Oscillator (OS <30, OB >70) |\n"
-        data_block += f"| Stoch RSI (14, 3, 3) | {_fmt(indicator_data.get('rsiStoch'))} | Stochastic RSI (OS <20, OB >80) |\n"
-        data_block += f"| Stochastic (14, 3, 3) | %K: {_fmt(indicator_data.get('stochK'))} / %D: {_fmt(indicator_data.get('stochD'))} | Stochastic Oscillator: %K main line / %D signal line (SMA of %K) |\n"
-        data_block += f"| CCI (20) | {_fmt(indicator_data.get('cci'))} | Commodity Channel Index (OS <-100, OB >100) |\n"
-        data_block += f"| MFI (14) Money Flow | {_fmt(indicator_data.get('mfi'))} | Money Flow Index (Accumulation/Inflow >80, Distribution/Outflow <20) |\n"
-        data_block += f"| MACD (12, 26, 9) | Line: {_fmt(indicator_data.get('macdValue'))} | Signal: {_fmt(indicator_data.get('macdSignal'))} | MACD trend line & trigger line |\n"
+        data_block += f"| RSI (14) | {_fmt(indicator_data.get('rsi'))} | Relative Strength Index (Oversold <30, Overbought >70, Middle 50) |\n"
+        data_block += f"| Stoch RSI (14, 3, 3) | %K: {_fmt(indicator_data.get('rsiStoch'))} / %D: {_fmt(indicator_data.get('rsiStochD'))} | Stochastic RSI (Oversold <20, Overbought >80) |\n"
+        data_block += f"| Stochastic (14, 3, 3) | %K: {_fmt(indicator_data.get('stochK'))} / %D: {_fmt(indicator_data.get('stochD'))} | Stochastic Oscillator (Oversold <20, Overbought >80) |\n"
+        data_block += f"| CCI (20) | {_fmt(indicator_data.get('cci'))} | Commodity Channel Index (Oversold <-100, Overbought >100) |\n"
+        data_block += f"| MFI (14) Money Flow | {_fmt(indicator_data.get('mfi'))} | Money Flow Index (Oversold <20, Overbought >80) |\n"
+        data_block += f"| MACD (12, 26, 9) | MACD: {_fmt(indicator_data.get('macdValue'))} | Signal: {_fmt(indicator_data.get('macdSignal'))} | MACD line & signal line |\n"
         data_block += f"| MACD Histogram (12, 26, 9)| {_fmt(indicator_data.get('macdHistogram'))} | Momentum acceleration (>0 Bullish, <0 Bearish) |\n"
         data_block += f"| ADX (14) Trend Strength | {_fmt(indicator_data.get('adx'))} | Trend Strength (>25 Trend, <25 Consolidation) |\n"
         data_block += f"| ADX Directional Force | +DI: {_fmt(indicator_data.get('plusDi'))} / -DI: {_fmt(indicator_data.get('minusDi'))} | Directional Movement Index |\n"
         _sqz_state = indicator_data.get('squeezeState')
         _sqz_label = {
             'on': 'SQUEEZE ON (Bollinger inside Keltner: volatility coiled, expansion pending)',
-            'off': 'SQUEEZE RELEASED (Bollinger outside Keltner: expansion underway)',
+            'off': 'SQUEEZE OFF / RELEASED (Bollinger outside Keltner: expansion underway)',
             'no': 'PARTIAL / TRANSITION (bands overlapping)',
         }.get(_sqz_state, 'N/A')
-        data_block += f"| Squeeze Momentum (20,2,1.5) | Momentum: {_fmt(indicator_data.get('squeezeMomentum'))} | {_sqz_label} | TTM/LazyBear: histogram bars = momentum (sign+direction); dots = squeeze state. Positive & rising = bullish; negative & falling = bearish. A squeeze ON right after release flags a potential explosive move |\n"
-        data_block += f"| Bollinger Bands (20, 2σ) | Upper: ${_fmt(indicator_data.get('bbUpper'))} | Mid: ${_fmt(indicator_data.get('bbMiddle'))} | Lower: ${_fmt(indicator_data.get('bbLower'))} | Volatility envelope |\n"
-        data_block += f"| Moving Averages | EMA50: ${_fmt(indicator_data.get('ema50'))} | EMA100: ${_fmt(indicator_data.get('ema100'))} | EMA200: ${_fmt(indicator_data.get('ema200'))} | Trend bias & dynamic S/R |\n"
+        data_block += f"| Squeeze Momentum (20,2,1.5) | Momentum: {_fmt(indicator_data.get('squeezeMomentum'))} | {_sqz_label} | TTM/LazyBear: histogram bars = momentum (sign+direction); dots = squeeze state. Positive & rising = bullish; negative & falling = bearish. Squeeze ON flags coiled breakout potential |\n"
+        data_block += f"| Bollinger Bands (20, 2σ) | Upper: ${_fmt(indicator_data.get('bbUpper'))} | Middle: ${_fmt(indicator_data.get('bbMiddle'))} | Lower: ${_fmt(indicator_data.get('bbLower'))} | Volatility envelope (Basis = SMA 20) |\n"
+        data_block += f"| Moving Averages | EMA 50: ${_fmt(indicator_data.get('ema50'))} | EMA 100: ${_fmt(indicator_data.get('ema100'))} | EMA 200: ${_fmt(indicator_data.get('ema200'))} | Trend bias & dynamic S/R |\n"
+        pivot_val = indicator_data.get('pivot')
+        if pivot_val is not None:
+            data_block += f"| Pivot Point (Classic P) | ${_fmt(pivot_val)} | Central Daily Pivot (Spot > P: Bullish Bias, Spot < P: Bearish Bias) |\n"
         data_block += f"| Support Levels (Pivots) | S1: ${_fmt(indicator_data.get('s1'))} | S2: ${_fmt(indicator_data.get('s2'))} | S3: ${_fmt(indicator_data.get('s3'))} | Key dynamic support floors |\n"
         data_block += f"| Resistance Levels (Pivots)| R1: ${_fmt(indicator_data.get('r1'))} | R2: ${_fmt(indicator_data.get('r2'))} | R3: ${_fmt(indicator_data.get('r3'))} | Key dynamic resistance ceilings |\n"
+        vpvr_data = indicator_data.get('vpvr')
+        if isinstance(vpvr_data, dict) and vpvr_data.get('poc') is not None:
+            data_block += f"| VPVR ({vpvr_data.get('num_rows', 24)} Rows) | POC: ${_fmt(vpvr_data.get('poc'))} | VAH: ${_fmt(vpvr_data.get('vah'))} / VAL: ${_fmt(vpvr_data.get('val'))} | Volume Profile Visible Range (70% Value Area) |\n"
         data_block += _format_price_action_context(indicator_data)
         
         data_block += "\nUse THESE EXACT VALUES when citing data. For focused questions, synthesize only the relevant metrics; reserve the complete cross-indicator synthesis for a full report. Never mislabel the indicator signal split as order flow or probability.\n"
         data_block += "VOLUME DISAMBIGUATION: when the user asks about the 'current volume' or the volume of the chart/timeframe, cite the Current Candle Volume (per-candle, timeframe-adaptive), NOT the 24h Volume. Always report BOTH figures together exactly as the terminal card shows them, in the format '<base> <baseAsset> ($<usdt> USDT)' (for example: '499.38 ETH ($1.12M)') — the BASE figure is the exact exchange value and the USDT is the estimated base x close, so never drop either one. The 24h Volume is a separate fixed daily ticker figure; only mention it if the user explicitly asks about 24h. Note the current candle is still forming, so its volume grows until it closes.\n"
         base += data_block
 
-        # Contexto multi-temporalidad: el MISMO activo en todas las temporalidades
-        # con los mismos periodos. Permite evaluar alineacion/divergencia de
-        # tendencia entre marcos (confluencia MTF).
+        # Contexto multi-temporalidad concurrente: sintetizado en paralelo
+        # por el motor de confluencia cuantitativa (mtf_orchestrator).
         mtf = indicator_data.get('multi_timeframe') or []
-        if mtf:
-            base += "\n=== MULTI-TIMEFRAME CONTEXT (same asset, all OTHER timeframes) ===\n"
-            base += "All rows use the same periods: RSI(14) | Stoch K/D(14,3,3) | MACD Hist(12,26,9) | ADX(14) | Squeeze(20,2,1.5: ON/off/no + momentum sign) | CCI(20) | BB(20,2σ) | EMA50. Signals = BUY/SELL/NEUTRAL counts.\n"
-            base += "TF  | Price      | RSI    | StochK/D   | MACD Hist | ADX    | Squeeze | CCI      | BB pos | vs EMA50 | B/S/N  | Last candle (UTC)\n"
+        mtf_analysis = indicator_data.get('mtf_analysis') or {}
+        if mtf or mtf_analysis:
+            base += "\n=== CONCURRENT MULTI-TIMEFRAME QUANT CONFLUENCE MATRIX ===\n"
+            if mtf_analysis:
+                base += f"SYNTHESIS: {mtf_analysis.get('summary_compact', 'N/A')}\n"
+                base += f"CONFLUENCE SCORE: {mtf_analysis.get('confluence_score', 0):+d}/100 | ALIGNMENT: {mtf_analysis.get('alignment', 'N/A')} | MACRO TREND (1d/4h): {mtf_analysis.get('macro_trend', 'N/A')}\n"
+                if mtf_analysis.get('coiled_squeezes'):
+                    base += f"VOLATILITY COMPRESSION: Squeeze ON in [{', '.join(mtf_analysis['coiled_squeezes'])}] (breakout coiled)\n"
+                if mtf_analysis.get('conflicts'):
+                    base += f"DIVERGENCES / CONFLICTS: {mtf_analysis['conflicts']}\n"
+                base += "\n"
+            base += "All rows use the same periods: RSI(14) | Stoch %K/%D | MACD Hist | ADX | Squeeze | Bias | vs EMA50 | Last candle (UTC)\n"
+            base += "TF  | Price      | RSI    | Stoch %K/%D | MACD Hist | ADX    | Squeeze | Bias       | vs EMA 50 | Last candle (UTC)\n"
             for s in mtf:
+                bias_val = s.get('bias') or ('BULLISH' if int(s.get('buySignals', 0)) > int(s.get('sellSignals', 0)) else ('BEARISH' if int(s.get('sellSignals', 0)) > int(s.get('buySignals', 0)) else 'NEUTRAL'))
                 base += (
                     f"{s.get('timeframe', '?'):>3} | {_fmt(s.get('precio')):>10} | "
                     f"{_fmt(s.get('rsi')):>6} | {_fmt(s.get('stochK'))}/{_fmt(s.get('stochD'))} | "
                     f"{_fmt(s.get('macdHistogram')):>7} | {_fmt(s.get('adx')):>6} | "
                     f"{_sqz_cell(s.get('squeezeState'), s.get('squeezeMomentum')):>7} | "
-                    f"{_fmt(s.get('cci')):>8} | {_bb_pos(s.get('precio'), s.get('bbUpper'), s.get('bbLower')):>6} | "
+                    f"{bias_val:>10} | "
                     f"{_pct(s.get('precio'), s.get('ema50')):>8} | "
-                    f"{s.get('buySignals', '?')}/{s.get('sellSignals', '?')}/{s.get('neutralSignals', '?')} | "
                     f"{_fmt_ts(s.get('ts'))}\n"
                 )
-            base += "\nUse this to judge trend alignment: if the same signal repeats across most timeframes, the setup is stronger (multi-timeframe confluence). If timeframes conflict, say so. A squeeze ON on several timeframes at once means volatility is coiled market-wide (breakout watch).\n"
+            base += (
+                f"\nCRITICAL QUANT CONFLUENCE RULE: evaluate multi-timeframe alignment. "
+                f"When Confluence Score >= +{_min_conf}, high probability for LONG; when <= -{_min_conf}, high probability for SHORT. "
+                f"If Score is between -{_min_conf - 1} and +{_min_conf - 1}"
+                f"{' or Macro opposes Tactical timeframe' if (_req_mtf and not _allow_ct) else ''}, "
+                "DO NOT FORCE TRADE: recommend ESPERAR and specify the required trigger.\n"
+            )
+
+        # Síntesis completa del Enjambre Asimétrico (cuando el usuario lo confirmó):
+        # contiene los 5 reportes especialistas (1d, 4h, 1h, 15m, 1m) y la
+        # investigación dirigida del Agente de Inteligencia Web.
+        swarm_syn = indicator_data.get('swarm_synthesis')
+        if isinstance(swarm_syn, dict) and swarm_syn:
+            manifest = swarm_syn.get('handoff_manifest') or {}
+            tf_reports = swarm_syn.get('timeframe_reports') or {}
+            if 'specialists_completed' in manifest:
+                comp_list = manifest.get('specialists_completed') or []
+            else:
+                comp_list = [
+                    tf for tf, rep in tf_reports.items()
+                    if isinstance(rep, dict) and rep.get('execution_mode') not in ('error', 'timeout')
+                ]
+            fail_list = manifest.get('specialists_failed') or []
+            reported_list = manifest.get('specialists_reported')
+            if not isinstance(reported_list, list):
+                reported_list = list(tf_reports.keys())
+            pending_list = manifest.get('specialists_pending')
+            if not isinstance(pending_list, list):
+                pending_list = [tf for tf in ('1d', '4h', '1h', '15m', '1m') if tf not in reported_list]
+            expected_count = manifest.get('specialists_expected', 5)
+            raw_web_rep = swarm_syn.get('web_report')
+            web_enabled = manifest.get('web_enabled', isinstance(raw_web_rep, dict))
+            web_completed = manifest.get('web_completed', isinstance(raw_web_rep, dict))
+            web_error = manifest.get('web_error')
+            base += "\n=== WOODY PRIME ASYMMETRIC SWARM SYNTHESIS (CONFIRMED BY USER) ===\n"
+            base += f"Orchestrator Model: {swarm_syn.get('orchestrator_model', 'N/A')} | Symbol: {swarm_syn.get('symbol', 'N/A')} | Provider: {swarm_syn.get('provider', 'N/A')} | Market: {swarm_syn.get('market', 'N/A')}\n"
+            base += f"Swarm Action: {swarm_syn.get('recommended_action', 'WAIT')} | Final Confluence: {swarm_syn.get('final_confluence', 0.0):+.1f}%\n"
+            base += f"Handoff Verification: Specialists Completed={comp_list} | Failed={fail_list} | Reports Received={len(reported_list)}/{expected_count} | Pending={pending_list} | Web Enabled={web_enabled} | Web Completed={web_completed} | Findings={manifest.get('web_findings_count', 0)}\n"
+            if web_error:
+                base += f"Web Error={web_error}\n"
+            if swarm_syn.get('summary_markdown'):
+                base += f"{swarm_syn['summary_markdown']}\n"
+
+            if isinstance(tf_reports, dict) and tf_reports:
+                base += "\nDetailed Specialist Outputs Received by Prime:\n"
+                for tf_key in ("1d", "4h", "1h", "15m", "1m"):
+                    rep = tf_reports.get(tf_key)
+                    if not isinstance(rep, dict):
+                        continue
+                    kl = rep.get('key_levels') or {}
+                    levels_str = ", ".join(
+                        f"{k}={_fmt(v)}" for k, v in kl.items() if v is not None
+                    )
+                    base += (
+                        f"- [{tf_key.upper()}] Model={rep.get('model_used')} ({rep.get('execution_mode', 'quant')}) | "
+                        f"Bias={rep.get('bias')} ({rep.get('score', 0):+.1f}) | Levels: {levels_str or 'N/A'} | Notes: {rep.get('notes', '')}\n"
+                    )
+                    if rep.get('llm_analysis'):
+                        base += f"  Specialist Analysis ({tf_key.upper()}): {rep.get('llm_analysis')}\n"
+
+            web_rep = swarm_syn.get('web_report')
+            if isinstance(web_rep, dict):
+                base += f"\nWeb Intelligence Output Received by Prime (Model={web_rep.get('model_used')} | Mode={web_rep.get('execution_mode', 'heuristic')} | Sentiment={web_rep.get('sentiment_bias', 'NEUTRAL')}):\n"
+                if web_rep.get('queries_executed'):
+                    base += f"- Queries: {', '.join(web_rep.get('queries_executed', []))}\n"
+                if web_rep.get('macro_catalysts'):
+                    base += f"- Macro Catalysts: {'; '.join(web_rep.get('macro_catalysts', []))}\n"
+                if web_rep.get('llm_synthesis'):
+                    base += f"- Web Agent Synthesis: {web_rep.get('llm_synthesis')}\n"
+                if web_rep.get('findings'):
+                    base += "Web Intelligence Findings (cite VERBATIM links if referenced):\n"
+                    for item in web_rep.get('findings', [])[:6]:
+                        title = item.get('title', 'Fuente')
+                        url = item.get('url', '')
+                        snippet = item.get('snippet', '')
+                        if url:
+                            base += f"- [{title}]({url}): {snippet}\n"
+            if len(comp_list) == expected_count and not fail_list and not pending_list:
+                specialist_directive = "All 5 timeframe specialists have completed successfully."
+            else:
+                specialist_directive = (
+                    f"{len(comp_list)}/{expected_count} timeframe specialists completed successfully; "
+                    f"Failed={fail_list}; Pending={pending_list}. Every received report, including errors, is included above."
+                )
+            if web_completed:
+                web_directive = "The Asymmetric Web Intelligence Agent has completed and reported above."
+            elif not web_enabled:
+                web_directive = "Web intelligence was disabled for this run; do not infer external confirmation."
+            else:
+                web_directive = "Web intelligence did not complete; use the reported error and do not infer external confirmation."
+            base += (
+                f"\nORCHESTRATION DIRECTIVE: {specialist_directive} {web_directive} "
+                "Consolidate every available report above, including cross-timeframe consensus, divergences, "
+                "all active technical indicators, and any web catalysts into your final analysis. Never describe failed, "
+                "pending, or disabled agents as successful. If the user also asks to verify probabilities or backtest "
+                "in the Quant Sandbox, use `run_sandbox_code`.\n"
+            )
+        elif indicator_data.get('swarm_error'):
+            base += f"\n=== SWARM EXECUTION NOTICE ===\nThe asymmetric swarm reported an error ({indicator_data.get('swarm_error')}). Acknowledge this transparently and analyze using the live single-timeframe feed.\n"
 
         # Series historicas recientes: el agente ve la EVOLUCION de cada
         # indicador (ultimos 30 candles, del mas antiguo al mas nuevo) para
@@ -680,8 +1074,8 @@ def get_trading_system_prompt(indicator_data=None, global_context=None, model_na
             base += f"RSI(14): {_format_recent(hist, 'rsi')}\n"
             base += f"MACD (12,26,9): {_format_recent(hist, 'macd')} | SIGNAL (12,26,9): {_format_recent(hist, 'macd_signal')}\n"
             base += f"MACD HISTOGRAM (12,26,9): {_format_recent(hist, 'macd_hist')}\n"
-            base += f"STOCH K/D (14,3,3): {_format_recent(hist, 'stochK')} | {_format_recent(hist, 'stochD')}\n"
-            base += f"STOCH RSI K (14,3,3): {_format_recent(hist, 'rsiStoch')}\n"
+            base += f"STOCHASTIC %K/%D (14,3,3): {_format_recent(hist, 'stochK')} | {_format_recent(hist, 'stochD')}\n"
+            base += f"STOCH RSI %K/%D (14,3,3): {_format_recent(hist, 'rsiStoch')} | {_format_recent(hist, 'rsiStochD')}\n"
             base += f"CCI (20): {_format_recent(hist, 'cci')} | MFI (14): {_format_recent(hist, 'mfi')}\n"
             base += f"ADX (14): {_format_recent(hist, 'adx')}\n"
             base += f"SQUEEZE MOMENTUM (20,2,1.5): {_format_recent(hist, 'squeezeMomentum')}\n"

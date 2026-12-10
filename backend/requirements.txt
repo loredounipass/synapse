@@ -13,3 +13,19 @@ redis==5.2.0
 PyJWT==2.9.0
 bcrypt==4.2.1
 pydantic[email]==2.10.0
+
+# ─── Production WSGI ───
+gunicorn==23.0.0
+eventlet==0.37.0
+
+# ─── Workers & Background Queues (BullMQ / Redis) ───
+bullmq==2.14.0
+
+# ─── Data Analysis & Quantitative Backtesting (Sandbox) ───
+numpy==2.2.0
+pandas==2.2.3
+scipy>=1.14.1
+sympy>=1.13.3
+statsmodels>=0.14.4
+scikit-learn>=1.5.2
+ta>=0.11.0

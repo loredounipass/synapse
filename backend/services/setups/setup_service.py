@@ -225,3 +225,16 @@ def evaluate_user_setup(
         raise ValueError("Trading setup no encontrado o no pertenece al usuario.")
     return evaluate_setup_lifecycle(setup, fetch_fn=fetch_fn)
 
+
+def get_performance_summary(
+    owner_id: Any,
+    lookback_days: Optional[int] = None,
+    symbol: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Obtiene el resumen consolidado de efectividad y calibración (Self-Learning Loop)."""
+    return setups_store.get_setups_performance_summary(
+        owner_id=owner_id,
+        lookback_days=lookback_days,
+        symbol=symbol,
+    )
+

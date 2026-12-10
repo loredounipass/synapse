@@ -1,6 +1,7 @@
 """PostgreSQL persistence for anonymous chat sessions."""
 
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -8,6 +9,8 @@ from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -20,6 +23,11 @@ def normalize_owner_id(value):
 
 
 def get_connection():
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        if database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+        return psycopg.connect(database_url, row_factory=dict_row)
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         port=int(os.getenv("POSTGRES_PORT", "5432")),
@@ -30,12 +38,118 @@ def get_connection():
     )
 
 
+def _migrate_legacy_constraints(connection):
+    """Actualiza restricciones CHECK en bases de datos que ya existían antes de añadir Kraken."""
+    try:
+        connection.execute(
+            """
+            DO $$
+            DECLARE
+                r RECORD;
+            BEGIN
+                -- 1. market_data_preferences (crypto_provider)
+                FOR r IN (
+                    SELECT conname
+                    FROM pg_constraint c
+                    JOIN pg_class t ON c.conrelid = t.oid
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                    WHERE t.relname = 'market_data_preferences'
+                      AND a.attname = 'crypto_provider'
+                      AND c.contype = 'c'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE market_data_preferences DROP CONSTRAINT ' || quote_ident(r.conname);
+                END LOOP;
+                EXECUTE 'ALTER TABLE market_data_preferences ADD CONSTRAINT market_data_preferences_crypto_provider_check CHECK (crypto_provider IN (''binance'', ''coinbase'', ''kraken''))';
+
+                -- 2. trading_setups (provider)
+                FOR r IN (
+                    SELECT conname
+                    FROM pg_constraint c
+                    JOIN pg_class t ON c.conrelid = t.oid
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                    WHERE t.relname = 'trading_setups'
+                      AND a.attname = 'provider'
+                      AND c.contype = 'c'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE trading_setups DROP CONSTRAINT ' || quote_ident(r.conname);
+                END LOOP;
+                EXECUTE 'ALTER TABLE trading_setups ADD CONSTRAINT trading_setups_provider_check CHECK (provider IN (''binance'', ''coinbase'', ''alpaca'', ''yahoo'', ''kraken''))';
+
+                -- 3. trading_setups (market)
+                FOR r IN (
+                    SELECT conname
+                    FROM pg_constraint c
+                    JOIN pg_class t ON c.conrelid = t.oid
+                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                    WHERE t.relname = 'trading_setups'
+                      AND a.attname = 'market'
+                      AND c.contype = 'c'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE trading_setups DROP CONSTRAINT ' || quote_ident(r.conname);
+                END LOOP;
+                EXECUTE 'ALTER TABLE trading_setups ADD CONSTRAINT trading_setups_market_check CHECK (market IN (''crypto'', ''crypto_perp'', ''stock''))';
+
+                -- 4. trading_setups (outcome y post_mortem)
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT ''PENDING''';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS actual_exit_price DOUBLE PRECISION';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS realized_rr DOUBLE PRECISION';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ';
+                EXECUTE 'ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT ''{}''::jsonb';
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END $$;
+            """
+        )
+    except Exception as exc:
+        logger.debug("[Database] Constraint migration skipped: %s", exc)
+
+
+def _migrate_setup_columns(connection):
+    """Garantiza que las columnas de outcome/post-mortem y tabla user_setup_parameters existan."""
+    statements = [
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS outcome TEXT NOT NULL DEFAULT 'PENDING'",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS actual_exit_price DOUBLE PRECISION",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS realized_rr DOUBLE PRECISION",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ",
+        "ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb",
+        """CREATE TABLE IF NOT EXISTS user_setup_parameters (
+            owner_id UUID PRIMARY KEY,
+            preset_name TEXT NOT NULL DEFAULT 'Estándar Institucional',
+            schema_version INTEGER NOT NULL DEFAULT 1,
+            global_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+            indicators_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )""",
+        "ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS agent_models JSONB NOT NULL DEFAULT '{}'::jsonb",
+    ]
+    for stmt in statements:
+        try:
+            connection.execute(stmt)
+        except Exception as err:
+            logger.debug("[Database] Column migration statement skipped: %s", err)
+
+
 def initialize_database():
-    with get_connection() as connection:
-        schema = SCHEMA_PATH.read_text(encoding="utf-8")
-        for statement in schema.split(";"):
-            if statement.strip():
-                connection.execute(statement)
+    try:
+        with get_connection() as connection:
+            schema = SCHEMA_PATH.read_text(encoding="utf-8")
+            connection.execute(schema)
+            _migrate_legacy_constraints(connection)
+            _migrate_setup_columns(connection)
+    except Exception as exc:
+        logger.warning(
+            "[Database] Could not initialize database schema on startup: %s. "
+            "Ensure PostgreSQL is accessible via DATABASE_URL or POSTGRES_* env vars.",
+            exc,
+        )
+        try:
+            with get_connection() as connection:
+                _migrate_setup_columns(connection)
+        except Exception:
+            pass
 
 
 def _ensure_preferences(cursor, owner_id):
@@ -54,7 +168,7 @@ def get_state(owner_id):
         _ensure_preferences(cursor, owner_id)
         cursor.execute(
             """
-            SELECT selected_model, web_search_enabled
+            SELECT selected_model, web_search_enabled, agent_models
             FROM chat_preferences
             WHERE owner_id = %s
             """,
@@ -99,9 +213,16 @@ def get_state(owner_id):
                 del session["created_at"]
                 del session["updated_at"]
 
+        raw_agent_models = preferences.get("agent_models")
+        if isinstance(raw_agent_models, str):
+            try:
+                raw_agent_models = json.loads(raw_agent_models)
+            except Exception:
+                raw_agent_models = {}
         return {
             "selected_model": preferences["selected_model"],
             "web_search_enabled": preferences["web_search_enabled"],
+            "agent_models": raw_agent_models if isinstance(raw_agent_models, dict) else {},
             "sessions": sessions,
         }
 
@@ -155,7 +276,7 @@ def update_session_title(owner_id, session_id, title):
         return cursor.rowcount > 0
 
 
-def update_preferences(owner_id, selected_model=None, web_search_enabled=None):
+def update_preferences(owner_id, selected_model=None, web_search_enabled=None, agent_models=None):
     with get_connection() as connection, connection.cursor() as cursor:
         _ensure_preferences(cursor, owner_id)
         if selected_model is not None:
@@ -175,6 +296,15 @@ def update_preferences(owner_id, selected_model=None, web_search_enabled=None):
                 WHERE owner_id = %s
                 """,
                 (web_search_enabled, owner_id),
+            )
+        if isinstance(agent_models, dict):
+            cursor.execute(
+                """
+                UPDATE chat_preferences
+                SET agent_models = %s::jsonb, updated_at = NOW()
+                WHERE owner_id = %s
+                """,
+                (json.dumps(agent_models), owner_id),
             )
 
 
@@ -330,7 +460,7 @@ def import_legacy_state(owner_id, *, sessions, selected_model, web_search_enable
                 title = str(legacy_session.get("title") or "Análisis")[:120]
                 symbol = str(legacy_session.get("symbol") or "BTCUSDT")[:32]
                 market = legacy_session.get("market")
-                if market not in ("crypto", "stock"):
+                if market not in ("crypto", "crypto_perp", "stock"):
                     market = "crypto"
                 interval = legacy_session.get("interval")
                 if not isinstance(interval, str) or not interval or len(interval) > 8:

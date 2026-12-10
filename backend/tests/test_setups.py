@@ -213,11 +213,12 @@ class TestSetupCalculations(unittest.TestCase):
 class TestSetupEngine(unittest.TestCase):
     @patch("database.setups_store.update_setup_status")
     def test_pending_to_activated_when_all_conditions_met(self, mock_update):
-        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details: {
+        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details, **kwargs: {
             "id": setup_id,
             "status": status,
             "invalidation_reason": invalidation_reason,
             "evaluation_details": evaluation_details,
+            **kwargs,
         }
 
         setup = {
@@ -247,11 +248,12 @@ class TestSetupEngine(unittest.TestCase):
 
     @patch("database.setups_store.update_setup_status")
     def test_pending_to_invalidated_when_stop_loss_hit(self, mock_update):
-        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details: {
+        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details, **kwargs: {
             "id": setup_id,
             "status": status,
             "invalidation_reason": invalidation_reason,
             "evaluation_details": evaluation_details,
+            **kwargs,
         }
 
         setup = {
@@ -277,11 +279,12 @@ class TestSetupEngine(unittest.TestCase):
 
     @patch("database.setups_store.update_setup_status")
     def test_pending_to_invalidated_when_conditions_fail_at_entry(self, mock_update):
-        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details: {
+        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details, **kwargs: {
             "id": setup_id,
             "status": status,
             "invalidation_reason": invalidation_reason,
             "evaluation_details": evaluation_details,
+            **kwargs,
         }
 
         setup = {
@@ -309,11 +312,12 @@ class TestSetupEngine(unittest.TestCase):
 
     @patch("database.setups_store.update_setup_status")
     def test_pending_remains_pending_when_conditions_not_yet_met_at_entry(self, mock_update):
-        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details: {
+        mock_update.side_effect = lambda setup_id, status, invalidation_reason, evaluation_details, **kwargs: {
             "id": setup_id,
             "status": status,
             "invalidation_reason": invalidation_reason,
             "evaluation_details": evaluation_details,
+            **kwargs,
         }
 
         setup = {

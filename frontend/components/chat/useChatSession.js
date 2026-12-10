@@ -25,6 +25,64 @@ export const INTERVAL_LABELS = {
   "1d": "1 día",
 }
 
+export const DEFAULT_AGENT_STATUSES = {
+  "1d": "idle",
+  "4h": "idle",
+  "1h": "idle",
+  "15m": "idle",
+  "1m": "idle",
+  web: "idle",
+  prime: "idle",
+}
+
+export const DEFAULT_AGENT_MODELS = {
+  "1d": "nvidia-nemotron-ultra",
+  "4h": "nvidia-nemotron-super-vl",
+  "1h": "nvidia-nemotron-super-vl",
+  "15m": "nvidia-nemotron",
+  "1m": "nvidia-nemotron-bolt",
+  web: "nvidia-nemotron-ultra",
+  prime: "nvidia-nemotron-ultra",
+}
+
+const DEFINITIONAL_QUESTION_RE =
+  /^(qu[eé]\s+es|c[oó]mo\s+funciona|c[oó]mo\s+se\s+(calcula|usa|lee)|what\s+is|how\s+does|explain|expl[ií]came)\b/i
+
+const EXPLICIT_SWARM_RE =
+  /\b(enjambre|swarm|subagentes?|multiagente|multitemporal|mtf|en\s+paralelo|paralelo|an[aá]lisis\s+profundo|analisis\s+profundo|deep\s+analysis|audita|auditor[ií]a|backtest(?:ing)?)\b/i
+
+const MARKET_ANALYSIS_RE =
+  /\b(anali[zs](?:a|ar|is)?|an[aá]lisis|analy[sz](?:e|is)|evalua|eval[uú]a|escenario|setup|trade|opera(?:r|ci[oó]n)?|entradas?|salidas?|stop\s*loss|take\s*profit|acumulaci[oó]n(?:es)?|order\s*blocks?|fvgs?|fair\s*value\s*gaps?|liquidez|order\s*flow|squeeze|confluencia|reporte|predicci[oó]n|pron[oó]stico|comprar\s+o\s+vender|long\s+o\s+short|qu[eé]\s+ves\s+en|c[oó]mo\s+ves\s+(?:el|la|al))\b/i
+
+/**
+ * Determina si un mensaje solicita un análisis de mercado que amerita pedir
+ * confirmación antes de activar el enjambre multiagente asimétrico.
+ */
+export function isDeepAnalysisPrompt(prompt, meta = null) {
+  const cleaned = typeof prompt === "string" ? prompt.trim() : ""
+  if (cleaned.length < 4 && !meta) return false
+
+  if (EXPLICIT_SWARM_RE.test(cleaned)) {
+    // Si pide explícitamente usar el sandbox sin pedir el enjambre, dejar pasar directo al MCP Sandbox
+    if (/\bsandbox\b/i.test(cleaned) && !/\b(enjambre|swarm|subagentes?|multiagente|en\s+paralelo|paralelo)\b/i.test(cleaned)) {
+      return false
+    }
+    return true
+  }
+
+  // Preguntas puramente conceptuales ("qué es un order block?") no requieren enjambre
+  if (DEFINITIONAL_QUESTION_RE.test(cleaned)) return false
+
+  if (meta && typeof meta === "object" && meta.category) {
+    return true
+  }
+
+  // Peticiones directas para manipular el sandbox van directo al agente sin gate de enjambre
+  if (/\bsandbox\b/i.test(cleaned)) return false
+
+  return MARKET_ANALYSIS_RE.test(cleaned)
+}
+
 /**
  * Custom hook que centraliza toda la lógica de estado, sesiones,
  * streaming, telemetría y llamadas al backend para el agente Woody.
@@ -37,6 +95,10 @@ export function useChatSession({
   provider = "coinbase",
   onAnalysisChange,
   isOpen,
+  geoContext,
+  sandboxStateRef,
+  onSandboxAction,
+  onSetupParamsUpdated,
 }) {
   const [sessions, setSessions] = useState([])
   const [activeSessionId, setActiveSessionId] = useState(null)
@@ -47,6 +109,7 @@ export function useChatSession({
   const [loading, setLoading] = useState(false)
   const [models, setModels] = useState([])
   const [selectedModel, setSelectedModelState] = useState("nvidia-nemotron")
+  const [agentModels, setAgentModelsState] = useState(DEFAULT_AGENT_MODELS)
   const [chatReady, setChatReady] = useState(false)
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   // Habilidad de busqueda web (DuckDuckGo). Persistente entre sesiones; solo
@@ -55,7 +118,28 @@ export function useChatSession({
   const [typingText, setTypingText] = useState("")
   const [isTyping, setIsTyping] = useState(false)
   const [streamingThought, setStreamingThought] = useState("")
+  const [subagentsRunning, setSubagentsRunning] = useState(false)
   const [isThinking, setIsThinking] = useState(false)
+  const [agentStatuses, setAgentStatuses] = useState(DEFAULT_AGENT_STATUSES)
+
+  const transitionRunningAgents = (nextStatus, { forcePrime = false } = {}) => {
+    setAgentStatuses((prev) => {
+      const next = { ...prev }
+      Object.keys(next).forEach((k) => {
+        if (next[k] === "running") next[k] = nextStatus
+      })
+      if (forcePrime && next.prime !== "done") next.prime = nextStatus
+      return next
+    })
+  }
+
+  // ── Swarm Confirmation Gate ──
+  // Cuando el usuario envía un prompt que parece requerir análisis profundo,
+  // se pausa el envío y se muestra una tarjeta de confirmación en el chat.
+  // Solo si el usuario confirma se re-envía con confirmed_swarm: true.
+  const [pendingSwarmPrompt, setPendingSwarmPrompt] = useState(null)
+  const [pendingSwarmMeta, setPendingSwarmMeta] = useState(null)
+  const pendingSwarmSaveRef = useRef(null)
 
   const typingRef = useRef(null)
   const abortRef = useRef(null)
@@ -208,9 +292,9 @@ export function useChatSession({
           { key: "nvidia-nemotron-super-vl", name: "Nemotron 3.5 Super VL 120B A12B", provider: "NVIDIA", free: true, reasoning: true },
           { key: "nvidia-nemotron-bolt", name: "Nemotron 3.5 Bolt E4B", provider: "NVIDIA", free: true, reasoning: false },
           { key: "nvidia-nemotron-ultra", name: "Nemotron 3 Ultra 550B", provider: "NVIDIA", free: true, reasoning: true },
-          { key: "meta-muse", name: "Muse Glimmer 30B", provider: "Meta", free: true, reasoning: true },
-          { key: "google-diffusiongemma", name: "DiffusionGemma 26B", provider: "Google", free: true, reasoning: false },
           { key: "minimax-m3-1-flash", name: "MiniMax M3.1 Flash", provider: "MiniMax", free: false, reasoning: true },
+          { key: "moonshotai-kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Moonshot AI", free: false, reasoning: true },
+          { key: "mistralai-mistral-large-4", name: "Mistral Large 4", provider: "Mistral AI", free: false, reasoning: true },
         ])
       }
     }
@@ -316,6 +400,7 @@ export function useChatSession({
 
         if (cancelled) return
         setSelectedModelState(state.selected_model || "nvidia-nemotron")
+        setAgentModelsState({ ...DEFAULT_AGENT_MODELS, ...(state.agent_models || {}) })
         setWebSearchEnabledState(Boolean(state.web_search_enabled))
         setSessions(state.sessions)
         setActiveSessionId(state.sessions[0].id)
@@ -410,6 +495,11 @@ export function useChatSession({
     setIsTyping(false)
     setTypingText("")
     setStreamingThought("")
+    setSubagentsRunning(false)
+    setAgentStatuses(DEFAULT_AGENT_STATUSES)
+    setPendingSwarmPrompt(null)
+    setPendingSwarmMeta(null)
+    pendingSwarmSaveRef.current = null
   }
 
   // Crear nueva sesión con el saludo inicial estilizado y datos actualizados
@@ -468,7 +558,7 @@ export function useChatSession({
   }
 
   const deleteSession = async (e, id) => {
-    e.stopPropagation()
+    e?.stopPropagation?.()
     try {
       await deleteChatSession(id)
     } catch (error) {
@@ -494,6 +584,33 @@ export function useChatSession({
     }
   }
 
+  const deleteCurrentSession = async () => {
+    if (!activeSessionId) return
+    cancelInFlight()
+    const idToDelete = activeSessionId
+    try {
+      await deleteChatSession(idToDelete)
+    } catch (error) {
+      setMessages((prev) => [...prev, {
+        role: "assistant",
+        content: `! ERROR: No se pudo eliminar la sesión. ${error.message}`,
+        timestamp: Date.now(),
+        isError: true,
+      }])
+      return
+    }
+    const filtered = sessions.filter((s) => s.id !== idToDelete)
+    setSessions(filtered)
+    if (filtered.length > 0) {
+      const nextSession = filtered[0]
+      setActiveSessionId(nextSession.id)
+      setMessages(nextSession.messages || [])
+    } else {
+      await createNewSession()
+    }
+    setIsSidebarOpen(false)
+  }
+
   const setSelectedModel = (model) => {
     const previousModel = selectedModel
     setSelectedModelState(model)
@@ -502,6 +619,21 @@ export function useChatSession({
       setMessages((prev) => [...prev, {
         role: "assistant",
         content: `! ERROR: No se pudo guardar el modelo seleccionado. ${error.message}`,
+        timestamp: Date.now(),
+        isError: true,
+      }])
+    })
+  }
+
+  const setAgentModels = (nextAgentModels) => {
+    const previous = agentModels
+    const merged = { ...DEFAULT_AGENT_MODELS, ...nextAgentModels }
+    setAgentModelsState(merged)
+    updateChatPreferences({ agent_models: merged }).catch((error) => {
+      setAgentModelsState(previous)
+      setMessages((prev) => [...prev, {
+        role: "assistant",
+        content: `! ERROR: No se pudieron guardar los modelos del enjambre. ${error.message}`,
         timestamp: Date.now(),
         isError: true,
       }])
@@ -519,18 +651,19 @@ export function useChatSession({
     timeframe: interval,
   }
 
-  const sendMessage = async (customPrompt, meta = null) => {
-    const textToSend = typeof customPrompt === "string" ? customPrompt : ""
-    const trimmed = textToSend.trim()
-    if (!trimmed || loading || !chatReady || !activeSessionId) return
-
+  const executeChatStream = async (trimmed, meta = null, { confirmedSwarm = false, skipUserAppend = false } = {}) => {
     const userMsg = {
       role: "user",
       content: trimmed,
       timestamp: Date.now(),
       meta: typeof meta === "object" && meta ? meta : null,
     }
-    setMessages((prev) => [...prev, userMsg])
+    if (!skipUserAppend) {
+      setMessages((prev) => [
+        ...prev.filter((m) => m.type !== "swarm_confirmation"),
+        userMsg,
+      ])
+    }
     setLoading(true)
     // Marca el modelo de la respuesta en curso: si el usuario interrumpe el
     // stream (stopGeneration), el mensaje parcial queda etiquetado correctamente.
@@ -565,23 +698,43 @@ export function useChatSession({
 
     setStreamingThought("")
     setIsThinking(true)
+    setSubagentsRunning(confirmedSwarm)
+    setAgentStatuses({
+      "1d": confirmedSwarm ? "running" : "idle",
+      "4h": confirmedSwarm ? "running" : "idle",
+      "1h": confirmedSwarm ? "running" : "idle",
+      "15m": confirmedSwarm ? "running" : "idle",
+      "1m": confirmedSwarm ? "running" : "idle",
+      web: "idle",
+      prime: confirmedSwarm ? "idle" : "running",
+    })
 
     try {
       // Armamos el watchdog ANTES del fetch: sin esto, un backend colgado que
       // nunca devuelve cabeceras dejaría el `await` trabado indefinidamente
       // (el reader y su resetStall solo existen una vez recibida la Response).
       resetStall()
-      await saveChatMessage(activeSessionId, userMsg)
+      if (!skipUserAppend) {
+        await saveChatMessage(activeSessionId, userMsg)
+      }
       const res = await openChatStream(
         {
           prompt: trimmed,
           session_id: activeSessionId,
           model: selectedModel,
+          agent_models: agentModels,
           symbol: symbol,
           interval: interval,
           market: market,
           provider: activeFeed.provider,
           indicator_data: datos,
+          geo_context: geoContext,
+          sandbox_state: sandboxStateRef?.current || null,
+          swarm_decision: confirmedSwarm ? "confirmed" : "declined",
+          confirmed_swarm: confirmedSwarm,
+          skip_swarm: !confirmedSwarm,
+          enforce_backend_swarm_gate: true,
+          meta: typeof meta === "object" && meta ? meta : null,
           stream: true,
         },
         controller.signal
@@ -598,6 +751,7 @@ export function useChatSession({
         }
         await saveChatMessage(activeSessionId, errorMessage)
         setMessages((prev) => [...prev, errorMessage])
+        transitionRunningAgents("error", { forcePrime: true })
         setLoading(false)
         setIsThinking(false)
         return
@@ -610,6 +764,7 @@ export function useChatSession({
       let accumulatedThought = ""
       let accumulatedContent = ""
       let memoryMeta = []
+      let clearedThinking = false
 
       // Smooth Token Delivery Pacer:
       // Dosifica la revelación del texto a velocidad natural de lectura (estilo Claude / ChatGPT).
@@ -692,12 +847,48 @@ export function useChatSession({
               accumulatedThought += parsed.chunk
               setStreamingThought(accumulatedThought)
             } else if (parsed.type === "content" && parsed.chunk) {
-              if (isThinking) setIsThinking(false)
+              if (!clearedThinking) {
+                clearedThinking = true
+                setIsThinking(false)
+              }
+              setSubagentsRunning(false)
               setIsTyping(true)
               targetContent += parsed.chunk
               accumulatedContent += parsed.chunk
+            } else if (parsed.type === "agent_status" && parsed.agent && parsed.status) {
+              const key = String(parsed.agent).toLowerCase()
+              setAgentStatuses((prev) => ({
+                ...prev,
+                [key]: parsed.status,
+              }))
+            } else if (parsed.type === "swarm_handoff") {
+              memoryMeta.push({ ...parsed, tool: "swarm_handoff", name: "swarm_handoff" })
+            } else if (parsed.type === "swarm_confirmation_required") {
+              streamFinished = true
+              setPendingSwarmPrompt(trimmed)
+              setPendingSwarmMeta(meta)
+              setMessages((prev) => [
+                ...prev.filter((m) => m.type !== "swarm_confirmation"),
+                {
+                  role: "assistant",
+                  type: "swarm_confirmation",
+                  content: "",
+                  timestamp: Date.now(),
+                },
+              ])
+              setLoading(false)
+              setIsThinking(false)
+              setSubagentsRunning(false)
+              setAgentStatuses(DEFAULT_AGENT_STATUSES)
+              return
             } else if (parsed.type === "tool") {
               memoryMeta.push(parsed)
+            } else if (parsed.type === "sandbox_action") {
+              onSandboxAction?.(parsed)
+            } else if (parsed.type === "setup_params_updated") {
+              if (parsed.profile) {
+                onSetupParamsUpdated?.(parsed.profile)
+              }
             } else if (parsed.type === "session_renamed") {
               setSessions((prev) => prev.map((session) =>
                 session.id === parsed.session_id
@@ -705,10 +896,12 @@ export function useChatSession({
                   : session
               ))
             } else if (parsed.type === "done") {
+              setSubagentsRunning(false)
               if (parsed.memory_accessed) {
                 memoryMeta = parsed.memory_accessed
               }
             } else if (parsed.type === "error") {
+              setSubagentsRunning(false)
               throw new Error(parsed.error || "Error en streaming")
             }
           }
@@ -746,7 +939,7 @@ export function useChatSession({
         // El stream termino sin una respuesta final (p. ej. se agotaron las
         // rondas de herramientas o la busqueda no devolvio nada). Mostramos un
         // aviso amigable en vez de dejar la conversacion sin respuesta.
-        const webUsed = memoryMeta.some((m) => m.tool === "web_search")
+        const webUsed = memoryMeta.some((m) => m.tool === "web_search" || m.tool === "fetch_web_page" || m.name === "web_search" || m.name === "fetch_web_page")
         const fallback = webUsed
           ? "Busqué información actualizada pero no obtuve resultados concluyentes en este momento. Probá reformular la pregunta o intentá de nuevo en unos segundos."
           : "No pude generar una respuesta en esta ocasión. Intentá nuevamente."
@@ -769,6 +962,7 @@ export function useChatSession({
       setIsTyping(false)
       setStreamingThought("")
       setIsThinking(false)
+      transitionRunningAgents("done", { forcePrime: true })
     } catch (err) {
       pacerActive = false
       if (streamRafRef.current != null) {
@@ -801,12 +995,90 @@ export function useChatSession({
         console.error("Could not save chat error message.", saveError)
       })
       setMessages((prev) => [...prev, errorMessage])
+      transitionRunningAgents("error", { forcePrime: true })
     } finally {
       clearStall()
       if (abortRef.current === controller) abortRef.current = null
       setLoading(false)
       setIsThinking(false)
+      setSubagentsRunning(false)
     }
+  }
+
+  const resolvePendingSwarm = async (confirmedSwarm) => {
+    if (!pendingSwarmPrompt || loading || !chatReady || !activeSessionId) return
+    const promptToRun = pendingSwarmPrompt
+    const metaToRun = pendingSwarmMeta
+    const savePromise = pendingSwarmSaveRef.current
+    pendingSwarmSaveRef.current = null
+    setPendingSwarmPrompt(null)
+    setPendingSwarmMeta(null)
+    setMessages((prev) => prev.filter((m) => m.type !== "swarm_confirmation"))
+    if (savePromise) {
+      await savePromise.catch(() => {})
+    }
+    await executeChatStream(promptToRun, metaToRun, {
+      confirmedSwarm,
+      skipUserAppend: true,
+    })
+  }
+
+  const confirmSwarm = () => resolvePendingSwarm(true)
+
+  const declineSwarm = () => resolvePendingSwarm(false)
+
+  const sendMessage = async (customPrompt, meta = null) => {
+    const textToSend = typeof customPrompt === "string" ? customPrompt : ""
+    const trimmed = textToSend.trim()
+    if (!trimmed || loading || !chatReady || !activeSessionId) return
+
+    // Permitir responder yes/no por texto cuando hay una confirmación pendiente
+    if (pendingSwarmPrompt && !meta) {
+      if (/^(s[ií]|yes|dale|confirmo|ok|ejecuta|adelante)[!.]*$/i.test(trimmed)) {
+        await confirmSwarm()
+        return
+      }
+      if (/^(no|nel|cancelar|cancela|normal|sin\s+enjambre)[!.]*$/i.test(trimmed)) {
+        await declineSwarm()
+        return
+      }
+    }
+
+    if (isDeepAnalysisPrompt(trimmed, meta)) {
+      const userMsg = {
+        role: "user",
+        content: trimmed,
+        timestamp: Date.now(),
+        meta: typeof meta === "object" && meta ? meta : null,
+      }
+      const confirmMsg = {
+        role: "assistant",
+        type: "swarm_confirmation",
+        content: "",
+        timestamp: Date.now(),
+      }
+      setMessages((prev) => [
+        ...prev.filter((m) => m.type !== "swarm_confirmation"),
+        userMsg,
+        confirmMsg,
+      ])
+      setPendingSwarmPrompt(trimmed)
+      setPendingSwarmMeta(userMsg.meta)
+      pendingSwarmSaveRef.current = saveChatMessage(activeSessionId, userMsg).catch((err) => {
+        console.error("Could not save user prompt before confirmation.", err)
+      })
+      isAutoScrollPausedRef.current = false
+      setTimeout(() => scrollChatToBottom(), 50)
+      return
+    }
+
+    pendingSwarmSaveRef.current = null
+    setPendingSwarmPrompt(null)
+    setPendingSwarmMeta(null)
+    await executeChatStream(trimmed, meta, {
+      confirmedSwarm: false,
+      skipUserAppend: false,
+    })
   }
 
   const stopGeneration = () => {
@@ -824,6 +1096,8 @@ export function useChatSession({
     setIsTyping(false)
     setTypingText("")
     setLoading(false)
+    setSubagentsRunning(false)
+    transitionRunningAgents("stopped", { forcePrime: true })
     if (partial) {
       const partialMessage = {
         role: "assistant",
@@ -873,6 +1147,8 @@ export function useChatSession({
     models,
     selectedModel,
     setSelectedModel,
+    agentModels,
+    setAgentModels,
     currentModelName,
     isSidebarOpen,
     setIsSidebarOpen,
@@ -880,6 +1156,8 @@ export function useChatSession({
     isTyping,
     streamingThought,
     isThinking,
+    subagentsRunning,
+    agentStatuses,
     marketTelemetry,
     inputRef,
     chatContainerRef,
@@ -890,9 +1168,15 @@ export function useChatSession({
     createNewSession,
     switchSession,
     deleteSession,
-    clearChat: createNewSession,
+    deleteCurrentSession,
+    clearChat: deleteCurrentSession,
     sendMessage,
+    confirmSwarm,
+    declineSwarm,
+    pendingSwarmPrompt,
+    activeProvider: activeFeed.provider,
     stopGeneration,
     handleScroll,
+    geoContext,
   }
 }

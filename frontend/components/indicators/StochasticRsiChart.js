@@ -62,7 +62,7 @@ const StochasticRsiChart = ({ title, datos = {} }) => {
           <span>{title || "STOCHASTIC RSI (14, 3, 3)"}</span>
         </div>
         <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider ${badgeColor}`}>
-          {hasK ? safeToFixed(rsiStochVal, 2) : "\u2014"} {statusText}
+          %K: {hasK ? safeToFixed(rsiStochVal, 2) : "\u2014"} {statusText}
         </div>
       </div>
 
@@ -111,11 +111,13 @@ const StochasticRsiChart = ({ title, datos = {} }) => {
 
       {renderNavControls()}
 
-      {/* Footer: lineas %K/%D con nombre y zonas 20=rojo (venta) / 80=verde (compra) */}
+      {/* Footer: %K, %D y niveles canonicos 20 (sobreventa) / 80 (sobrecompra) */}
       <div className="flex items-center justify-between pt-2 border-t border-[#142335] text-[10px] font-mono tracking-wider">
-        <span className="text-[#00f5c4]">%K · Principal: <span className="text-[#00f5c4] font-medium">{hasK ? safeToFixed(rsiStochVal, 2) : "\u2014"}</span></span>
-        <span className="text-[#ff3b69]">%D · Señal: <span className="text-[#ff3b69] font-medium">{hasD ? safeToFixed(stochRsiDVal, 2) : "\u2014"}</span></span>
-        <span>Zona: <span className="text-[#ff3b69] font-medium">Venta 20</span> / <span className="text-[#00f5c4] font-medium">Compra 80</span></span>
+        <span className="text-[#00f5c4]">%K: <span className="text-white font-medium">{hasK ? safeToFixed(rsiStochVal, 2) : "\u2014"}</span></span>
+        <span className="text-[#ff3b69]">%D: <span className="text-white font-medium">{hasD ? safeToFixed(stochRsiDVal, 2) : "\u2014"}</span></span>
+        <span>
+          <span className="text-[#ff3b69]">Oversold: 20</span> / <span className="text-[#00f5c4]">Overbought: 80</span>
+        </span>
       </div>
     </div>
   )

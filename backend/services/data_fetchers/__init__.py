@@ -27,6 +27,17 @@ from services.data_fetchers.alpaca import (
     fetch_alpaca_chart,
     fetch_alpaca_latest_trade,
 )
+from services.data_fetchers.kraken import (
+    kraken_pair, kraken_ws_pair, kraken_symbol_from_ws, fetch_kraken_klines,
+    fetch_kraken_ticker_price, fetch_kraken_order_book, fetch_kraken_trades,
+)
+from services.data_fetchers.kraken_futures import (
+    fetch_kraken_futures_klines, fetch_kraken_futures_ticker,
+    fetch_kraken_futures_last_price, fetch_kraken_futures_order_book,
+    fetch_kraken_futures_trades, to_kraken_futures_symbol,
+    to_canonical_perp_symbol, is_kraken_futures_symbol,
+    KRAKEN_PERP_INSTRUMENTS, KRAKEN_PERP_DISPLAY_NAMES,
+)
 from services.data_fetchers.price_utils import (
     interval_seconds, fetch_yahoo_meta_price, fetch_last_price,
     fetch_klines_and_volume,
@@ -38,6 +49,13 @@ __all__ = [
     "COINBASE_GRANULARITY", "COINBASE_PAGE", "coinbase_product_id",
     "fetch_klines", "fetch_quote_volume_24h", "update_ticker_cache",
     "fetch_coinbase_klines",
+    "kraken_pair", "kraken_ws_pair", "kraken_symbol_from_ws", "fetch_kraken_klines",
+    "fetch_kraken_ticker_price", "fetch_kraken_order_book", "fetch_kraken_trades",
+    "fetch_kraken_futures_klines", "fetch_kraken_futures_ticker",
+    "fetch_kraken_futures_last_price", "fetch_kraken_futures_order_book",
+    "fetch_kraken_futures_trades", "to_kraken_futures_symbol",
+    "to_canonical_perp_symbol", "is_kraken_futures_symbol",
+    "KRAKEN_PERP_INSTRUMENTS", "KRAKEN_PERP_DISPLAY_NAMES",
     "record_order_flow_trade", "get_order_flow_trades",
     "fetch_order_book_depth",
     "fetch_yahoo_chart",

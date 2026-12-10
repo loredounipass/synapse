@@ -108,7 +108,7 @@ def compute_liquidity(symbol, market, precio, opens, highs, lows, closes,
     book_age = None
 
     depth_raw = None
-    if market == 'crypto':
+    if market in ('crypto', 'crypto_perp'):
         try:
             depth = fetch_order_book_depth(symbol, provider)
             if depth and depth.get('bids') and depth.get('asks'):
@@ -170,7 +170,7 @@ def compute_liquidity(symbol, market, precio, opens, highs, lows, closes,
                 # CANTIDAD en unidades base (monedas para crypto, acciones para
                 # stocks), que es lo que dibuja el bubble map.
                 qty = lvl_vol / max(level_p, 0.0001)
-                bids_profile.append([level_p, round(qty, 4 if market == 'crypto' else 2)])
+                bids_profile.append([level_p, round(qty, 4 if market in ('crypto', 'crypto_perp') else 2)])
 
             asks_profile = []
             for i in range(1, 31):
@@ -179,7 +179,7 @@ def compute_liquidity(symbol, market, precio, opens, highs, lows, closes,
                 if lvl_vol <= 0:
                     continue
                 qty = lvl_vol / max(level_p, 0.0001)
-                asks_profile.append([level_p, round(qty, 4 if market == 'crypto' else 2)])
+                asks_profile.append([level_p, round(qty, 4 if market in ('crypto', 'crypto_perp') else 2)])
 
             depth_raw = {
                 'bids': bids_profile,

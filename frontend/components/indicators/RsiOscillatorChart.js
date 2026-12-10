@@ -64,24 +64,19 @@ const RsiOscillatorChart = ({ title, datos = {} }) => {
             <LineChart data={rsiChartData} margin={{ top: 5, right: 10, left: 10, bottom: 0 }}>
               <CartesianGrid strokeDasharray="2 2" stroke="#132235" vertical={false} />
               <YAxis domain={[0, 100]} hide={true} />
-              <Tooltip contentStyle={TOOLTIP_STYLE} />
+              <Tooltip
+                contentStyle={TOOLTIP_STYLE}
+                formatter={(value) => [safeToFixed(value, 2), "RSI"]}
+              />
               <ReferenceLine y={70} stroke="#00f5c4" strokeDasharray="3 3" strokeOpacity={0.3} />
+              <ReferenceLine y={50} stroke="#475569" strokeDasharray="2 2" strokeOpacity={0.4} />
               <ReferenceLine y={30} stroke="#ff3b69" strokeDasharray="3 3" strokeOpacity={0.3} />
               <Line
                 type="monotone"
                 dataKey="rsi"
+                name="RSI"
                 stroke="#00f5c4"
                 strokeWidth={2}
-                dot={false}
-                connectNulls={true}
-                isAnimationActive={false}
-              />
-              <Line
-                type="monotone"
-                dataKey="rsiSignal"
-                stroke="#ff3b69"
-                strokeWidth={1.5}
-                strokeDasharray="2 2"
                 dot={false}
                 connectNulls={true}
                 isAnimationActive={false}
@@ -97,10 +92,20 @@ const RsiOscillatorChart = ({ title, datos = {} }) => {
 
       {renderNavControls()}
 
-      {/* Footer con zonas coloreadas: Oversold=rojo (sobre venta), Overbought=verde (sobre compra) */}
-      <div className="flex items-center justify-between pt-2 border-t border-[#142335] text-[10px] font-mono tracking-wider">
-        <span className="text-[#ff3b69]">Oversold: <span className="text-[#ff3b69] font-medium">30</span></span>
-        <span className="text-[#00f5c4]">Overbought: <span className="text-[#00f5c4] font-medium">70</span></span>
+      {/* Footer con valor actual de RSI y niveles canonicos 30 / 70 */}
+      <div className="flex items-center justify-between pt-2 border-t border-[#142335] text-[10px] font-mono tracking-wider text-white">
+        <span>
+          RSI:{" "}
+          <span className={`font-medium ${hasRsi ? (isOB ? "text-[#00f5c4]" : isOS ? "text-[#ff3b69]" : "text-amber-400") : "text-slate-400"}`}>
+            {hasRsi ? safeToFixed(rsiVal, 2) : "\u2014"}
+          </span>
+        </span>
+        <span className="text-slate-400">
+          Middle: <span className="text-slate-300 font-medium">50</span>
+        </span>
+        <span>
+          <span className="text-[#ff3b69]">Oversold: 30</span> / <span className="text-[#00f5c4]">Overbought: 70</span>
+        </span>
       </div>
     </div>
   )

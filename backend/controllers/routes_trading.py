@@ -47,8 +47,8 @@ def update_provider_preference():
     if not isinstance(data, dict):
         return jsonify({'error': 'JSON object body required.'}), 400
     provider = data.get('crypto_provider')
-    if provider not in ('binance', 'coinbase'):
-        return jsonify({'error': 'crypto_provider must be binance or coinbase.'}), 400
+    if provider not in ('binance', 'coinbase', 'kraken'):
+        return jsonify({'error': 'crypto_provider must be binance, coinbase, or kraken.'}), 400
     try:
         user = getattr(g, "current_user", None)
         if not user or not user.get("id"):
@@ -107,11 +107,13 @@ def get_trading_data(symbol):
     market = request.args.get('market', 'crypto')
     provider = request.args.get('provider', 'coinbase')
     force = request.args.get('force', '0') == '1'
-    if market not in ('crypto', 'stock'):
+    if market not in ('crypto', 'crypto_perp', 'stock'):
         market = 'crypto'
     if market == 'stock':
         provider = get_stock_provider(symbol.upper())
-    elif provider not in ('binance', 'coinbase'):
+    elif market == 'crypto_perp':
+        provider = 'kraken'
+    elif provider not in ('binance', 'coinbase', 'kraken'):
         return jsonify({'error': 'Proveedor no soportado'}), 400
     try:
         data = _get_cached_fn(

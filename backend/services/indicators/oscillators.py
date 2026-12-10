@@ -1,10 +1,9 @@
 """Osciladores y-Series: RSI, MACD, Bollinger, Stochastic, StochRSI, CCI, MFI y ADX."""
 
-import statistics
-
 from services.indicators.moving_averages import (
     compute_sma, compute_sma_series, compute_ema_series,
 )
+from services.indicators.series_utils import compute_rolling_stdev_population
 
 
 # VALOR RSI A PARTIR DE LA GANANCIA MEDIA Y LA PERDIDA MEDIA. SI NO HAY
@@ -67,6 +66,7 @@ def compute_macd_series(prices, fast=12, slow=26, signal=9):
 # CALCULA LAS BANDAS DE BOLLINGER: UPPER, MIDDLE(SMA) Y LOWER PARA UNA SERIE DE PRECIOS
 def compute_bollinger_series(prices, period=20, mult=2):
     middle = compute_sma(prices, period)
+    deviations = compute_rolling_stdev_population(prices, period)
     upper = []
     lower = []
     for i in range(len(prices)):
@@ -74,8 +74,7 @@ def compute_bollinger_series(prices, period=20, mult=2):
             upper.append(None)
             lower.append(None)
             continue
-        window = prices[i + 1 - period:i + 1]
-        sd = statistics.pstdev(window)
+        sd = deviations[i]
         upper.append(middle[i] + mult * sd if middle[i] is not None else None)
         lower.append(middle[i] - mult * sd if middle[i] is not None else None)
     return upper, middle, lower

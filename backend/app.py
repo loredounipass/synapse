@@ -29,11 +29,16 @@ from controllers.routes_chat import chat_bp, init_chat_routes
 from controllers.routes_chat_sessions import chat_sessions_bp
 from controllers.routes_tts import tts_bp
 from controllers.routes_setups import setups_bp, init_setups_routes
+from controllers.routes_setup_parameters import setup_parameters_bp
+from controllers.routes_sandbox import sandbox_bp, init_sandbox_routes
+from controllers.routes_backtest import backtest_bp, init_backtest_routes
+from services.setups import start_sentinel_daemon
 from database.chat_store import initialize_database
 from common.sockets import init_sockets
 from gateways.stream_manager import init_market_streams
 from services.chat.tools import set_market_data_source
 from controllers.routes_auth import auth_bp
+from controllers.routes_health import health_bp
 from auth.guards import is_public_route
 from auth.strategies.jwt_strategy import decode_token, is_blacklisted
 from auth.constants import TOKEN_TYPE_ACCESS
@@ -63,7 +68,7 @@ if DEFAULT_ORIGIN not in ALLOWED_ORIGINS:
 CORS(app, resources={
     r"/*": {
         "origins": ALLOWED_ORIGINS,
-        "methods": ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         "allow_headers": ["Content-Type", "X-Chat-Owner-ID", "Authorization"]
     }
 })
@@ -193,6 +198,7 @@ set_market_data_source(_get_trading_cached)
 # Registrar blueprints (auth + trading + news + chat/AI)
 # ─────────────────────────────────────────────────────────────────────
 app.register_blueprint(auth_bp)
+app.register_blueprint(health_bp)
 
 init_trading_routes(_get_trading_cached)
 app.register_blueprint(trading_bp)
@@ -208,6 +214,13 @@ app.register_blueprint(tts_bp)
 
 init_setups_routes(_get_trading_cached)
 app.register_blueprint(setups_bp)
+app.register_blueprint(setup_parameters_bp)
+
+init_sandbox_routes(_get_trading_cached)
+app.register_blueprint(sandbox_bp)
+
+init_backtest_routes(_get_trading_cached)
+app.register_blueprint(backtest_bp)
 
 initialize_database()
 
@@ -224,6 +237,12 @@ if market_store.redis_active() and not market_store.is_feeder_role():
                 "(el feeder es el unico escritor del feed).")
 else:
     init_market_streams(socketio)
+
+# ─────────────────────────────────────────────────────────────────────
+# WOODY SENTINEL DAEMON (Monitoreo 24/7 en segundo plano)
+# ─────────────────────────────────────────────────────────────────────
+if os.getenv("ENABLE_SENTINEL_DAEMON", "true").lower() == "true":
+    start_sentinel_daemon(socketio=socketio, fetch_fn=_get_trading_cached)
 
 
 if __name__ == '__main__':

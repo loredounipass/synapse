@@ -149,6 +149,10 @@ def rate_limited(ip):
 # Whitelist de activos soportados: evita que simbolos invalidos lleguen a las
 # fuentes de datos (p.ej. USDTUSDT) y quemen rate limit
 CRYPTO_SYMBOLS = {"BTCUSDT", "ETHUSDT", "SOLUSDT", "PEPEUSDT", "BNBUSDT", "DOGEUSDT", "XRPUSDT", "SHIBUSDT"}
+CRYPTO_PERP_SYMBOLS = {
+    "BTC-PERP", "ETH-PERP", "SOL-PERP", "BNB-PERP",
+    "DOGE-PERP", "XRP-PERP", "SHIB-PERP", "PEPE-PERP",
+}
 # Acciones estadounidenses servidas por Alpaca IEX. Yahoo se mantiene
 # exclusivamente para los tres instrumentos que Alpaca no ofrece como equity.
 ALPACA_STOCK_SYMBOLS = {
@@ -216,12 +220,19 @@ def get_trading_cached(symbol, interval_str='15m', market='crypto', force=False,
     """
     if market == 'stock':
         provider = get_stock_provider(symbol)
-    elif provider not in ('binance', 'coinbase'):
+    elif market == 'crypto_perp':
+        provider = 'kraken'
+    elif provider not in ('binance', 'coinbase', 'kraken'):
         raise ValueError(f"Proveedor no soportado: {provider}")
 
     # Validar simbolo ANTES de tocar las fuentes de datos: un par invalido
     # (p.ej. USDTUSDT) quema rate limit y puede tumbar los demas pares
-    allowed = STOCK_SYMBOLS if market == 'stock' else CRYPTO_SYMBOLS
+    if market == 'stock':
+        allowed = STOCK_SYMBOLS
+    elif market == 'crypto_perp':
+        allowed = CRYPTO_PERP_SYMBOLS
+    else:
+        allowed = CRYPTO_SYMBOLS
     if symbol not in allowed:
         raise ValueError(f"Simbolo no soportado: {symbol}")
 

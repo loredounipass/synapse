@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { History, Trash2, Minus, X, SquarePen } from "lucide-react"
+import { History, Trash2, Minus, X, SquarePen, Code2, SlidersHorizontal } from "lucide-react"
 import WoodyAgentIcon from "./WoodyAgentIcon"
 
 /**
@@ -17,6 +17,12 @@ export default function ChatHeader({
   onClearChat,
   onMinimize,
   onClose,
+  isSandboxOpen,
+  onToggleSandbox,
+  onOpenSetupParams,
+  setupParamsActiveCount,
+  setupParamsTotalCount = 19,
+  setupParamsDirty = false,
 }) {
   const numericPrice = Number(price)
   const formattedPrice = price !== null && price !== undefined && Number.isFinite(numericPrice)
@@ -52,7 +58,42 @@ export default function ChatHeader({
         </div>
 
         {/* Lado Derecho: Controles de Ventana */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {onOpenSetupParams && (
+            <button
+              onClick={onOpenSetupParams}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-mono transition-colors ${
+                setupParamsDirty
+                  ? "bg-amber-500/15 text-amber-300 border border-amber-500/40"
+                  : "text-slate-300 hover:text-[#00f5c4] hover:bg-emerald-950/30 border border-emerald-500/20"
+              }`}
+              title="Configurar parámetros de setup y los 19 indicadores para Woody Agent"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#00f5c4]" />
+              <span className="hidden md:inline font-semibold">PARÁMETROS</span>
+              {typeof setupParamsActiveCount === "number" && (
+                <span className="text-[10px] px-1 py-0.2 rounded bg-emerald-500/15 text-[#00f5c4] font-bold">
+                  {setupParamsActiveCount}/{setupParamsTotalCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {onToggleSandbox && (
+            <button
+              onClick={onToggleSandbox}
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-mono transition-colors ${
+                isSandboxOpen
+                  ? "bg-emerald-500/20 text-[#00f5c4] border border-emerald-500/50 shadow-[0_0_10px_rgba(0,245,196,0.2)]"
+                  : "text-slate-400 hover:text-emerald-300 hover:bg-emerald-950/30 border border-emerald-500/20"
+              }`}
+              title={isSandboxOpen ? "Cerrar Split View Sandbox" : "Abrir Split View Sandbox (v0 / Qoder style)"}
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline font-semibold">SANDBOX</span>
+            </button>
+          )}
+
           <button
             id="ai-chat-new"
             onClick={onNewChat}
@@ -72,7 +113,7 @@ export default function ChatHeader({
             id="ai-chat-clear"
             onClick={onClearChat}
             className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-950/20 transition-colors"
-            title="Limpiar conversación"
+            title="Eliminar conversación"
           >
             <Trash2 className="w-4 h-4" />
           </button>

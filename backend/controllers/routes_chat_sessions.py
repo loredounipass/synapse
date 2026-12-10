@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, request, g
 
 from database import chat_store
 from services.chat import AVAILABLE_MODELS
+from services.chat.config import SWARM_AGENT_KEYS, normalize_agent_models
 
 chat_sessions_bp = Blueprint("chat_sessions", __name__)
 MODEL_KEYS = set(AVAILABLE_MODELS)
@@ -15,6 +16,7 @@ def _get_chat_state(owner_id):
     state = chat_store.get_state(owner_id)
     if state.get("selected_model") not in MODEL_KEYS:
         state["selected_model"] = "nvidia-nemotron"
+    state["agent_models"] = normalize_agent_models(state.get("agent_models"))
     return state
 
 
@@ -68,15 +70,35 @@ def update_chat_preferences():
         return jsonify({"error": "JSON object body required."}), 400
     selected_model = data.get("selected_model")
     web_search_enabled = data.get("web_search_enabled")
+    raw_agent_models = data.get("agent_models")
     if selected_model is not None and (
         not isinstance(selected_model, str) or selected_model not in MODEL_KEYS
     ):
         return jsonify({"error": "Unknown chat model."}), 400
     if web_search_enabled is not None and not isinstance(web_search_enabled, bool):
         return jsonify({"error": "web_search_enabled must be a boolean."}), 400
-    if selected_model is None and web_search_enabled is None:
+    validated_agent_models = None
+    if raw_agent_models is not None:
+        if not isinstance(raw_agent_models, dict):
+            return jsonify({"error": "agent_models must be an object."}), 400
+        for agent_key, model_key in raw_agent_models.items():
+            norm_agent = str(agent_key).lower()
+            if norm_agent not in SWARM_AGENT_KEYS:
+                return jsonify({"error": f"Unknown swarm agent: {agent_key}."}), 400
+            if not isinstance(model_key, str) or model_key not in MODEL_KEYS:
+                return jsonify({"error": f"Unknown model '{model_key}' for agent '{agent_key}'."}), 400
+        current_state = _get_chat_state(owner_id)
+        validated_agent_models = normalize_agent_models(
+            raw_agent_models, base_models=current_state.get("agent_models")
+        )
+    if selected_model is None and web_search_enabled is None and validated_agent_models is None:
         return jsonify({"error": "At least one preference is required."}), 400
-    chat_store.update_preferences(owner_id, selected_model, web_search_enabled)
+    chat_store.update_preferences(
+        owner_id,
+        selected_model=selected_model,
+        web_search_enabled=web_search_enabled,
+        agent_models=validated_agent_models,
+    )
     return jsonify(_get_chat_state(owner_id))
 
 
@@ -93,8 +115,8 @@ def create_chat_session():
     interval = data.get("interval", "15m")
     if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 32:
         return jsonify({"error": "symbol must be a non-empty string of at most 32 characters."}), 400
-    if market not in ("crypto", "stock"):
-        return jsonify({"error": "market must be crypto or stock."}), 400
+    if market not in ("crypto", "crypto_perp", "stock"):
+        return jsonify({"error": "market must be crypto, crypto_perp or stock."}), 400
     if not isinstance(interval, str) or not interval or len(interval) > 8:
         return jsonify({"error": "interval must be a non-empty string of at most 8 characters."}), 400
     title = data.get("title") or f"{symbol.strip()} Analysis"

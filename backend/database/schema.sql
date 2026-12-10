@@ -20,15 +20,31 @@ CREATE TABLE IF NOT EXISTS chat_preferences (
     selected_model TEXT NOT NULL DEFAULT 'nvidia-nemotron',
     web_search_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     legacy_imported BOOLEAN NOT NULL DEFAULT FALSE,
+    agent_models JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS market_data_preferences (
     owner_id UUID PRIMARY KEY,
     crypto_provider TEXT NOT NULL DEFAULT 'coinbase'
-        CHECK (crypto_provider IN ('binance', 'coinbase')),
+        CHECK (crypto_provider IN ('binance', 'coinbase', 'kraken')),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Migración segura de crypto_provider para bases de datos existentes
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'market_data_preferences_crypto_provider_check'
+    ) THEN
+        ALTER TABLE market_data_preferences
+            DROP CONSTRAINT market_data_preferences_crypto_provider_check;
+        ALTER TABLE market_data_preferences
+            ADD CONSTRAINT market_data_preferences_crypto_provider_check
+            CHECK (crypto_provider IN ('binance', 'coinbase', 'kraken'));
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS chat_sessions (
     id UUID PRIMARY KEY,
@@ -60,8 +76,8 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_id UUID NOT NULL,
     symbol TEXT NOT NULL,
-    market TEXT NOT NULL DEFAULT 'crypto' CHECK (market IN ('crypto', 'stock')),
-    provider TEXT NOT NULL DEFAULT 'coinbase' CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo')),
+    market TEXT NOT NULL DEFAULT 'crypto' CHECK (market IN ('crypto', 'crypto_perp', 'stock')),
+    provider TEXT NOT NULL DEFAULT 'coinbase' CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo', 'kraken')),
     timeframe TEXT NOT NULL DEFAULT '15m',
     direction TEXT NOT NULL CHECK (direction IN ('LONG', 'SHORT')),
     entry_price DOUBLE PRECISION NOT NULL,
@@ -73,6 +89,12 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     rr_ratio DOUBLE PRECISION DEFAULT 0.0,
     conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACTIVATED', 'INVALIDATED', 'CANCELLED', 'CLOSED')),
+    outcome TEXT NOT NULL DEFAULT 'PENDING' CHECK (outcome IN ('PENDING', 'ACTIVATED', 'WIN_T1', 'WIN_T2', 'STOPPED_OUT', 'INVALIDATED', 'CANCELLED', 'EXPIRED')),
+    actual_exit_price DOUBLE PRECISION,
+    realized_rr DOUBLE PRECISION,
+    pnl_percent DOUBLE PRECISION,
+    closed_at TIMESTAMPTZ,
+    post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb,
     invalidation_reason TEXT,
     evaluation_details JSONB NOT NULL DEFAULT '{}'::jsonb,
     notes TEXT,
@@ -80,8 +102,68 @@ CREATE TABLE IF NOT EXISTS trading_setups (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Migración segura de provider para setups existentes
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'trading_setups_provider_check'
+    ) THEN
+        ALTER TABLE trading_setups
+            DROP CONSTRAINT trading_setups_provider_check;
+        ALTER TABLE trading_setups
+            ADD CONSTRAINT trading_setups_provider_check
+            CHECK (provider IN ('binance', 'coinbase', 'alpaca', 'yahoo', 'kraken'));
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'trading_setups_market_check'
+    ) THEN
+        ALTER TABLE trading_setups
+            DROP CONSTRAINT trading_setups_market_check;
+        ALTER TABLE trading_setups
+            ADD CONSTRAINT trading_setups_market_check
+            CHECK (market IN ('crypto', 'crypto_perp', 'stock'));
+    END IF;
+
+    -- Migración de columnas de outcome y post-mortem para setups existentes
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'outcome') THEN
+        ALTER TABLE trading_setups ADD COLUMN outcome TEXT NOT NULL DEFAULT 'PENDING';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'actual_exit_price') THEN
+        ALTER TABLE trading_setups ADD COLUMN actual_exit_price DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'realized_rr') THEN
+        ALTER TABLE trading_setups ADD COLUMN realized_rr DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'pnl_percent') THEN
+        ALTER TABLE trading_setups ADD COLUMN pnl_percent DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'closed_at') THEN
+        ALTER TABLE trading_setups ADD COLUMN closed_at TIMESTAMPTZ;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'post_mortem') THEN
+        ALTER TABLE trading_setups ADD COLUMN post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb;
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS trading_setups_owner_status_idx
     ON trading_setups (owner_id, status);
 CREATE INDEX IF NOT EXISTS trading_setups_symbol_idx
     ON trading_setups (symbol, provider);
+
+-- ─── User Setup Parameters (Perfil cuantitativo por usuario) ─────────
+CREATE TABLE IF NOT EXISTS user_setup_parameters (
+    owner_id UUID PRIMARY KEY,
+    preset_name TEXT NOT NULL DEFAULT 'Estándar Institucional',
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    global_rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+    indicators_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS user_setup_parameters_updated_idx
+    ON user_setup_parameters (updated_at DESC);
 

@@ -92,7 +92,7 @@ const MacdIndicatorChart = ({ title, datos = {} }) => {
           <span>{title || "MACD (12, 26, 9)"}</span>
         </div>
         <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider ${badgeColor}`}>
-          {hasMacd ? safeToFixed(macdVal, 2) : "\u2014"} {estado || "NO DATA"}
+          {hasMacd ? safeToFixed(macdVal, 1) : "\u2014"} {estado || "NO DATA"}
         </div>
       </div>
 
@@ -108,11 +108,23 @@ const MacdIndicatorChart = ({ title, datos = {} }) => {
                 labelStyle={{ color: "#ffffff" }}
                 itemStyle={{ color: "#ffffff" }}
                 formatter={(value, name) => {
-                  const formattedValue = safeToFixed(value, 2)
+                  const formattedValue = safeToFixed(value, 1)
                   if (name === "hist") {
                     return [
                       <span style={{ color: "#ffffff" }}>{formattedValue}</span>,
-                      <span style={{ color: "#ffffff" }}>hist</span>,
+                      <span style={{ color: "#ffffff" }}>Histogram</span>,
+                    ]
+                  }
+                  if (name === "macd") {
+                    return [
+                      <span style={{ color: "#00f5c4" }}>{formattedValue}</span>,
+                      <span style={{ color: "#00f5c4" }}>MACD</span>,
+                    ]
+                  }
+                  if (name === "signal") {
+                    return [
+                      <span style={{ color: "#ff3b69" }}>{formattedValue}</span>,
+                      <span style={{ color: "#ff3b69" }}>Signal</span>,
                     ]
                   }
                   return [formattedValue, name]
@@ -162,19 +174,26 @@ const MacdIndicatorChart = ({ title, datos = {} }) => {
 
       {renderNavControls()}
 
-      {/* Footer con letras blancas */}
+      {/* Footer: MACD, Signal e Histogram canonicos */}
       <div className="flex items-center justify-between pt-2 border-t border-[#142335] text-[10px] font-mono tracking-wider text-white">
+        <span>
+          MACD:{" "}
+          <span className="text-[#00f5c4] font-medium">
+            {hasMacd ? safeToFixed(macdVal, 1) : "\u2014"}
+          </span>
+        </span>
+        <span>
+          Signal:{" "}
+          <span className="text-[#ff3b69] font-medium">
+            {datos.macdSignal != null && Number.isFinite(Number(datos.macdSignal))
+              ? safeToFixed(Number(datos.macdSignal), 1)
+              : "\u2014"}
+          </span>
+        </span>
         <span>
           Histogram:{" "}
           <span className={histVal >= 0 ? "text-[#00f5c4] font-medium" : "text-[#ff3b69] font-medium"}>
-            {hasHist ? safeToFixed(histVal, 2) : "\u2014"}
-          </span>
-        </span>
-        <span title="Distance between the MACD line and its signal, as % of price">
-          Gap:{" "}
-          <span className="text-white font-medium">
-            {gapLabel}
-            {gapPct != null ? ` (${gapPct.toFixed(3)}% of price)` : ""}
+            {hasHist ? (histVal >= 0 ? `+${safeToFixed(histVal, 1)}` : safeToFixed(histVal, 1)) : "\u2014"}
           </span>
         </span>
       </div>

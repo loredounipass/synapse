@@ -20,23 +20,23 @@ REQUEST_TIMEOUT = 180
 # Catalogo de modelos con SUS parametros de inferencia correctos por modelo
 # (verificado contra la API real de integrate.api.nvidia.com y las model cards
 # de build.nvidia.com / docs.nvidia.com).
-#   - temperature/top_p: Nemotron-3, Muse Glimmer y DiffusionGemma recomiendan
+#   - temperature/top_p: Los modelos Nemotron-3 / 3.5 y MiniMax M3.1 Flash recomiendan
 #     temperature=1.0 y top_p=0.95 (estan RL-trained esperando temp alta; usar
 #     0.3 los degrada).
-#   - top_k: Muse Glimmer recomienda top_k=64.
 #   - max_tokens: techo de salida por modelo. Verificado contra la API real:
-#     Nano/Bolt/Muse tienen tope de max_tokens de 1.048.576; Ultra no lo valida
-#     (>=1M); DiffusionGemma tiene ventana total de 250.000. El peor caso de
+#     Nano/Bolt/Super VL tienen tope de max_tokens de 1.048.576; Ultra no lo valida
+#     (>=1M). El peor caso de
 #     entrada (system prompt con TODOS los indicadores + MTF de 6 marcos + price
 #     action + series + web_search) son ~6.8k tokens y cabe holgadamente en la
 #     ventana, asi que analizar todo NUNCA se limita por entrada. El techo de
 #     SALIDA si importa: en los razonadores el `thinking` comparte presupuesto
 #     con el informe, por eso van a 49152 (~5% del tope); los no-razonadores
 #     emiten solo contenido y van a 32768 (4-5x el informe mas largo posible).
-#     Muse SI EMITE reasoning_content (verificado contra la API) -> es
-#     razonador, NO moverlo a no-razonador. finish_reason='length' se recupera
-#     ademas con auto-continuacion en nvidia_chat_stream.
-#   - timeout: los grandes (Ultra 550B, Muse) son mas lentos -> timeout mayor.
+#     finish_reason='length' se recupera ademas con auto-continuacion en
+#     nvidia_chat_stream.
+#   - timeout: los grandes (Ultra 550B, Super VL 120B) son mas lentos -> timeout mayor.
+#   - Kimi K3.1 Pro expone temperature, pero deja top_p fijo y no admite
+#     tool_choice en el endpoint NVIDIA; su configuracion omite ambos.
 AVAILABLE_MODELS = {
     "nvidia-nemotron": {
         "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -90,31 +90,6 @@ AVAILABLE_MODELS = {
         "stream": True,
         "timeout": 240,
     },
-    "meta-muse": {
-        "id": "meta/muse-glimmer-30b",
-        "name": "Muse Glimmer 30B",
-        "provider": "Meta",
-        "free": True,
-        "reasoning": True,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "top_k": 64,
-        "max_tokens": 49152,
-        "stream": True,
-        "timeout": 240,
-    },
-    "google-diffusiongemma": {
-        "id": "google/diffusiongemma-26b-a4b-it",
-        "name": "DiffusionGemma 26B",
-        "provider": "Google",
-        "free": True,
-        "reasoning": False,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "max_tokens": 32768,
-        "stream": True,
-        "timeout": 180,
-    },
     "minimax-m3-1-flash": {
         "id": "minimaxai/minimax-m3.1-flash",
         "name": "MiniMax M3.1 Flash",
@@ -129,7 +104,67 @@ AVAILABLE_MODELS = {
         "timeout": 180,
         "request_options": {"seed": 0},
     },
+    "moonshotai-kimi-k3.1-pro": {
+        "id": "moonshotai/kimi-k3.1-pro",
+        "name": "Kimi K3.1 Pro",
+        "provider": "Moonshot AI",
+        "free": False,
+        "reasoning": True,
+        "temperature": 1.0,
+        "max_tokens": 16384,
+        "casual_max_tokens": 16384,
+        "stream": True,
+        "timeout": 240,
+        "supports_tool_choice": False,
+        "request_options": {"seed": 0, "reasoning_effort": "low"},
+    },
+    "mistralai-mistral-large-4": {
+        "id": "mistralai/mistral-large-4-1t-a52b",
+        "name": "Mistral Large 4",
+        "provider": "Mistral AI",
+        "free": False,
+        "reasoning": True,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "max_tokens": 16384,
+        "casual_max_tokens": 16384,
+        "stream": True,
+        "timeout": 240,
+        "request_options": {"seed": 0, "reasoning_effort": "high"},
+    },
 }
+
+
+# ---------------------------------------------------------------------------
+# Configuración de modelos por defecto del Enjambre (sobrescribible por usuario)
+# ---------------------------------------------------------------------------
+SWARM_AGENT_KEYS = ("1d", "4h", "1h", "15m", "1m", "web", "prime")
+
+DEFAULT_AGENT_MODELS = {
+    "1d": "nvidia-nemotron-ultra",
+    "4h": "nvidia-nemotron-super-vl",
+    "1h": "nvidia-nemotron-super-vl",
+    "15m": "nvidia-nemotron",
+    "1m": "nvidia-nemotron-bolt",
+    "web": "nvidia-nemotron-ultra",
+    "prime": "nvidia-nemotron-ultra",
+}
+
+
+def normalize_agent_models(raw_models=None, base_models=None) -> dict[str, str]:
+    """Combina y valida los modelos asignados a cada agente del enjambre."""
+    resolved = dict(DEFAULT_AGENT_MODELS)
+    if isinstance(base_models, dict):
+        for k, v in base_models.items():
+            key = str(k).lower()
+            if key in SWARM_AGENT_KEYS and isinstance(v, str) and v in AVAILABLE_MODELS:
+                resolved[key] = v
+    if isinstance(raw_models, dict):
+        for k, v in raw_models.items():
+            key = str(k).lower()
+            if key in SWARM_AGENT_KEYS and isinstance(v, str) and v in AVAILABLE_MODELS:
+                resolved[key] = v
+    return resolved
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +232,57 @@ CHAT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "get_user_setup_parameters",
+            "description": "Consulta los parámetros cuantitativos, reglas globales de riesgo (R:R mínimo, confluencia mínima, riesgo %) y la lista de los 19 indicadores configurados por el usuario actual. OBLIGATORIO llamarla antes de realizar análisis de mercado, crear/proponer un trading setup o iniciar una optimización de parámetros por backtest. Solo los indicadores con enabled=true deben considerarse; los desactivados deben ignorarse por completo.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_user_setup_parameters",
+            "description": "Activa, desactiva y edita los valores de los parámetros de setup del usuario (reglas globales y cualquiera de los 19 indicadores) guardándolos en PostgreSQL y actualizando la interfaz en vivo. Úsala siempre que el usuario pida activar/desactivar indicadores, cambiar umbrales (ej. RSI, ADX, R:R mínimo, confluencia, riesgo %) o restaurar defaults. Para mejorar el winrate de un backtest, ejecuta primero una búsqueda acotada solo en train, valida el candidato elegido una vez en OOS y guarda únicamente el perfil final aceptado; nunca guardes cada prueba ni optimices sobre OOS.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "preset_name": {
+                        "type": "string",
+                        "description": "Opcional. Nuevo nombre para el perfil de parámetros del usuario."
+                    },
+                    "enable_indicators": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Lista de IDs de indicadores a activar (enabled=true). IDs válidos: rsi, stoch, stoch_rsi, macd, cci, mfi, adx, dmi, squeeze_momentum, bollinger, moving_averages, volume_candle, liquidity_book, order_flow, order_blocks, fair_value_gaps, liquidity_swings, vpvr, pivot_points."
+                    },
+                    "disable_indicators": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Lista de IDs de indicadores a desactivar (enabled=false) para que queden ignorados en los setups."
+                    },
+                    "global_rules": {
+                        "type": "object",
+                        "description": "Reglas globales a actualizar: min_rr_ratio (1.0-10.0), min_confluence_score (0-100), max_risk_percent (0.25-10.0), min_active_confirmations (1-19), require_mtf_alignment (bool), allow_counter_trend (bool), enforce_strict_validation (bool)."
+                    },
+                    "indicators_config": {
+                        "type": "object",
+                        "description": "Diccionario indexado por ID de indicador para editar su toggle `enabled` y parámetros específicos (ej: {'rsi': {'enabled': true, 'oversold': 25, 'overbought': 75}, 'adx': {'min_adx': 25}})."
+                    },
+                    "reset_to_defaults": {
+                        "type": "boolean",
+                        "description": "Si es true, restaura todos los parámetros y toggles a sus valores predeterminados antes de aplicar otros cambios."
+                    }
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "create_trading_setup",
             "description": "Crea un setup de trading formal en el sistema de alertas. Debe llamarse cuando formules o recomiendes un setup con entrada, stop loss y take profit, o cuando el usuario solicite registrar una alerta de setup. Permite configurar condiciones multi-indicador para validar la entrada.",
             "parameters": {
@@ -225,12 +311,12 @@ CHAT_TOOLS = [
                     },
                     "market": {
                         "type": "string",
-                        "enum": ["crypto", "stock"],
-                        "description": "Tipo de mercado: 'crypto' o 'stock'"
+                        "enum": ["crypto", "crypto_perp", "stock"],
+                        "description": "Tipo de mercado: 'crypto', 'crypto_perp' o 'stock'"
                     },
                     "provider": {
                         "type": "string",
-                        "enum": ["binance", "coinbase", "alpaca", "yahoo"],
+                        "enum": ["binance", "coinbase", "kraken", "alpaca", "yahoo"],
                         "description": "Proveedor de datos de mercado"
                     },
                     "timeframe": {
@@ -339,6 +425,179 @@ CHAT_TOOLS = [
                 "required": ["setup_id"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "audit_past_performance",
+            "description": "Audita el historial de rendimiento, tasa de acierto (Win Rate), R:R promedio realizado, factor de ganancia y auto-aprendizaje de los setups formulados por Woody (Self-Learning Loop). Úsala para autocalibrar tu nivel de agresividad antes de emitir un nuevo setup o cuando el usuario consulte sobre tu efectividad, historial o calibración estadística.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "lookback_days": {
+                        "type": "integer",
+                        "description": "Número de días hacia atrás a auditar (ej: 7, 30, 90). Si se omite, audita todo el historial disponible."
+                    },
+                    "symbol": {
+                        "type": "string",
+                        "description": "Opcional. Filtrar la auditoría por símbolo específico (ej: 'BTCUSDT', 'ETHUSDT')."
+                    }
+                },
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_sandbox_ui",
+            "description": "Abre, cierra o cambia de pestaña el panel interactivo Quant Sandbox (entorno Python y terminal dividida) en la interfaz del usuario. Úsala cuando el usuario pida abrir o mostrar el sandbox, el editor o las métricas.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["open", "close", "focus_tab"],
+                        "description": "Acción sobre el panel: 'open' (abrir), 'close' (ocultar) o 'focus_tab' (abrir y enfocar una pestaña)."
+                    },
+                    "tab": {
+                        "type": "string",
+                        "enum": ["terminal", "editor", "metrics"],
+                        "description": "Pestaña a mostrar: 'terminal', 'editor' o 'metrics'."
+                    }
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_sandbox_state",
+            "description": "Lee el estado actual del Quant Sandbox del usuario: si está abierto, pestaña activa, código Python actual en el editor y último resultado (stdout, stderr, métricas).",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_sandbox_templates",
+            "description": "Lista las plantillas cuantitativas disponibles en el Sandbox (backtest EMA+RSI, Kelly Criterion, Monte Carlo, Ornstein-Uhlenbeck+FFT, ARIMA+ADF, RandomForest ML) o devuelve/carga el código de una plantilla específica.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "template_id": {
+                        "type": "string",
+                        "description": "Opcional. ID de la plantilla a inspeccionar o cargar (ej: 'backtest_ema_rsi', 'kelly_criterion', 'monte_carlo', 'scipy_ornstein_uhlenbeck_fft', 'statsmodels_arima_adf', 'sklearn_timeseries_ml')."
+                    },
+                    "load_into_editor": {
+                        "type": "boolean",
+                        "description": "Si es true junto a template_id, abre el Sandbox y carga la plantilla en el editor del usuario."
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_sandbox_libraries",
+            "description": "Abre el menú de librerías científicas del Quant Sandbox y consulta qué módulos de matemáticas, estadísticas, física, cálculo, predicción y backtesting están instalados y en qué versión (NumPy, Pandas, SciPy, SymPy, Statsmodels, Scikit-Learn, TA, Stdlib). DEBES llamarla antes de diseñar un backtest o modelo cuantitativo/predictivo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "description": "Opcional. Filtro por categoría o uso (ej: 'estadísticas', 'cálculo', 'física', 'predicción', 'backtesting', 'indicadores')."
+                    },
+                    "open_menu": {
+                        "type": "boolean",
+                        "description": "Por defecto true: abre el Quant Sandbox en el editor y despliega visualmente el menú de librerías."
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "prepare_backtest_dataset",
+            "description": "Descarga y almacena en caché Redis (vía feeder) un historial extendido de hasta 1 año (1 a 365 días) fusionado con la vela actual en vivo y TODOS los indicadores técnicos calculados + Order Flow histórico por vela para backtesting real en Binance, Coinbase y Kraken (Spot o Perpetuos `-PERP`). Devuelve un resumen compacto y `dataset_id` para usar en `run_sandbox_code`.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Opcional. Símbolo crypto (ej: 'ETHUSDT', 'BTCUSDT', 'ETH-PERP', 'BTC-PERP'). Por defecto usa el activo seleccionado."
+                    },
+                    "interval": {
+                        "type": "string",
+                        "description": "Opcional. Temporalidad ('1m', '5m', '15m', '30m', '1h', '4h', '6h', '1d'). Por defecto usa el timeframe activo."
+                    },
+                    "market": {
+                        "type": "string",
+                        "enum": ["crypto", "crypto_perp"],
+                        "description": "Opcional. 'crypto' para Spot o 'crypto_perp' para Kraken Futures perpetuos."
+                    },
+                    "provider": {
+                        "type": "string",
+                        "enum": ["binance", "coinbase", "kraken"],
+                        "description": "Opcional. Proveedor ('binance', 'coinbase' o 'kraken'). Para 'crypto_perp' usa automáticamente 'kraken'."
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Días de historial a cargar (1 a 365). Por defecto 90; usa 365 para 1 año completo."
+                    },
+                    "force": {
+                        "type": "boolean",
+                        "description": "Opcional. Si es true fuerza re-descarga ignorando el caché Redis vigente."
+                    }
+                },
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_sandbox_code",
+            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales, `MARKET_CONTEXT` y `SETUP_PARAMETERS` con el perfil de setup guardado), abriendo automáticamente el panel y mostrando la salida Linux TTY y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "Código Python completo a escribir/ejecutar en el Sandbox. Imprime métricas clave con `print('[RESULT] Nombre: valor')` para poblar el visualizador de Métricas."
+                    },
+                    "backtest_dataset_id": {
+                        "type": "string",
+                        "description": "Opcional. `dataset_id` devuelto por `prepare_backtest_dataset` para inyectar en `df` el historial completo de 90–365 días en lugar de la ventana corta del gráfico."
+                    },
+                    "execute": {
+                        "type": "boolean",
+                        "description": "Por defecto true (escribe y ejecuta). Pasa false si solo deseas escribir el script en el editor sin ejecutarlo."
+                    },
+                    "open_ui": {
+                        "type": "boolean",
+                        "description": "Por defecto true: abre automáticamente el panel Quant Sandbox en la UI."
+                    },
+                    "tab": {
+                        "type": "string",
+                        "enum": ["terminal", "editor", "metrics"],
+                        "description": "Pestaña a enfocar tras la acción ('terminal', 'editor' o 'metrics')."
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "description": "Tiempo máximo de ejecución en segundos (1.0 a 20.0, por defecto 10.0)."
+                    }
+                },
+                "required": ["code"]
+            }
+        }
     }
 ]
 
@@ -349,18 +608,18 @@ WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search",
-        "description": "Busca informacion actualizada en internet: noticias, eventos macro, anuncios, listados, regulacion, y TAMBIEN redes sociales (X/Twitter y Reddit) para announcements oficiales, metricas de comunidad, sentimiento, hype y memes del mercado. Usala cuando la respuesta dependa de datos externos que NO estan en los indicadores del terminal ni en el historial. NO la uses para el precio en vivo ni para senales tecnicas: eso viene exclusivamente del terminal.",
+        "description": "Busca informacion actualizada en internet. Usala cuando la respuesta dependa de datos externos que NO estan en los indicadores del terminal ni en el historial. NO la uses para el precio en vivo ni para senales tecnicas: eso viene exclusivamente del terminal.",
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Consulta concreta con el tema EXACTO que pidio el usuario: cualquier coin, token, ticker, proyecto, protocolo, exchange o topico que nombre (SOL, XRP, DOGE, ARB, LINK, un alt especifico, una empresa, una regulacion, etc.). NO la limites a Bitcoin/Ethereum ni sustituyas un major cuando el usuario pidio otra cosa; reutiliza sus propias palabras. Ej: 'Pepe token listing Binance', 'Solana ETF approval news', 'ultimo anuncio Fed tasas', 'Cardano scaling upgrade'"
+                    "description": "Consulta PROFESIONAL que TU construyes a partir de lo que pidio el usuario. Usa operadores de busqueda avanzados para maximizar la precision de los resultados: terminos exactos entre comillas, exclusiones con -, operadores booleanos (OR, AND), site: si lo consideras necesario, etc. La query debe reflejar EXACTAMENTE el tema que pidio el usuario — cualquier coin, token, ticker, proyecto, protocolo, exchange o topico. NO la limites a Bitcoin/Ethereum ni sustituyas un major cuando el usuario pidio otra cosa."
                 },
-                "source": {
+                "search_type": {
                     "type": "string",
-                    "enum": ["all", "news", "reddit", "x"],
-                    "description": "Donde buscar: 'news' = prensa/medios; 'reddit' = los subreddits relevantes al tema activo (el de la coin/proyecto preguntado, r/CryptoCurrency, mercados, etc.) para sentimiento/metricas/memes; 'x' = posts de X/Twitter (anuncios, hype); 'all' (o omitir) = web general sin restringir. Para announcements o reaccion de la comunidad usa 'reddit' o 'x'."
+                    "enum": ["web", "news"],
+                    "description": "Tipo de busqueda: 'news' = resultados de prensa/medios/articulos recientes; 'web' (o omitir) = busqueda general sin restringir."
                 },
                 "time_range": {
                     "type": "string",
@@ -373,6 +632,34 @@ WEB_SEARCH_TOOL = {
                 }
             },
             "required": ["query"]
+        }
+    }
+}
+
+
+# Herramienta de lectura y scraping profundo de paginas web.
+FETCH_PAGE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "fetch_web_page",
+        "description": "Entra a una URL y extrae su contenido de texto principal en formato Markdown estructurado y limpio de publicidad, scripts y menus. Tambien extrae enlaces internos para permitirte cambiar entre subpaginas (/docs, /whitepaper, /tokenomics, /page/2) y paginar contenidos extensos con chunk_index. Usala para leer en profundidad paginas descubiertas con web_search o provistas por el usuario.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "URL absoluta de la pagina web a leer (ej: 'https://docs.uniswap.org/contracts/v3/overview')."
+                },
+                "subpath": {
+                    "type": "string",
+                    "description": "Opcional. Subruta relativa para cambiar o navegar a otra pagina dentro del mismo sitio (ej: '/tokenomics', '/docs/architecture', '/page/2'). Si se provee, se resuelve contra la URL base."
+                },
+                "chunk_index": {
+                    "type": "integer",
+                    "description": "Indice del fragmento a leer (0 para el inicio, 1 para continuar si has_more es true)."
+                }
+            },
+            "required": ["url"]
         }
     }
 }

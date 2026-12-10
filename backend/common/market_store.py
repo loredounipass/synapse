@@ -118,10 +118,21 @@ def tape_key(provider, symbol):
 
 
 def normalize_provider_symbol(provider, symbol):
-    """Normaliza la identidad del feed: crypto siempre mayuscula (ETHUSDT)."""
-    market = 'stock' if provider in ('yahoo', 'alpaca') else 'crypto'
+    """Normaliza la identidad del feed: crypto siempre mayuscula (ETHUSDT).
+
+    Los perpetuos de Kraken usan símbolos con '-PERP' (ej: ETH-PERP) y el
+    mercado debe ser 'crypto_perp' para que las salas y claves Redis coincidan
+    con las que registra el frontend.
+    """
+    sym = (symbol or '').upper()
+    if provider in ('yahoo', 'alpaca'):
+        market = 'stock'
+    elif sym.endswith('-PERP'):
+        market = 'crypto_perp'
+    else:
+        market = 'crypto'
     normalized = provider if market == 'stock' else (provider or 'coinbase')
-    return normalized, (symbol or '').upper(), market
+    return normalized, sym, market
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -154,7 +165,8 @@ def write_payload(provider, symbol, interval, payload, include_history=False):
         # frontend se quedaria con el grafo vacio aunque el feed siga vivo.
         pipe.expire(history_key(provider, symbol, interval), HISTORY_TTL)
     market = payload.get('market') or (
-        'stock' if provider in ('yahoo', 'alpaca') else 'crypto'
+        'stock' if provider in ('yahoo', 'alpaca') else
+        'crypto_perp' if symbol.endswith('-PERP') else 'crypto'
     )
     # Coincide con la sala que arma el frontend: `${market}:${provider}:${symbol}:${interval}`.
     room = f'{market}:{provider}:{symbol}:{interval}'

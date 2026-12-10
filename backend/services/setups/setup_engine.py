@@ -113,22 +113,30 @@ def evaluate_setup_lifecycle(
     cond_eval = evaluate_conditions(conditions, payload)
 
     new_status = current_status
+    new_outcome = setup.get("outcome") or "PENDING"
+    actual_exit_price = setup.get("actual_exit_price")
+    realized_rr = setup.get("realized_rr")
+    pnl_percent = setup.get("pnl_percent")
+    post_mortem = setup.get("post_mortem") or {}
     invalidation_reason = setup.get("invalidation_reason")
     alert_triggered = False
 
     # 3. Lógica de máquina de estados según el estado actual
     if current_status == "PENDING":
-        # Verificación de Stop Loss inmediato (Invalidación por precio)
-        if direction == "LONG" and current_price <= stop_loss:
+        # Verificación de Stop Loss inmediato (Invalidación por precio antes de entrar)
+        if (direction == "LONG" and current_price <= stop_loss) or (
+            direction == "SHORT" and current_price >= stop_loss
+        ):
             new_status = "INVALIDATED"
+            new_outcome = "INVALIDATED"
             invalidation_reason = (
-                f"Stop Loss alcanzado en {current_price} (SL configurado: {stop_loss})"
+                f"Stop Loss alcanzado en {current_price} antes de activación (SL: {stop_loss})"
             )
-        elif direction == "SHORT" and current_price >= stop_loss:
-            new_status = "INVALIDATED"
-            invalidation_reason = (
-                f"Stop Loss alcanzado en {current_price} (SL configurado: {stop_loss})"
-            )
+            post_mortem = {
+                "result": "INVALIDATED",
+                "reason": "pre_entry_sl_hit",
+                "detail": invalidation_reason,
+            }
         else:
             # Verificar si el precio llegó a la zona de entrada
             reached_entry = _is_price_at_entry(
@@ -139,8 +147,13 @@ def evaluate_setup_lifecycle(
                 if cond_eval["passed"]:
                     # ACTIVADO: Precio en zona y TODAS las condiciones satisfechas
                     new_status = "ACTIVATED"
+                    new_outcome = "ACTIVATED"
                     alert_triggered = True
                     invalidation_reason = None
+                    post_mortem = {
+                        "activated_at_price": current_price,
+                        "conditions_passed": cond_eval["passed_count"],
+                    }
                     logger.info(
                         f"[SetupEngine] 🎉 SETUP ACTIVADO: {symbol} {direction} @ {current_price}"
                     )
@@ -150,9 +163,15 @@ def evaluate_setup_lifecycle(
                     if _is_price_past_invalidation(current_price, entry_price, stop_loss, direction):
                         failed_reasons_str = "; ".join(cond_eval["failed_reasons"])
                         new_status = "INVALIDATED"
+                        new_outcome = "INVALIDATED"
                         invalidation_reason = (
                             f"Precio quebró la entrada hacia Stop Loss ({current_price}) sin confirmar condiciones: {failed_reasons_str}"
                         )
+                        post_mortem = {
+                            "result": "INVALIDATED",
+                            "reason": "failed_conditions_at_entry",
+                            "failed_reasons": cond_eval["failed_reasons"],
+                        }
                         logger.info(
                             f"[SetupEngine] ❌ SETUP INVALIDADO: {symbol} {direction} - {invalidation_reason}"
                         )
@@ -163,19 +182,67 @@ def evaluate_setup_lifecycle(
     elif current_status == "ACTIVATED":
         # Monitoreo de cierre o invalidación post-activación
         if direction == "LONG":
+            risk_dist = max(0.000001, entry_price - stop_loss)
             if current_price >= take_profit:
                 new_status = "CLOSED"
+                new_outcome = "WIN_T1"
+                actual_exit_price = current_price
+                realized_rr = round((current_price - entry_price) / risk_dist, 2)
+                pnl_percent = round(((current_price - entry_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
                 invalidation_reason = f"Take Profit completado en {current_price}"
+                post_mortem = {
+                    "result": "WIN",
+                    "target_reached": "take_profit",
+                    "actual_exit_price": current_price,
+                    "realized_rr": realized_rr,
+                    "pnl_percent": pnl_percent,
+                    "lesson": "Objetivo técnico completado con éxito.",
+                }
             elif current_price <= stop_loss:
-                new_status = "INVALIDATED"
+                new_status = "CLOSED"
+                new_outcome = "STOPPED_OUT"
+                actual_exit_price = current_price
+                realized_rr = round((current_price - entry_price) / risk_dist, 2)
+                pnl_percent = round(((current_price - entry_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
                 invalidation_reason = f"Stop Loss perforado en {current_price}"
+                post_mortem = {
+                    "result": "LOSS",
+                    "actual_exit_price": current_price,
+                    "realized_rr": realized_rr,
+                    "pnl_percent": pnl_percent,
+                    "lesson": "Stop Loss ejecutado. Riesgo contenido de acuerdo al plan.",
+                }
         elif direction == "SHORT":
+            risk_dist = max(0.000001, stop_loss - entry_price)
             if current_price <= take_profit:
                 new_status = "CLOSED"
+                new_outcome = "WIN_T1"
+                actual_exit_price = current_price
+                realized_rr = round((entry_price - current_price) / risk_dist, 2)
+                pnl_percent = round(((entry_price - current_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
                 invalidation_reason = f"Take Profit completado en {current_price}"
+                post_mortem = {
+                    "result": "WIN",
+                    "target_reached": "take_profit",
+                    "actual_exit_price": current_price,
+                    "realized_rr": realized_rr,
+                    "pnl_percent": pnl_percent,
+                    "lesson": "Objetivo técnico en venta completado con éxito.",
+                }
             elif current_price >= stop_loss:
-                new_status = "INVALIDATED"
+                new_status = "CLOSED"
+                new_outcome = "STOPPED_OUT"
+                actual_exit_price = current_price
+                realized_rr = round((entry_price - current_price) / risk_dist, 2)
+                pnl_percent = round(((entry_price - current_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
                 invalidation_reason = f"Stop Loss perforado en {current_price}"
+                post_mortem = {
+                    "result": "LOSS",
+                    "actual_exit_price": current_price,
+                    "realized_rr": realized_rr,
+                    "pnl_percent": pnl_percent,
+                    "lesson": "Stop Loss ejecutado en venta. Riesgo acotado.",
+                }
 
     state_changed = new_status != current_status
 
@@ -200,6 +267,11 @@ def evaluate_setup_lifecycle(
         status=new_status,
         invalidation_reason=invalidation_reason,
         evaluation_details=evaluation_details,
+        outcome=new_outcome,
+        actual_exit_price=actual_exit_price,
+        realized_rr=realized_rr,
+        pnl_percent=pnl_percent,
+        post_mortem=post_mortem,
     )
 
     return {

@@ -38,6 +38,16 @@ export const ENDPOINTS = {
   // POST /api/tts  -> síntesis de voz (ruta usada por el frontend)
   tts: () => `/tts`,
 
+  // ── Quant Sandbox endpoints ──
+  sandboxRun: () => `/sandbox/run`,
+  sandboxTemplates: () => `/sandbox/templates`,
+  sandboxTemplate: (templateId) => `/sandbox/templates/${encodeURIComponent(templateId)}`,
+  sandboxLibraries: () => `/sandbox/libraries`,
+
+  // ── User Setup Parameters endpoints ──
+  setupParameters: () => `/setups/parameters`,
+  setupParametersReset: () => `/setups/parameters/reset`,
+
   // ── Auth endpoints ──
   authRegister: () => `/auth/register`,
   authLogin:    () => `/auth/login`,

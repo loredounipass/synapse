@@ -63,11 +63,11 @@ export default function QuickActionsToolbar({
         onClick={onOpenModels}
         aria-haspopup="dialog"
         title={`Modelo actual: ${currentModelName}. Cambiar modelo`}
-        className="ml-auto flex-shrink-0 bg-[#09151d] hover:bg-cyan-950/50 border border-cyan-500/30 hover:border-cyan-400/60 text-xs font-mono text-slate-300 hover:text-white px-2.5 sm:px-3 py-1.5 rounded-full transition-all cursor-pointer shadow-sm flex items-center gap-2 active:scale-95"
+        className="ml-auto flex-shrink-0 max-w-[116px] sm:max-w-[176px] bg-[#09151d] hover:bg-cyan-950/50 border border-cyan-500/30 hover:border-cyan-400/60 text-xs font-mono text-slate-300 hover:text-white px-2.5 py-1.5 rounded-full transition-all cursor-pointer shadow-sm flex items-center gap-1.5 active:scale-95"
       >
         <Cpu className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-        <span className="text-slate-500 hidden sm:inline">Modelo:</span>
-        <span className="max-w-[56px] sm:max-w-[120px] truncate">{currentModelName}</span>
+        <span className="text-slate-500 hidden sm:inline flex-shrink-0">Modelo:</span>
+        <span className="min-w-0 truncate">{currentModelName}</span>
         <ChevronDown className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
       </button>
     </div>

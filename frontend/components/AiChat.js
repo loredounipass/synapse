@@ -1,13 +1,19 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useChatSession } from "./chat/useChatSession"
 import ChatHeader from "./chat/ChatHeader"
+import AgentSwarmStatusBar from "./chat/AgentSwarmStatusBar"
 import ChatMessageList from "./chat/ChatMessageList"
 import ChatQuickActions from "./chat/ChatQuickActions"
 import ChatCommandBar from "./chat/ChatCommandBar"
 import ChatSessionsDrawer from "./chat/ChatSessionsDrawer"
 import ChatLauncherButton from "./chat/ChatLauncherButton"
+import ChatSplitLayout from "./chat/ChatSplitLayout"
+import SetupParametersDialog from "./chat/SetupParametersDialog"
+import { useCodeSandbox } from "../hooks/useCodeSandbox"
+import { useSetupParameters } from "../hooks/useSetupParameters"
+import { getStockDataProvider } from "@/services/api/tradingApi"
 
 // Clave de localStorage para recordar si el terminal estaba abierto.
 const CHAT_OPEN_KEY = "trading_terminal_open"
@@ -30,6 +36,7 @@ export default function AiChat({
   market = "crypto",
   provider = "coinbase",
   onAnalysisChange,
+  geoContext,
 }) {
   // Estado de apertura persistido: el chat debe seguir abierto tras un refresh
   // y cerrarse SOLO cuando el usuario lo cierra desde la X. Se restaura en
@@ -37,6 +44,47 @@ export default function AiChat({
   // hidratación, ya que el subárbol cambia (lanzador flotante vs ventana).
   const [isOpen, setIsOpen] = useState(false)
   const [chatHydrated, setChatHydrated] = useState(false)
+  const [isSandboxOpen, setIsSandboxOpen] = useState(false)
+  const [isSetupParamsOpen, setIsSetupParamsOpen] = useState(false)
+
+  const setupParams = useSetupParameters({ enabled: isOpen || isSetupParamsOpen })
+
+  const resolvedSandboxProvider =
+    market === "stock"
+      ? getStockDataProvider(symbol)
+      : market === "crypto_perp"
+        ? "kraken"
+        : provider
+
+  const sandbox = useCodeSandbox({
+    symbol,
+    interval,
+    market,
+    provider: resolvedSandboxProvider,
+    enabled: isOpen || isSandboxOpen,
+  })
+
+  const sandboxStateRef = useRef(null)
+  sandboxStateRef.current = {
+    is_open: isSandboxOpen,
+    active_tab: sandbox.activeTab,
+    code: sandbox.code,
+    last_output: sandbox.output,
+    backtest_dataset_id: sandbox.backtestDataset?.dataset_id || null,
+    backtest_dataset: sandbox.backtestDataset || null,
+  }
+
+  const isSandboxOpenRef = useRef(isSandboxOpen)
+  isSandboxOpenRef.current = isSandboxOpen
+
+  const handleAgentSandboxAction = (action) => {
+    if (!action || typeof action !== "object") return
+    const wasPanelClosed = !isSandboxOpenRef.current
+    if (typeof action.open_sandbox === "boolean") {
+      setIsSandboxOpen(action.open_sandbox)
+    }
+    sandbox.applyAgentAction(action, { wasPanelClosed })
+  }
 
   useEffect(() => {
     try {
@@ -68,6 +116,10 @@ export default function AiChat({
     provider,
     onAnalysisChange,
     isOpen,
+    geoContext,
+    sandboxStateRef,
+    onSandboxAction: handleAgentSandboxAction,
+    onSetupParamsUpdated: setupParams.applyProfile,
   })
 
   // Si el terminal está minimizado, mostrar solo el botón lanzador flotante
@@ -82,10 +134,11 @@ export default function AiChat({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 md:p-4 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
       {/* Contenedor Principal de la Ventana del Chat (Translúcido / Glassmorphism) */}
       <div
-        className="relative flex flex-col w-full max-w-[1080px] h-[92vh] sm:h-[86vh] max-h-[820px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl"
+        className={`relative flex flex-col w-full min-w-0 min-h-0 ${isSandboxOpen ? "max-w-[1560px]" : "max-w-[1080px]"
+          } h-[95dvh] sm:h-[92dvh] max-h-[960px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
         style={{
           background: "linear-gradient(180deg, rgba(8, 18, 25, 0.52) 0%, rgba(5, 12, 17, 0.58) 100%)",
         }}
@@ -119,50 +172,87 @@ export default function AiChat({
           onClearChat={chat.clearChat}
           onMinimize={() => setIsOpen(false)}
           onClose={() => setIsOpen(false)}
+          isSandboxOpen={isSandboxOpen}
+          onToggleSandbox={() => setIsSandboxOpen((prev) => !prev)}
+          onOpenSetupParams={() => setIsSetupParamsOpen(true)}
+          setupParamsActiveCount={setupParams.activeCount}
+          setupParamsTotalCount={setupParams.totalCount}
+          setupParamsDirty={setupParams.isDirty}
         />
 
-        {/* 3. Área de Mensajes del Chat */}
-        <ChatMessageList
-          chatContainerRef={chat.chatContainerRef}
-          onScroll={chat.handleScroll}
-          messages={chat.messages}
+        {/* Layout Dividido (Chat + Code Sandbox estilo v0 / Qoder) */}
+        <ChatSplitLayout
+          isSandboxOpen={isSandboxOpen}
+          onToggleSandbox={() => setIsSandboxOpen(false)}
+          sandbox={sandbox}
           symbol={symbol}
           interval={interval}
-          models={chat.models}
-          selectedModel={chat.selectedModel}
-          isTyping={chat.isTyping}
-          typingText={chat.typingText}
-          loading={chat.loading}
-          streamingThought={chat.streamingThought}
-          isThinking={chat.isThinking}
-        />
+        >
+          {/* Barra compacta de estado en tiempo real de los agentes */}
+          <AgentSwarmStatusBar
+            agentStatuses={chat.agentStatuses}
+            agentModels={chat.agentModels}
+            models={chat.models}
+          />
 
-        {/* 4. Barra de Acciones Rápidas */}
-        <ChatQuickActions
-          symbol={symbol}
-          interval={interval}
-          onSendQuickAction={chat.sendMessage}
-          disabled={chat.loading || !chat.chatReady}
-          models={chat.models}
-          selectedModel={chat.selectedModel}
-          setSelectedModel={chat.setSelectedModel}
-          currentModelName={chat.currentModelName}
-          webSearchEnabled={chat.webSearchEnabled}
-          onToggleWebSearch={chat.toggleWebSearch}
-        />
+          {/* 3. Área de Mensajes del Chat */}
+          <ChatMessageList
+            chatContainerRef={chat.chatContainerRef}
+            onScroll={chat.handleScroll}
+            messages={chat.messages}
+            symbol={symbol}
+            interval={interval}
+            market={market}
+            provider={chat.activeProvider || provider}
+            models={chat.models}
+            selectedModel={chat.selectedModel}
+            isTyping={chat.isTyping}
+            typingText={chat.typingText}
+            loading={chat.loading}
+            streamingThought={chat.streamingThought}
+            isThinking={chat.isThinking}
+            subagentsRunning={chat.subagentsRunning}
+            geoContext={chat.geoContext || geoContext}
+            onConfirmSwarm={chat.confirmSwarm}
+            onDeclineSwarm={chat.declineSwarm}
+          />
 
-        {/* 5. Barra de Entrada de Comandos */}
-        <ChatCommandBar
-          inputRef={chat.inputRef}
-          onSend={chat.sendMessage}
-          onStop={chat.stopGeneration}
-          loading={chat.loading}
-          disabled={!chat.chatReady}
-          isTyping={chat.isTyping}
-          ttsEnabled={chat.ttsEnabled}
-          onToggleTTS={chat.toggleTTS}
-        />
+          {/* 4. Barra de Acciones Rápidas */}
+          <ChatQuickActions
+            symbol={symbol}
+            interval={interval}
+            onSendQuickAction={chat.sendMessage}
+            disabled={chat.loading || !chat.chatReady}
+            models={chat.models}
+            selectedModel={chat.selectedModel}
+            setSelectedModel={chat.setSelectedModel}
+            agentModels={chat.agentModels}
+            setAgentModels={chat.setAgentModels}
+            currentModelName={chat.currentModelName}
+            webSearchEnabled={chat.webSearchEnabled}
+            onToggleWebSearch={chat.toggleWebSearch}
+          />
+
+          {/* 5. Barra de Entrada de Comandos */}
+          <ChatCommandBar
+            inputRef={chat.inputRef}
+            onSend={chat.sendMessage}
+            onStop={chat.stopGeneration}
+            loading={chat.loading}
+            disabled={!chat.chatReady}
+            isTyping={chat.isTyping}
+            ttsEnabled={chat.ttsEnabled}
+            onToggleTTS={chat.toggleTTS}
+          />
+        </ChatSplitLayout>
       </div>
+
+      {/* Diálogo modular de parámetros configurables de setup (fuera de backdrop-blur-xl para ocupar el viewport completo) */}
+      <SetupParametersDialog
+        isOpen={isSetupParamsOpen}
+        onClose={() => setIsSetupParamsOpen(false)}
+        setupParams={setupParams}
+      />
     </div>
   )
 }

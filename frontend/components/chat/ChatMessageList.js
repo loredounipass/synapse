@@ -1,9 +1,10 @@
 "use client"
 
 import React, { useEffect, useMemo, useState, useRef } from "react"
-import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink } from "lucide-react"
+import { User, CheckCircle2, Circle, Bot, ChevronDown, ChevronUp, Brain, Globe, ExternalLink, BookOpen, Target, TrendingUp, TrendingDown, Layers, Clock, MapPin, Terminal, SlidersHorizontal } from "lucide-react"
 import { renderMarkdown, StreamingMarkdown } from "./MarkdownRenderer"
 import DiagnosticCard from "./DiagnosticCard"
+import SwarmConfirmationCard from "./SwarmConfirmationCard"
 import { INTERVAL_LABELS } from "./useChatSession"
 
 function formatTime(timestamp) {
@@ -45,17 +46,24 @@ function buildSteps({ loading, streamingThought, isTyping }) {
  * Mensaje de estado profesional que rota mientras el agente procesa
  * la consulta: describe cada fase del análisis en curso.
  */
-function ProcessingStatus({ symbol }) {
+function ProcessingStatus({ symbol, subagentsRunning = false }) {
   const phases = useMemo(
-    () => [
-      `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
-      `Computando matriz técnica cuantitativa (EMAs, RSI, MACD, ADX)...`,
-      `Detectando Order Blocks, Fair Value Gaps (FVG) y Swings de liquidez...`,
-      `Decodificando microestructura de Order Flow y Delta acumulativo...`,
-      `Evaluando confluencia multi-temporalidad y fractales de precio...`,
-      `Sintetizando inferencia neuronal de alta precisión y proyecciones de riesgo...`,
-    ],
-    [symbol]
+    () =>
+      subagentsRunning
+        ? [
+          `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+          `Orquestando especialistas del enjambre (1d, 4h, 1h, 15m, 1m)...`,
+          `Consolidando hipótesis técnica y verificación web asimétrica...`,
+          `Transfiriendo handoff verificado hacia Woody Prime...`,
+        ]
+        : [
+          `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+          `Computando matriz técnica cuantitativa (EMAs, RSI, MACD, ADX)...`,
+          `Detectando Order Blocks, Fair Value Gaps (FVG) y Swings de liquidez...`,
+          `Decodificando microestructura de Order Flow y Delta acumulativo...`,
+          `Sintetizando inferencia neuronal directa para el timeframe activo...`,
+        ],
+    [symbol, subagentsRunning]
   )
 
   const [phase, setPhase] = useState(0)
@@ -80,18 +88,33 @@ function ProcessingStatus({ symbol }) {
  * fase del analisis en curso. Se renderiza PLANO (sin caja/borde/fondo),
  * integrado en el flujo del chat, igual que las respuestas finales.
  */
-function AgentPanel({ statusLabel, statusPulse, steps, children }) {
+function AgentPanel({ statusLabel, statusPulse, subagentsRunning, steps, geoContext, children }) {
   return (
     <div className="w-full my-2 space-y-2.5">
       {/* Chip de estado + pipeline de ejecucion (sin contenedor encajado) */}
       {(statusLabel || steps) && (
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
           {statusLabel && (
             <span className="text-[9px] font-mono text-emerald-400 px-1.5 py-0.5 rounded-full font-semibold flex items-center gap-1">
               {statusPulse && (
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse" />
               )}
               {statusLabel}
+            </span>
+          )}
+
+          {/* Contexto Temporal y Ubicación en Tiempo Real (renderizado plano sin caja) */}
+          {geoContext && (
+            <span className="text-[9px] font-mono text-slate-400 flex items-center gap-1.5 flex-shrink-0">
+              <Clock className="w-2.5 h-2.5 text-[#00f5c4]" />
+              <span className="text-slate-300">
+                {geoContext.formatted_local ? (geoContext.formatted_local.split(",")[1] || geoContext.formatted_local).trim() : (geoContext.timestamp_local ? geoContext.timestamp_local.slice(11, 16) : "")} {geoContext.timezone_abbr || geoContext.utc_offset_str}
+              </span>
+              <span className="text-slate-600">·</span>
+              <MapPin className="w-2.5 h-2.5 text-cyan-400" />
+              <span className="text-slate-400 truncate max-w-[130px] sm:max-w-[180px]">
+                {geoContext.location_summary || geoContext.timezone}
+              </span>
             </span>
           )}
 
@@ -143,13 +166,19 @@ export default function ChatMessageList({
   messages,
   symbol,
   interval,
+  market = "crypto",
+  provider = "coinbase",
   isTyping,
   typingText,
   loading,
   streamingThought,
   isThinking,
+  subagentsRunning,
   models = [],
   selectedModel,
+  geoContext,
+  onConfirmSwarm,
+  onDeclineSwarm,
 }) {
   const intervalLabel = INTERVAL_LABELS[interval] || interval
   const thoughtBoxRef = useRef(null)
@@ -259,6 +288,21 @@ export default function ChatMessageList({
           )
         }
 
+        if (msg.type === "swarm_confirmation") {
+          return (
+            <SwarmConfirmationCard
+              key={idx}
+              symbol={symbol}
+              provider={provider}
+              market={market}
+              interval={interval}
+              onConfirm={onConfirmSwarm}
+              onDecline={onDeclineSwarm}
+              disabled={loading || isTyping}
+            />
+          )
+        }
+
         /* Respuesta del Agente: texto plano sin tarjeta */
         return (
           <div key={idx} className="w-full my-2">
@@ -266,7 +310,17 @@ export default function ChatMessageList({
             {(() => {
               const tools = Array.isArray(msg.memoryAccessed) ? msg.memoryAccessed : []
               const mem = tools.filter((m) => !m.tool || m.tool === "search_chat_history")
-              const web = tools.filter((m) => m.tool === "web_search")
+              const web = tools.filter((m) => m.tool === "web_search" || m.name === "web_search")
+              const pages = tools.filter((m) => m.tool === "fetch_web_page" || m.name === "fetch_web_page")
+              const setups = tools.filter((m) => (m.tool === "create_trading_setup" || m.name === "create_trading_setup") && m.setup)
+              const setupParamsTools = tools.filter((m) =>
+                ["get_user_setup_parameters", "update_user_setup_parameters"].includes(m.tool || m.name)
+              )
+              const swarmHandoffTool = tools.find((m) => (m.tool === "swarm_handoff" || m.name === "swarm_handoff" || m.tool === "woody_swarm"))
+              const mtfTool = tools.find((m) => m.tool === "mtf_analysis" || m.name === "mtf_analysis")
+              const sandboxTools = tools.filter((m) =>
+                ["control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "prepare_backtest_dataset", "run_sandbox_code"].includes(m.tool || m.name)
+              )
               const seen = new Set()
               const sources = []
               web.forEach((w) =>
@@ -279,9 +333,8 @@ export default function ChatMessageList({
               )
               const lastWeb = web.length ? web[web.length - 1] : null
               const lastWebQuery = lastWeb ? lastWeb.query : ""
-              const SRC_LABELS = { reddit: "Reddit", x: "X / Twitter", twitter: "X / Twitter", news: "Noticias", all: "" }
-              const lastSrc = lastWeb ? SRC_LABELS[(lastWeb.source || "all").toLowerCase()] || "" : ""
-              const lastWidened = !!(lastWeb && lastWeb.widened)
+              const isNews = lastWeb && (lastWeb.search_type === "news" || lastWeb.source === "news")
+              const typeLabel = isNews ? "Noticias" : ""
               const PROV_LABELS = { serpapi: "SerpApi", duckduckgo: "DuckDuckGo" }
               const lastProvider = lastWeb && lastWeb.provider ? PROV_LABELS[lastWeb.provider] || "" : ""
               return (
@@ -302,12 +355,73 @@ export default function ChatMessageList({
                     </div>
                   )}
 
+                  {swarmHandoffTool && (
+                    <div className="mb-2.5 flex flex-wrap gap-2">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cyan-500/10 border border-cyan-500/35 text-cyan-300 text-[10.5px] font-mono shadow-[0_0_8px_rgba(6,182,212,0.12)]">
+                        <Layers className="w-3.5 h-3.5 text-[#00f5c4]" />
+                        <span>
+                          Handoff Verificado → Prime ({swarmHandoffTool.prime_model || "Orquestador"}): {(swarmHandoffTool.specialists_completed?.length ?? swarmHandoffTool.specialists_count ?? 5)}/5 especialistas{swarmHandoffTool.web_completed ? ` + Web (${swarmHandoffTool.web_findings_count ?? 0})` : ""}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {setupParamsTools.length > 0 && (
+                    <div className="mb-2.5 flex flex-wrap gap-2">
+                      {setupParamsTools.map((sp, spIdx) => {
+                        const isUpdate = (sp.tool || sp.name) === "update_user_setup_parameters"
+                        return (
+                          <div
+                            key={spIdx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10.5px] font-mono shadow-[0_0_8px_rgba(16,185,129,0.1)]"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-[#00f5c4]" />
+                            <span>
+                              {isUpdate
+                                ? `MCP Setup Profile: Actualizó parámetros (${sp.active_count ?? 0}/${sp.total_count ?? 19} indicadores activos)`
+                                : `MCP Setup Profile: ${sp.preset_name || "Personalizado"} (${sp.active_count ?? 0}/${sp.total_count ?? 19} indicadores activos)`}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {sandboxTools.length > 0 && (
+                    <div className="mb-2.5 flex flex-wrap gap-2">
+                      {sandboxTools.map((sb, sbIdx) => {
+                        const toolName = sb.tool || sb.name
+                        const label =
+                          toolName === "run_sandbox_code"
+                            ? `MCP Sandbox: Ejecutó script Python${sb.execution_time_ms ? ` (${sb.execution_time_ms}ms)` : ""}`
+                            : toolName === "control_sandbox_ui"
+                              ? "MCP Sandbox: Actualizó panel UI"
+                              : toolName === "list_sandbox_templates"
+                                ? "MCP Sandbox: Consultó plantillas"
+                                : toolName === "list_sandbox_libraries"
+                                  ? `MCP Sandbox: Abrió menú de librerías${sb.installed_count !== undefined ? ` (${sb.installed_count}/${sb.total_count})` : ""}`
+                                  : toolName === "prepare_backtest_dataset"
+                                    ? `MCP Backtest Data: ${sb.candles_count ? `${Number(sb.candles_count).toLocaleString()} velas` : "Dataset preparado"}${sb.days_covered ? ` (${sb.days_covered}d · ${String(sb.provider || "").toUpperCase()} · ${sb.symbol || ""} ${sb.interval || ""})` : ""}`
+                                    : "MCP Sandbox: Inspeccionó estado"
+                        return (
+                          <div
+                            key={sbIdx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10.5px] font-mono shadow-[0_0_8px_rgba(16,185,129,0.1)]"
+                          >
+                            <Terminal className="w-3.5 h-3.5 text-[#00f5c4]" />
+                            <span>{label}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
                   {sources.length > 0 && (
                     <div className="mb-2.5 rounded-lg border border-cyan-500/25 bg-[#071218]/70 p-2.5 shadow-[0_0_10px_rgba(34,211,238,0.08)]">
                       <div className="flex items-center gap-1.5 mb-2 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-300">
                         <Globe className="w-3.5 h-3.5" />
                         <span>
-                          Fuentes{lastSrc ? ` · ${lastSrc}${lastWidened ? " (sin resultados → web general)" : ""}` : " de la web"}{lastWebQuery ? ` · ${lastWebQuery}` : ""}
+                          Fuentes{typeLabel ? ` · ${typeLabel}` : " de la web"}{lastWebQuery ? ` · ${lastWebQuery}` : ""}
                         </span>
                         {lastProvider && (
                           <span className="ml-auto shrink-0 text-[9px] font-mono font-normal normal-case tracking-normal text-cyan-500/60">
@@ -335,6 +449,210 @@ export default function ChatMessageList({
                           </a>
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {pages.length > 0 && (
+                    <div className="mb-2.5 rounded-lg border border-emerald-500/25 bg-[#061510]/80 p-2.5 shadow-[0_0_10px_rgba(16,185,129,0.08)]">
+                      <div className="flex items-center gap-1.5 mb-2 text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300">
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>
+                          Lectura profunda · {pages.length} {pages.length === 1 ? "página inspeccionada" : "páginas inspeccionadas"}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {pages.map((p, i) => (
+                          <a
+                            key={i}
+                            href={p.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group flex items-center gap-2 text-[11px] font-sans px-2 py-1.5 rounded-md hover:bg-emerald-500/10 transition-colors border border-emerald-500/15 bg-black/25"
+                          >
+                            <span className="flex-shrink-0 w-4 h-4 grid place-items-center rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px] font-mono font-bold">
+                              {i + 1}
+                            </span>
+                            <div className="flex flex-col min-w-0 max-w-[70%]">
+                              <span className="truncate text-slate-100 group-hover:text-emerald-200 font-medium text-[11.5px]">
+                                {p.title || getHost(p.url)}
+                              </span>
+                              <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                                <span className="text-emerald-400/80">{getHost(p.url)}</span>
+                                {p.subpath && (
+                                  <>
+                                    <span className="text-slate-600">→</span>
+                                    <span className="text-cyan-300 px-1 py-0.5 rounded bg-cyan-950/60 border border-cyan-800/40">
+                                      {p.subpath}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="ml-auto flex items-center gap-2 flex-shrink-0">
+                              {p.word_count > 0 && (
+                                <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800/30">
+                                  {p.word_count.toLocaleString()} palabras
+                                </span>
+                              )}
+                              <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-emerald-300" />
+                            </div>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tarjetas Cuantitativas de Trading Setup (Woody Agent v3.0) */}
+                  {setups.length > 0 && (
+                    <div className="mb-3 flex flex-col gap-2.5">
+                      {setups.map((st, i) => {
+                        const s = st.setup || {}
+                        const isLong = String(s.direction || "").toUpperCase() === "LONG"
+                        const entry = Number(s.entry_price || 0)
+                        const sl = Number(s.stop_loss || 0)
+                        const tp = Number(s.take_profit || 0)
+                        const risk = Math.abs(entry - sl)
+                        const reward = Math.abs(tp - entry)
+                        const rr = risk > 0 ? (reward / risk).toFixed(2) : "N/A"
+                        const riskPct = entry > 0 ? ((risk / entry) * 100).toFixed(2) : "0"
+                        const rewardPct = entry > 0 ? ((reward / entry) * 100).toFixed(2) : "0"
+                        const marketLabel = s.market === "crypto_perp" ? "PERP" : s.market === "stock" ? "STOCK" : "SPOT"
+
+                        return (
+                          <div
+                            key={i}
+                            className={`rounded-xl border p-3.5 backdrop-blur-md transition-all shadow-lg ${isLong
+                              ? "bg-[#061914]/85 border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.12)]"
+                              : "bg-[#1f0a0c]/85 border-rose-500/40 shadow-[0_0_20px_rgba(244,63,94,0.12)]"
+                              }`}
+                          >
+                            {/* Header del Setup */}
+                            <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-700/40">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-[10.5px] font-bold tracking-wider ${isLong
+                                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 shadow-[0_0_8px_rgba(16,185,129,0.3)]"
+                                    : "bg-rose-500/20 text-rose-300 border border-rose-500/50 shadow-[0_0_8px_rgba(244,63,94,0.3)]"
+                                    }`}
+                                >
+                                  {isLong ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                                  SETUP {s.direction || "TRADE"}
+                                </span>
+                                <span className="font-mono text-xs font-bold text-slate-100">{s.symbol}</span>
+                                <span className="font-mono text-[9.5px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                  {marketLabel} · {s.timeframe || "15m"}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono text-slate-400">R:R</span>
+                                <span
+                                  className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${Number(rr) >= 2.0
+                                    ? "bg-[#00f5c4]/15 text-[#00f5c4] border border-[#00f5c4]/40"
+                                    : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                    }`}
+                                >
+                                  1 : {rr}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Grid de Métricas Cuantitativas */}
+                            <div className="grid grid-cols-3 gap-2 py-1">
+                              <div className="flex flex-col p-2 rounded-lg bg-black/30 border border-slate-800/80">
+                                <span className="text-[9.5px] font-mono uppercase text-slate-400 tracking-wider">Entrada Ref</span>
+                                <span className="text-[13px] font-mono font-bold text-slate-100 mt-0.5">${entry.toLocaleString()}</span>
+                                <span className="text-[9px] font-mono text-slate-500">Nivel de Ejecución</span>
+                              </div>
+                              <div className="flex flex-col p-2 rounded-lg bg-rose-950/20 border border-rose-800/30">
+                                <span className="text-[9.5px] font-mono uppercase text-rose-300 tracking-wider">Stop Loss (Inv)</span>
+                                <span className="text-[13px] font-mono font-bold text-rose-400 mt-0.5">${sl.toLocaleString()}</span>
+                                <span className="text-[9px] font-mono text-rose-400/70">-{riskPct}% de riesgo</span>
+                              </div>
+                              <div className="flex flex-col p-2 rounded-lg bg-emerald-950/20 border border-emerald-800/30">
+                                <span className="text-[9.5px] font-mono uppercase text-emerald-300 tracking-wider">Take Profit</span>
+                                <span className="text-[13px] font-mono font-bold text-emerald-400 mt-0.5">${tp.toLocaleString()}</span>
+                                <span className="text-[9px] font-mono text-emerald-400/70">+{rewardPct}% objetivo</span>
+                              </div>
+                            </div>
+
+                            {/* Notas de confirmación técnica */}
+                            {s.notes && (
+                              <div className="mt-2 pt-2 border-t border-slate-800/60 text-[10.5px] font-sans text-slate-300 flex items-start gap-1.5">
+                                <Target className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0 mt-0.5" />
+                                <span className="line-clamp-2">{s.notes}</span>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {/* Matriz Visual de Subagentes MTF Concurrentes */}
+                  {mtfTool && (
+                    <div className="mb-3 rounded-xl border border-cyan-500/30 bg-[#06131c]/85 p-3 shadow-[0_0_15px_rgba(6,182,212,0.12)]">
+                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-cyan-500/20">
+                        <div className="flex items-center gap-2">
+                          <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300">
+                            Subagentes MTF Concurrentes ({mtfTool.symbol} · {mtfTool.market?.toUpperCase()})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-mono text-slate-400">Score Confluencia:</span>
+                          <span
+                            className={`text-xs font-mono font-bold px-2 py-0.5 rounded ${mtfTool.confluence_score >= 60
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                              : mtfTool.confluence_score <= -30
+                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                              }`}
+                          >
+                            {mtfTool.confluence_score > 0 ? `+${mtfTool.confluence_score}` : mtfTool.confluence_score} / 100
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Badges de cada subagente por temporalidad */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-1.5 py-1">
+                        {(mtfTool.evaluations || []).map((ev, i) => {
+                          const isBull = ev.bias === "BULLISH"
+                          const isBear = ev.bias === "BEARISH"
+                          const isSqz = ev.squeezeState === "on"
+                          const tfLabel = ev.timeframe === "1d" ? "Macro 1D" : ev.timeframe === "4h" ? "Estructura 4H" : ev.timeframe === "1h" ? "Filtro 1H" : ev.timeframe === "15m" ? "Táctico 15M" : ev.timeframe === "5m" ? "Micro 5M" : "Tape 1M"
+
+                          return (
+                            <div
+                              key={i}
+                              className={`flex flex-col p-1.5 rounded-lg border text-center transition-all ${isBull
+                                ? "bg-emerald-950/25 border-emerald-500/30 text-emerald-300"
+                                : isBear
+                                  ? "bg-rose-950/25 border-rose-500/30 text-rose-300"
+                                  : "bg-slate-900/40 border-slate-700/50 text-slate-300"
+                                }`}
+                            >
+                              <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 mb-0.5">
+                                <span>{tfLabel}</span>
+                                {isSqz && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Squeeze ON" />}
+                              </div>
+                              <span className="text-[11px] font-mono font-bold tracking-tight">
+                                {ev.bias || "NEUTRAL"}
+                              </span>
+                              <span className="text-[9px] font-mono text-slate-400/80 mt-0.5">
+                                Score: {ev.score > 0 ? `+${ev.score}` : ev.score}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {/* Resumen / Alerta de divergencia */}
+                      {mtfTool.conflicts && mtfTool.conflicts !== "Sin divergencias graves" && (
+                        <div className="mt-2 pt-1.5 border-t border-cyan-500/15 flex items-center gap-1.5 text-[10px] font-mono text-amber-300/90">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                          <span>Alerta de Divergencia: {mtfTool.conflicts}</span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -367,7 +685,7 @@ export default function ChatMessageList({
             )}
           </div>
         )
-      }), [messages, symbol, interval, intervalLabel])}
+      }), [messages, symbol, interval, intervalLabel, market, provider, loading, isTyping, onConfirmSwarm, onDeclineSwarm])}
 
       {/* Efecto de Escritura en Vivo: tipografía 100% idéntica al mensaje final
           para evitar cualquier salto de layout o temblor al completar la respuesta. */}
@@ -389,7 +707,9 @@ export default function ChatMessageList({
         <AgentPanel
           statusLabel={streamingThought ? "PENSAMIENTO EN VIVO" : currentModelReasons ? "RAZONANDO" : "ANALIZANDO"}
           statusPulse
+          subagentsRunning={subagentsRunning !== undefined ? subagentsRunning : (loading && !isTyping)}
           steps={pipelineSteps}
+          geoContext={geoContext}
         >
           <div className="flex items-center gap-4">
             <div className="skynet-ring flex-shrink-0">
@@ -410,7 +730,7 @@ export default function ChatMessageList({
                   <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#00f5c4] animate-pulse align-middle" />
                 </div>
               ) : (
-                <ProcessingStatus symbol={symbol} />
+                <ProcessingStatus symbol={symbol} subagentsRunning={subagentsRunning} />
               )}
             </div>
           </div>

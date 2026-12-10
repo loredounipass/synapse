@@ -13,13 +13,15 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
 from services.chat.config import NvidiaChatError
-from services.chat.context import resolve_request_context
+from services.chat.context import build_tool_request_options, resolve_request_context
+from services.chat.tool_parsing import extract_xml_tool_calls, parse_tool_arguments
 from services.chat.tools import run_tool_call
+from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
 logger = logging.getLogger(__name__)
 
 # Maximo de rondas de tool-calling antes de forzar una sintesis final sin tools.
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 8
 
 
 def nvidia_chat(
@@ -34,12 +36,16 @@ def nvidia_chat(
     owner_id=None,
     current_session_id: str | None = None,
     web_search_enabled: bool = False,
+    geo_context: dict | None = None,
+    sandbox_state: dict | None = None,
 ) -> tuple[str, list]:
     """Call the NVIDIA API with MCP-style tool calling support for memory recall.
     Returns (response_text, tools_used). Raises NvidiaChatError on failure."""
+    live_sandbox_state = dict(sandbox_state) if isinstance(sandbox_state, dict) else {}
     ctx = resolve_request_context(
         prompt, model_key, temperature, max_tokens, history,
         global_context, indicator_data, intent, web_search_enabled, streaming=False,
+        geo_context=geo_context, owner_id=owner_id, sandbox_state=live_sandbox_state,
     )
     model_id = ctx["model_id"]
     model_name = ctx["model_name"]
@@ -55,6 +61,7 @@ def nvidia_chat(
 
     messages = list(initial_messages)
     tools_used = []
+    xml_recovery_attempts = 0
 
     try:
         for round_index in range(MAX_TOOL_ROUNDS):
@@ -72,8 +79,7 @@ def nvidia_chat(
                 **request_options,
                 # `tools` se mantiene en TODAS las rondas: si desaparece, el modelo
                 # emite el tool_call como texto (XML) y se filtra al usuario.
-                "tools": request_tools,
-                "tool_choice": tool_choice,
+                **build_tool_request_options(ctx["model_config"], request_tools, tool_choice),
             }
             req = Request(url, data=json.dumps(payload_dict).encode("utf-8"), headers=headers, method="POST")
             with urlopen(req, timeout=timeout) as resp:
@@ -87,15 +93,41 @@ def nvidia_chat(
             tool_calls = choice_msg.get("tool_calls", [])
 
             if not tool_calls:
-                if round_index == 0 and required_initial_tool:
-                    raise NvidiaChatError(
-                        "No se pudo verificar el proveedor de mercado seleccionado mediante la herramienta de datos.",
-                        code="MARKET_DATA_TOOL_REQUIRED",
-                    )
-                content = choice_msg.get("content", "")
-                if not content or not content.strip():
-                    raise NvidiaChatError("El modelo devolvió una respuesta vacía.", code="EMPTY_RESPONSE")
-                return content.strip(), tools_used
+                raw_content = choice_msg.get("content", "") or ""
+                raw_reasoning = choice_msg.get("reasoning_content", "") or ""
+                xml_info = extract_xml_tool_calls(raw_content, raw_reasoning)
+                if xml_info["tool_calls"]:
+                    tool_calls = xml_info["tool_calls"]
+                    choice_msg = {"role": "assistant", "content": "", "tool_calls": tool_calls}
+                    logger.warning(f"[NvidiaChat] Recuperados {len(tool_calls)} tool_call(s) desde XML en content")
+                elif (
+                    xml_info["has_leaked_xml"]
+                    and xml_recovery_attempts < 2
+                    and round_index + 1 < MAX_TOOL_ROUNDS
+                ):
+                    xml_recovery_attempts += 1
+                    messages.append({
+                        "role": "assistant",
+                        "content": xml_info["cleaned_text"] or "Intenté ejecutar una herramienta.",
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "SISTEMA: Tu turno anterior emitió etiquetas XML de herramienta malformadas/truncadas "
+                            "sin ejecutarlas. Invoca `run_sandbox_code` mediante JSON válido sin etiquetas XML en texto."
+                        ),
+                    })
+                    continue
+                else:
+                    if round_index == 0 and required_initial_tool:
+                        raise NvidiaChatError(
+                            "No se pudo verificar el proveedor de mercado seleccionado mediante la herramienta de datos.",
+                            code="MARKET_DATA_TOOL_REQUIRED",
+                        )
+                    content = xml_info["cleaned_text"] if xml_info["has_leaked_xml"] else raw_content
+                    if not content or not content.strip():
+                        raise NvidiaChatError("El modelo devolvió una respuesta vacía.", code="EMPTY_RESPONSE")
+                    return content.strip(), tools_used
 
             logger.info(f"[NvidiaChat] {model_name} requested {len(tool_calls)} tool call(s)")
             messages.append(choice_msg)
@@ -103,15 +135,19 @@ def nvidia_chat(
                 fn = tc.get("function", {})
                 fn_name = fn.get("name")
                 raw_args = fn.get("arguments", "{}")
-                try:
-                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                except Exception:
-                    args = {"query": str(raw_args)}
-                result, meta = run_tool_call(
-                    fn_name, args,
-                    prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
-                    indicator_data=indicator_data,
-                )
+                args, parse_err = parse_tool_arguments(fn_name, raw_args)
+                if parse_err:
+                    result = {"success": False, "error": parse_err}
+                    meta = {"tool": fn_name, "success": False}
+                else:
+                    result, meta = run_tool_call(
+                        fn_name, args,
+                        prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
+                        indicator_data=indicator_data,
+                        sandbox_state=live_sandbox_state,
+                    )
+                if isinstance(meta, dict) and meta.get("sandbox_action"):
+                    merge_sandbox_state_from_action(live_sandbox_state, meta["sandbox_action"])
                 tools_used.append(meta)
                 messages.append({
                     "role": "tool",
@@ -120,19 +156,29 @@ def nvidia_chat(
                     "content": json.dumps(result, ensure_ascii=False),
                 })
 
-        # Se agotaron las rondas de herramientas: sintesis final sin tools.
+        # Se agotaron las rondas de herramientas: sintesis final conservando tools con tool_choice='none'.
+        final_messages = messages + [{
+            "role": "user",
+            "content": (
+                "Has alcanzado el límite de rondas de herramientas. No invoques más herramientas ni emitas "
+                "etiquetas XML; sintetiza ahora la respuesta final para el usuario."
+            ),
+        }]
         payload_final = json.dumps({
             "model": model_id,
-            "messages": messages,
+            "messages": final_messages,
             **sampling,
             "max_tokens": effective_max_tokens,
             **request_options,
+            **build_tool_request_options(ctx["model_config"], request_tools, "none"),
         }).encode("utf-8")
         req_final = Request(url, data=payload_final, headers=headers, method="POST")
         with urlopen(req_final, timeout=timeout) as resp_final:
             data_final = json.loads(resp_final.read().decode("utf-8"))
-        final_content = data_final.get("choices", [{}])[0].get("message", {}).get("content", "")
-        return (final_content.strip() if final_content else ""), tools_used
+        final_content = data_final.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
+        final_xml = extract_xml_tool_calls(final_content)
+        clean_final = final_xml["cleaned_text"] if final_xml["has_leaked_xml"] else final_content
+        return (clean_final.strip() if clean_final else ""), tools_used
 
     except HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")

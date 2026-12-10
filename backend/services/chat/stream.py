@@ -16,13 +16,19 @@ import logging
 from urllib.request import Request, urlopen
 
 from services.chat.config import NvidiaChatError
-from services.chat.context import resolve_request_context
+from services.chat.context import build_tool_request_options, resolve_request_context
+from services.chat.tool_parsing import (
+    StreamingXmlTagFilter,
+    extract_xml_tool_calls,
+    parse_tool_arguments,
+)
 from services.chat.tools import run_tool_call
+from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
 logger = logging.getLogger(__name__)
 
 # Maximo de rondas de tool-calling y de continuaciones por longitud.
-MAX_TOOL_ROUNDS = 5
+MAX_TOOL_ROUNDS = 10
 MAX_CONTINUATIONS = 6
 
 
@@ -74,12 +80,16 @@ def nvidia_chat_stream(
     owner_id=None,
     current_session_id: str | None = None,
     web_search_enabled: bool = False,
+    geo_context: dict | None = None,
+    sandbox_state: dict | None = None,
 ):
     """Generates real-time SSE events for model reasoning (thoughts) and response content."""
+    live_sandbox_state = dict(sandbox_state) if isinstance(sandbox_state, dict) else {}
     try:
         ctx = resolve_request_context(
             prompt, model_key, temperature, max_tokens, history,
             global_context, indicator_data, intent, web_search_enabled, streaming=True,
+            geo_context=geo_context, owner_id=owner_id, sandbox_state=live_sandbox_state,
         )
     except NvidiaChatError as e:
         yield {"type": "error", "error": str(e), "error_code": e.code}
@@ -101,8 +111,127 @@ def nvidia_chat_stream(
     messages = list(initial_messages)
     tools_used = []
     answered = False
+    xml_recovery_attempts = 0
 
     try:
+        yield {"type": "agent_status", "agent": "prime", "status": "running"}
+
+        # Pensamiento inicial transparente: Contexto operativo y Concurrencia MTF
+        if intent in ("analysis", "ambiguous") and indicator_data:
+            m_type = str(indicator_data.get("market", "crypto")).upper()
+            sym = indicator_data.get("symbol", "")
+            tf = indicator_data.get("timeframe", "")
+            prov = str(indicator_data.get("provider", "")).upper()
+            mtf_info = indicator_data.get("mtf_analysis") or {}
+            c_score = mtf_info.get("confluence_score")
+            c_align = mtf_info.get("alignment")
+
+            header_thought = f"\n[⚙️ Contexto Operativo: {m_type} · {prov} · {sym} ({tf})]\n"
+            if c_score is not None:
+                header_thought += f"[⏱️ Concurrencia MTF: Puntuación de Confluencia {c_score:+d}/100 ({c_align})]\n"
+            yield {"type": "thought", "chunk": header_thought}
+
+            if mtf_info:
+                mtf_event = {
+                    "type": "tool",
+                    "tool": "mtf_analysis",
+                    "name": "mtf_analysis",
+                    "confluence_score": c_score if c_score is not None else 0,
+                    "alignment": c_align or "",
+                    "macro_trend": mtf_info.get("macro_trend", "NEUTRAL"),
+                    "evaluations": mtf_info.get("evaluations", []),
+                    "coiled_squeezes": mtf_info.get("coiled_squeezes", []),
+                    "conflicts": mtf_info.get("conflicts", ""),
+                    "market": indicator_data.get("market", "crypto"),
+                    "provider": indicator_data.get("provider", ""),
+                    "symbol": indicator_data.get("symbol", ""),
+                    "timeframe": indicator_data.get("timeframe", ""),
+                }
+                tools_used.append(mtf_event)
+                yield mtf_event
+
+            swarm_err = indicator_data.get("swarm_error")
+            if swarm_err:
+                yield {"type": "thought", "chunk": f"[⚠️ Enjambre Asimétrico reportó error: {swarm_err}. Continuando con análisis directo de Woody Prime]\n"}
+
+            swarm_syn = indicator_data.get("swarm_synthesis")
+            if isinstance(swarm_syn, dict) and swarm_syn:
+                tf_reps = swarm_syn.get("timeframe_reports") or {}
+                web_rep = swarm_syn.get("web_report") or {}
+                manifest = swarm_syn.get("handoff_manifest") or {}
+                if "specialists_completed" in manifest:
+                    comp_list = manifest.get("specialists_completed") or []
+                else:
+                    comp_list = [
+                        tf for tf, rep in tf_reps.items()
+                        if isinstance(rep, dict) and rep.get("execution_mode") not in ("error", "timeout")
+                    ]
+                fail_list = manifest.get("specialists_failed") or []
+                expected_count = manifest.get("specialists_expected", 5)
+                reported_list = manifest.get("specialists_reported")
+                if not isinstance(reported_list, list):
+                    reported_list = list(tf_reps.keys())
+                pending_list = manifest.get("specialists_pending")
+                if not isinstance(pending_list, list):
+                    pending_list = [tf for tf in ("1d", "4h", "1h", "15m", "1m") if tf not in reported_list]
+                web_enabled = manifest.get("web_enabled", bool(web_rep))
+                web_ok = manifest.get("web_completed", bool(isinstance(web_rep, dict) and web_rep.get("queries_executed")))
+                web_error = manifest.get("web_error")
+                web_cnt = manifest.get("web_findings_count", len(web_rep.get("findings", [])) if isinstance(web_rep, dict) else 0)
+
+                swarm_thought = (
+                    f"[🐝 Enjambre Asimétrico Woody Prime: {len(comp_list)} especialistas MTF completados "
+                    f"→ Acción={swarm_syn.get('recommended_action', 'WAIT')} ({swarm_syn.get('final_confluence', 0.0):+.1f}%)]\n"
+                )
+                if isinstance(web_rep, dict) and web_rep.get("queries_executed"):
+                    swarm_thought += (
+                        f"[🌐 Agente Web Asimétrico: {len(web_rep.get('queries_executed', []))} búsquedas tras hipótesis "
+                        f"→ Sentimiento={web_rep.get('sentiment_bias', 'NEUTRAL')}]\n"
+                    )
+                swarm_thought += (
+                    f"[📥 Handoff Verificado → Prime ({swarm_syn.get('orchestrator_model', model_key)}): "
+                    f"{len(comp_list)}/{expected_count} especialistas exitosos; "
+                    f"reportes={len(reported_list)}/{expected_count}; pendientes={pending_list} | "
+                    f"Web: {'OK (' + str(web_cnt) + ' hallazgos)' if web_ok else ('Deshabilitado' if not web_enabled else 'Error/Sin datos')}]\n"
+                )
+                if web_error:
+                    swarm_thought += f"[⚠️ Agente Web: {web_error}]\n"
+                yield {"type": "thought", "chunk": swarm_thought}
+
+                swarm_event = {
+                    "type": "tool",
+                    "tool": "woody_swarm",
+                    "name": "woody_swarm",
+                    "specialists_count": len(tf_reps),
+                    "specialists_expected": expected_count,
+                    "specialists_completed": comp_list,
+                    "specialists_failed": fail_list,
+                    "specialists_reported": reported_list,
+                    "specialists_pending": pending_list,
+                    "recommended_action": swarm_syn.get("recommended_action"),
+                    "final_confluence": swarm_syn.get("final_confluence"),
+                    "web_sentiment": web_rep.get("sentiment_bias") if isinstance(web_rep, dict) else None,
+                    "web_completed": web_ok,
+                    "web_findings_count": web_cnt,
+                    "models_used": manifest.get("models_used", {}),
+                }
+                tools_used.append(swarm_event)
+                yield swarm_event
+                yield {
+                    "type": "swarm_handoff",
+                    "specialists_expected": expected_count,
+                    "specialists_completed": comp_list,
+                    "specialists_failed": fail_list,
+                    "specialists_reported": reported_list,
+                    "specialists_pending": pending_list,
+                    "web_enabled": web_enabled,
+                    "web_completed": web_ok,
+                    "web_error": web_error,
+                    "web_findings_count": web_cnt,
+                    "prime_model": swarm_syn.get("orchestrator_model", model_key),
+                    "models_used": manifest.get("models_used", {}),
+                }
+
         for round_index in range(MAX_TOOL_ROUNDS):
             tool_choice = "auto"
             if round_index == 0 and required_initial_tool:
@@ -118,14 +247,15 @@ def nvidia_chat_stream(
                 **request_options,
                 # `tools` en TODAS las rondas: si desaparece, el modelo emite el
                 # tool_call como texto (XML) y se filtra al usuario.
-                "tools": request_tools,
-                "tool_choice": tool_choice,
+                **build_tool_request_options(ctx["model_config"], request_tools, tool_choice),
                 "stream": stream_response,
             }
             req = Request(url, data=json.dumps(payload_dict).encode("utf-8"), headers=headers, method="POST")
 
             tool_calls_acc = []
             round_content = []
+            round_reasoning = []
+            xml_filter = StreamingXmlTagFilter()
             finish_reason = None
             with urlopen(req, timeout=timeout) as resp:
                 for chunk_json in _iter_chunks(resp, stream_response):
@@ -139,17 +269,21 @@ def nvidia_chat_stream(
 
                         # Stream real-time reasoning / thoughts
                         if "reasoning_content" in delta and delta["reasoning_content"]:
+                            round_reasoning.append(delta["reasoning_content"])
                             yield {"type": "thought", "chunk": delta["reasoning_content"]}
 
-                        # Stream real-time response content
+                        # Stream real-time response content (filtrando etiquetas XML de tool_call)
                         if "content" in delta and delta["content"]:
-                            round_content.append(delta["content"])
-                            yield {"type": "content", "chunk": delta["content"]}
+                            clean_chunk = xml_filter.feed(delta["content"])
+                            if clean_chunk:
+                                round_content.append(clean_chunk)
+                                yield {"type": "content", "chunk": clean_chunk}
 
                         # Accumulate tool calls (memoria o web_search) de esta ronda
                         if "tool_calls" in delta and delta["tool_calls"]:
                             for tc in delta["tool_calls"]:
-                                idx = tc.get("index", 0)
+                                raw_idx = tc.get("index")
+                                idx = int(raw_idx) if isinstance(raw_idx, (int, float)) else 0
                                 while len(tool_calls_acc) <= idx:
                                     tool_calls_acc.append({"id": "", "function": {"name": "", "arguments": ""}})
                                 if tc.get("id"):
@@ -159,12 +293,50 @@ def nvidia_chat_stream(
                                     tool_calls_acc[idx]["function"]["name"] = fn["name"]
                                 if fn.get("arguments"):
                                     tool_calls_acc[idx]["function"]["arguments"] += fn["arguments"]
-                    except Exception:
-                        pass
+                    except Exception as chunk_err:
+                        logger.debug(f"[NvidiaChatStream] Error procesando chunk SSE: {chunk_err}")
+
+            tail_chunk = xml_filter.flush()
+            if tail_chunk:
+                round_content.append(tail_chunk)
+                yield {"type": "content", "chunk": tail_chunk}
+
+            # Recuperar tool_calls XML filtradas en content/reasoning si el parser del modelo falló
+            if not tool_calls_acc:
+                xml_info = extract_xml_tool_calls(xml_filter.raw_text, "".join(round_reasoning))
+                if xml_info["tool_calls"]:
+                    tool_calls_acc = xml_info["tool_calls"]
+                    logger.warning(
+                        f"[NvidiaChatStream] Recuperados {len(tool_calls_acc)} tool_call(s) desde XML filtrado."
+                    )
+                elif (
+                    xml_info["has_leaked_xml"]
+                    and xml_recovery_attempts < 2
+                    and round_index + 1 < MAX_TOOL_ROUNDS
+                ):
+                    xml_recovery_attempts += 1
+                    logger.warning(
+                        "[NvidiaChatStream] XML de herramienta truncado/huérfano detectado; solicitando reintento JSON limpio."
+                    )
+                    messages.append({
+                        "role": "assistant",
+                        "content": xml_info["cleaned_text"] or "Intenté ejecutar una herramienta.",
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "SISTEMA: Tu respuesta anterior incluyó código o etiquetas XML de herramienta malformadas/truncadas "
+                            "(como </parameter></function></tool_call>) sin usar function-calling JSON válido, por lo que no se ejecutó. "
+                            "No escribas etiquetas XML en texto: llama a `run_sandbox_code` mediante tool-calling JSON válido con el "
+                            "script Python completo bien indentado."
+                        ),
+                    })
+                    continue
 
             # Sin tool_calls => la respuesta final fue streamiada en esta ronda.
             if not tool_calls_acc:
                 if round_index == 0 and required_initial_tool:
+                    yield {"type": "agent_status", "agent": "prime", "status": "error"}
                     yield {
                         "type": "error",
                         "error": (
@@ -193,10 +365,12 @@ def nvidia_chat_stream(
                         **sampling,
                         "max_tokens": effective_max_tokens,
                         **request_options,
+                        **build_tool_request_options(ctx["model_config"], request_tools, "none"),
                         "stream": stream_response,
                     }
                     req2 = Request(url, data=json.dumps(cont_payload).encode("utf-8"), headers=headers, method="POST")
                     more = []
+                    cont_filter = StreamingXmlTagFilter()
                     finish_reason = None
                     with urlopen(req2, timeout=timeout) as resp2:
                         for cj in _iter_chunks(resp2, stream_response):
@@ -210,10 +384,16 @@ def nvidia_chat_stream(
                                 if d2.get("reasoning_content"):
                                     yield {"type": "thought", "chunk": d2["reasoning_content"]}
                                 if d2.get("content"):
-                                    more.append(d2["content"])
-                                    yield {"type": "content", "chunk": d2["content"]}
+                                    clean_more = cont_filter.feed(d2["content"])
+                                    if clean_more:
+                                        more.append(clean_more)
+                                        yield {"type": "content", "chunk": clean_more}
                             except Exception:
                                 pass
+                    cont_tail = cont_filter.flush()
+                    if cont_tail:
+                        more.append(cont_tail)
+                        yield {"type": "content", "chunk": cont_tail}
                     full_text += "".join(more)
                     if more:
                         empty_rounds = 0
@@ -246,16 +426,37 @@ def nvidia_chat_stream(
                 fn = tc.get("function", {})
                 fn_name = fn.get("name")
                 raw_args = fn.get("arguments", "{}")
-                try:
-                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                except Exception:
-                    args = {"query": str(raw_args)}
+                args, parse_err = parse_tool_arguments(fn_name, raw_args)
+                if parse_err:
+                    result = {"success": False, "error": parse_err}
+                    meta = {"tool": fn_name, "success": False}
+                    tools_used.append(meta)
+                    yield {
+                        "type": "tool",
+                        "tool": fn_name,
+                        "name": fn_name,
+                        "success": False,
+                    }
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id") or "call_0",
+                        "name": fn_name,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+                    continue
 
                 query = args.get("query", prompt)
-                src = (str(args.get("source") or "all")).lower() if fn_name == "web_search" else None
+                stype = str(args.get("search_type") or args.get("source") or "web").lower() if fn_name == "web_search" else None
                 if fn_name == "web_search":
-                    label = {"reddit": "en Reddit", "x": "en X/Twitter", "twitter": "en X/Twitter", "news": "de noticias"}.get(src, "en la web")
-                    yield {"type": "thought", "chunk": f"\n[\U0001F50D Buscando {label}: '{query}']\n"}
+                    label = "de noticias" if stype == "news" else "en la web"
+                    yield {"type": "thought", "chunk": f"\n[🔍 Buscando {label}: '{query}']\n"}
+                elif fn_name == "fetch_web_page":
+                    u = args.get("url", "")
+                    sp = args.get("subpath")
+                    if sp:
+                        yield {"type": "thought", "chunk": f"\n[🔄 Navegando a subpágina: '{sp}' en {u}]\n"}
+                    else:
+                        yield {"type": "thought", "chunk": f"\n[📖 Leyendo página web: '{u}']\n"}
                 elif fn_name == "rename_chat_session":
                     yield {"type": "thought", "chunk": "\n[Actualizando el nombre de la sesión]\n"}
                 elif fn_name == "create_trading_setup":
@@ -268,6 +469,10 @@ def nvidia_chat_stream(
                     yield {"type": "thought", "chunk": "\n[🔄 Actualizando niveles o condiciones del setup]\n"}
                 elif fn_name == "delete_trading_setup":
                     yield {"type": "thought", "chunk": "\n[🗑️ Cancelando/eliminando setup de trading]\n"}
+                elif fn_name == "audit_past_performance":
+                    sym = args.get("symbol")
+                    target_txt = f" para {sym}" if sym else ""
+                    yield {"type": "thought", "chunk": f"\n[📊 Auditando historial de aciertos, Win Rate y aprendizaje continuo de Woody{target_txt}]\n"}
                 elif fn_name == "get_selected_market_data":
                     provider = (
                         "yahoo"
@@ -278,20 +483,74 @@ def nvidia_chat_stream(
                         "type": "thought",
                         "chunk": f"\n[Verificando el feed de mercado seleccionado mediante MCP: {provider}]\n",
                     }
+                elif fn_name == "control_sandbox_ui":
+                    act = args.get("action", "open")
+                    yield {"type": "thought", "chunk": f"\n[🖥️ Controlando interfaz Quant Sandbox ({act})]\n"}
+                elif fn_name == "get_sandbox_state":
+                    yield {"type": "thought", "chunk": "\n[🔎 Inspeccionando código y terminal actual del Quant Sandbox]\n"}
+                elif fn_name == "list_sandbox_templates":
+                    yield {"type": "thought", "chunk": "\n[📚 Consultando plantillas cuantitativas del Quant Sandbox]\n"}
+                elif fn_name == "list_sandbox_libraries":
+                    yield {"type": "thought", "chunk": "\n[📦 Abriendo menú de librerías científicas y de backtesting del Quant Sandbox]\n"}
+                elif fn_name == "prepare_backtest_dataset":
+                    bt_days = args.get("days", 90)
+                    bt_sym = args.get("symbol") or (indicator_data or {}).get("symbol", "")
+                    yield {"type": "thought", "chunk": f"\n[📊 Descargando/preparando historial de backtesting ({bt_days} días · {bt_sym}) en almacén Redis dedicado...]\n"}
+                elif fn_name == "run_sandbox_code":
+                    exec_flag = args.get("execute", True)
+                    msg_txt = "Escribiendo y ejecutando script Python en el Quant Sandbox" if exec_flag else "Escribiendo script Python en el editor del Quant Sandbox"
+                    yield {"type": "thought", "chunk": f"\n[⚡ {msg_txt}...]\n"}
+                elif fn_name == "get_user_setup_parameters":
+                    yield {"type": "thought", "chunk": "\n[🎛️ Consultando tu perfil y parámetros activos de setup]\n"}
+                elif fn_name == "update_user_setup_parameters":
+                    yield {"type": "thought", "chunk": "\n[⚙️ Actualizando tus parámetros y toggles de indicadores de setup en la base de datos]\n"}
                 else:
                     yield {"type": "thought", "chunk": f"\n[Accediendo a memoria MCP: '{query}']\n"}
+
+                if fn_name in ("web_search", "fetch_web_page"):
+                    yield {"type": "agent_status", "agent": "web", "status": "running"}
 
                 result, meta = run_tool_call(
                     fn_name, args,
                     prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
                     indicator_data=indicator_data,
+                    sandbox_state=live_sandbox_state,
                 )
+                if isinstance(meta, dict) and meta.get("sandbox_action"):
+                    merge_sandbox_state_from_action(live_sandbox_state, meta["sandbox_action"])
+                updated_setup_profile = meta.pop("profile", None) if isinstance(meta, dict) else None
                 tools_used.append(meta)
 
+                if fn_name in ("web_search", "fetch_web_page"):
+                    web_failed = bool(isinstance(result, dict) and result.get("error"))
+                    yield {"type": "agent_status", "agent": "web", "status": "error" if web_failed else "done"}
+
                 if fn_name == "web_search":
-                    yield {"type": "tool", "name": "web_search", "query": query, "source": src, "found": result.get("count", 0), "results": result.get("results", []), "provider": result.get("provider"), "widened": bool(result.get("widened"))}
-                    if result.get("widened"):
-                        yield {"type": "thought", "chunk": f"\n[\u26a0\ufe0f Sin resultados con filtro '{src}'; busqueda ampliada a web general via {result.get('provider') or 'web'}]\n"}
+                    yield {
+                        "type": "tool",
+                        "tool": "web_search",
+                        "name": "web_search",
+                        "query": query,
+                        "search_type": stype,
+                        "source": stype,
+                        "found": result.get("count", 0),
+                        "results": result.get("results", []),
+                        "provider": result.get("provider"),
+                    }
+                elif fn_name == "fetch_web_page":
+                    yield {
+                        "type": "tool",
+                        "tool": "fetch_web_page",
+                        "name": "fetch_web_page",
+                        "url": result.get("url") or args.get("url", ""),
+                        "title": result.get("title", ""),
+                        "subpath": args.get("subpath"),
+                        "word_count": result.get("word_count", 0),
+                        "chunk_index": result.get("chunk_index", 0),
+                        "total_chunks": result.get("total_chunks", 1),
+                        "has_more": bool(result.get("has_more")),
+                        "error": result.get("error"),
+                    }
                 elif fn_name == "rename_chat_session":
                     if result.get("renamed"):
                         yield {
@@ -304,6 +563,7 @@ def nvidia_chat_stream(
                 elif fn_name == "create_trading_setup":
                     yield {
                         "type": "tool",
+                        "tool": "create_trading_setup",
                         "name": "create_trading_setup",
                         "success": result.get("success"),
                         "setup": result.get("setup"),
@@ -335,6 +595,63 @@ def nvidia_chat_stream(
                         "symbol": result.get("symbol"),
                         "available": result.get("available"),
                     }
+                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "prepare_backtest_dataset", "run_sandbox_code"):
+                    if meta.get("sandbox_action"):
+                        yield {
+                            "type": "sandbox_action",
+                            **meta["sandbox_action"],
+                        }
+                    yield {
+                        "type": "tool",
+                        "tool": fn_name,
+                        "name": fn_name,
+                        "success": result.get("success", True),
+                        "execution_time_ms": meta.get("execution_time_ms"),
+                        "metrics_count": meta.get("metrics_count"),
+                        "installed_count": meta.get("installed_count"),
+                        "total_count": meta.get("total_count"),
+                        "dataset_id": meta.get("dataset_id"),
+                        "candles_count": meta.get("candles_count"),
+                        "days_covered": meta.get("days_covered"),
+                        "days_requested": meta.get("days_requested"),
+                        "symbol": meta.get("symbol"),
+                        "interval": meta.get("interval"),
+                        "provider": meta.get("provider"),
+                        "order_flow_source": meta.get("order_flow_source"),
+                        "is_partial_coverage": meta.get("is_partial_coverage"),
+                    }
+                elif fn_name == "get_user_setup_parameters":
+                    yield {
+                        "type": "tool",
+                        "tool": "get_user_setup_parameters",
+                        "name": "get_user_setup_parameters",
+                        "preset_name": result.get("preset_name"),
+                        "active_count": result.get("active_count"),
+                        "total_count": result.get("total_count"),
+                    }
+                elif fn_name == "update_user_setup_parameters":
+                    if updated_setup_profile:
+                        yield {
+                            "type": "setup_params_updated",
+                            "profile": updated_setup_profile,
+                        }
+                    yield {
+                        "type": "tool",
+                        "tool": "update_user_setup_parameters",
+                        "name": "update_user_setup_parameters",
+                        "success": result.get("success"),
+                        "preset_name": result.get("preset_name"),
+                        "active_count": result.get("active_count"),
+                        "total_count": result.get("total_count"),
+                    }
+                elif fn_name == "audit_past_performance":
+                    yield {
+                        "type": "tool",
+                        "tool": "audit_past_performance",
+                        "name": "audit_past_performance",
+                        "total_setups": meta.get("total_setups"),
+                        "win_rate": meta.get("win_rate"),
+                    }
                 else:
                     yield {
                         "type": "tool",
@@ -352,18 +669,28 @@ def nvidia_chat_stream(
 
         if not answered:
             # Se agotaron las rondas de herramientas sin que el modelo redacte una
-            # respuesta final (pasa cuando las busquedas devuelven 0 y reintenta).
-            # Forzar una ultima generacion SIN tools para que conteste con lo reunido.
+            # respuesta final. Conservamos 'tools' con tool_choice='none' para evitar
+            # que el chat template degrade a XML crudo (<tool_call>) hacia el usuario.
             logger.info("[NvidiaChatStream] rondas agotadas; forzando respuesta final")
+            final_messages = messages + [{
+                "role": "user",
+                "content": (
+                    "Has alcanzado el límite de rondas de herramientas. No llames más herramientas ni emitas "
+                    "etiquetas XML <tool_call>; sintetiza ahora la respuesta final para el usuario usando únicamente "
+                    "los resultados ya obtenidos."
+                ),
+            }]
             final_payload = {
                 "model": model_id,
-                "messages": messages,
+                "messages": final_messages,
                 **sampling,
                 "max_tokens": effective_max_tokens,
                 **request_options,
+                **build_tool_request_options(ctx["model_config"], request_tools, "none"),
                 "stream": stream_response,
             }
             req = Request(url, data=json.dumps(final_payload).encode("utf-8"), headers=headers, method="POST")
+            final_filter = StreamingXmlTagFilter()
             with urlopen(req, timeout=timeout) as resp:
                 for chunk_json in _iter_chunks(resp, stream_response):
                     try:
@@ -374,12 +701,19 @@ def nvidia_chat_stream(
                         if delta.get("reasoning_content"):
                             yield {"type": "thought", "chunk": delta["reasoning_content"]}
                         if delta.get("content"):
-                            yield {"type": "content", "chunk": delta["content"]}
+                            clean_final = final_filter.feed(delta["content"])
+                            if clean_final:
+                                yield {"type": "content", "chunk": clean_final}
                     except Exception:
                         pass
+            final_tail = final_filter.flush()
+            if final_tail:
+                yield {"type": "content", "chunk": final_tail}
 
+        yield {"type": "agent_status", "agent": "prime", "status": "done"}
         yield {"type": "done", "model": model_key, "memory_accessed": tools_used}
 
     except Exception as e:
         logger.error(f"[NvidiaChatStream] Error: {e}")
+        yield {"type": "agent_status", "agent": "prime", "status": "error"}
         yield {"type": "error", "error": str(e), "error_code": "STREAM_ERROR"}

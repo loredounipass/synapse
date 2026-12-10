@@ -77,7 +77,7 @@ def compute_order_flow(trades, sample_limit=200, provider='coinbase'):
     """Calcula el delta del tape e identifica el exchange de origen."""
     if not trades:
         return None
-    if provider not in ('coinbase', 'binance'):
+    if provider not in ('coinbase', 'binance', 'kraken'):
         raise ValueError(f"Proveedor no soportado para order flow: {provider}")
     sample = trades[-sample_limit:]
     buy_volume = sum(t['price'] * t['size'] for t in sample if t['side'] == 'buy')
@@ -98,6 +98,7 @@ def compute_order_flow(trades, sample_limit=200, provider='coinbase'):
     side_classification = {
         'coinbase': 'aggressor_inferred_from_coinbase_maker_side',
         'binance': 'aggressor_inferred_from_binance_isBuyerMaker',
+        'kraken': 'aggressor_reported_by_kraken_trade_side',
     }[provider]
     return {
         'provider': provider,

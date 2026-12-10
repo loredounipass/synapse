@@ -8,7 +8,12 @@ import { SidebarTooltip } from "./SidebarTooltip"
  * El punto radar se mantiene siempre firme y centrado en el espacio izquierdo.
  */
 export function SidebarTelemetry({ isCollapsed, market, provider }) {
-  const providerLabel = market === "stock" ? "ALPACA" : (provider || "COINBASE").toUpperCase()
+  const providerLabel =
+    market === "stock"
+      ? "ALPACA"
+      : market === "crypto_perp"
+      ? "KRAKEN PERP"
+      : (provider || "COINBASE").toUpperCase()
 
   return (
     <div className="h-9 px-3.5 border-b border-[#142335] bg-[#09111b]/60 flex items-center flex-shrink-0 overflow-hidden group relative select-none">
