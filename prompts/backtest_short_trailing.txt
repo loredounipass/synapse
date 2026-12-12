@@ -1,0 +1,461 @@
+import pandas as pd
+import numpy as np
+import json
+
+# ============================================================
+# BACKTEST SHORT-ONLY 365 DÍAS - TRAILING ATR (SIN TP FIJO)
+# ============================================================
+
+df = df.copy()
+df['timestamp'] = pd.to_datetime(df['timestamp'], unit='s', utc=True)
+df = df.sort_values('timestamp').reset_index(drop=True)
+
+# --- 1. Parámetros Calibrados (perfil usuario) ---
+INITIAL_CAPITAL = 200.0
+LEVERAGE = 3.0
+RISK_PCT = 0.03              # 3.0% del margen actual ($6 iniciales)
+SL_PCT_PRICE = 0.01          # -1.0% movimiento en precio a 3x
+
+EMA_SEPARATION_PCT = 0.005   # Separación mínima 0.5% entre EMA50 y EMA200
+RSI_THRESHOLD = 40.0         # RSI <= 40
+ADX_THRESHOLD = 24.0         # ADX > 24
+VOL_MULT = 1.2               # volume > 1.2 * volume_ma20
+OF_DELTA_PCT = -10.0         # order_flow_delta < -10%
+
+OB_MAX_PROXIMITY = 0.01      # Proximidad al Order Block (1%)
+OB_MIN_IMPULSE_ATR = 2.0     # impulse_atr > 2.0
+OB_MAX_RETESTS = 2           # Máximo 2 retesteos previos
+
+MIN_CONFIRMATIONS = 6        # Mínimo 6 confirmaciones activas (de las 8)
+COOLDOWN_BARS_POST_SL = 4    # 4 velas (1 hora) de espera tras un SL
+MIN_BARS_BETWEEN_TRADES = 48 # Espaciado mínimo de 12 horas entre operaciones
+
+# --- Trailing ATR (SIN TP FIJO) ---
+TRAIL_ACTIVATION_PCT = 0.01  # Activar trailing tras +1% favorable
+TRAIL_ATR_MULT = 1.5         # Multiplicador ATR
+TRAIL_MIN_PCT = 0.004        # Mínimo 0.4%
+TRAIL_MAX_PCT = 0.012        # Máximo 1.2%
+
+# Comisiones y slippage
+FEE_RATE = 0.0
+SLIPPAGE_RATE = 0.0
+
+# --- 2. Pivots Diarios (Sin Look-Ahead Bias) ---
+df['date'] = df['timestamp'].dt.date
+daily = df.groupby('date').agg(
+    high=('high', 'max'), low=('low', 'min'), close=('close', 'last')
+).reset_index()
+
+daily['pivot'] = ((daily['high'] + daily['low'] + daily['close']) / 3).shift(1)
+daily['r1'] = 2 * daily['pivot'] - daily['low'].shift(1)
+daily['r2'] = daily['pivot'] + (daily['high'].shift(1) - daily['low'].shift(1))
+df = df.merge(daily[['date', 'pivot', 'r1', 'r2']], on='date', how='left')
+
+# --- 3. ATR y Order Blocks Bajistas ---
+df['atr14'] = (df['high'] - df['low']).rolling(14).mean()
+df['candle_body'] = abs(df['close'] - df['open'])
+df['candle_range'] = df['high'] - df['low']
+df['body_ratio'] = df['candle_body'] / df['candle_range'].replace(0, np.nan)
+
+df['impulse_atr'] = (df['open'] - df['close']) / df['atr14'].shift(1)
+df['is_strong_bear'] = (df['close'] < df['open']) & (df['body_ratio'] > 0.6) & (df['impulse_atr'] > OB_MIN_IMPULSE_ATR)
+
+ob_top = np.full(len(df), np.nan)
+ob_bottom = np.full(len(df), np.nan)
+strong_indices = df.index[df['is_strong_bear']].tolist()
+
+for i in range(100, len(df)):
+    recent = [idx for idx in strong_indices if i - 100 <= idx < i]
+    if not recent:
+        continue
+    ob_idx = recent[-1]
+    top = df.loc[ob_idx, 'high']
+    bot = df.loc[ob_idx, 'low']
+    after = df.loc[ob_idx+1:i]
+    if (after['close'] > top).any():
+        continue
+    retests = ((after['high'] >= bot) & (after['low'] <= top)).sum()
+    if retests <= OB_MAX_RETESTS:
+        ob_top[i] = top
+        ob_bottom[i] = bot
+
+df['ob_top'] = ob_top
+df['ob_bottom'] = ob_bottom
+df['near_ob'] = (
+    ((df['ob_top'] - df['close']).abs() / df['close'] <= OB_MAX_PROXIMITY) |
+    ((df['close'] - df['ob_bottom']).abs() / df['close'] <= OB_MAX_PROXIMITY)
+)
+
+# --- 4. Las 8 Condiciones SHORT ---
+df['c1_trend'] = (
+    (df['close'] < df['ema200']) &
+    (df['ema50'] < df['ema100']) &
+    (df['ema100'] < df['ema200']) &
+    ((df['ema200'] - df['ema50']) / df['ema200'] >= EMA_SEPARATION_PCT)
+)
+df['c2_rsi'] = df['rsi'] <= RSI_THRESHOLD
+df['c3_macd'] = (df['macd'] < 0) & (df['macd_signal'] < 0)
+df['c4_adx'] = df['adx'] > ADX_THRESHOLD
+df['c5_ob'] = (~df['ob_top'].isna()) & df['near_ob']
+df['c6_squeeze'] = (df['squeeze_momentum'] < 0) & (df['squeeze_momentum'] < df['squeeze_momentum'].shift(1))
+df['c7_vol'] = df['volume'] > (df['volume_ma20'] * VOL_MULT)
+
+total_of_vol = df['order_flow_buy_vol'] + df['order_flow_sell_vol']
+df['of_delta_pct'] = np.where(
+    total_of_vol > 0,
+    (df['order_flow_buy_vol'] - df['order_flow_sell_vol']) / total_of_vol * 100,
+    0
+)
+df['c8_of'] = df['of_delta_pct'] < OF_DELTA_PCT
+
+cond_cols = ['c1_trend', 'c2_rsi', 'c3_macd', 'c4_adx', 'c5_ob', 'c6_squeeze', 'c7_vol', 'c8_of']
+df['confirmations'] = df[cond_cols].fillna(False).sum(axis=1)
+
+# --- 5. Gatillos ---
+touch_thresh = 0.0015
+df['touch_r1'] = (df['high'] >= df['r1']) & (df['low'] <= df['r1'])
+df['touch_r2'] = (df['high'] >= df['r2']) & (df['low'] <= df['r2'])
+df['touch_ema50'] = (df['high'] >= df['ema50'] * (1 - touch_thresh)) & (df['low'] <= df['ema50'] * (1 + touch_thresh))
+df['touch_ema100'] = (df['high'] >= df['ema100'] * (1 - touch_thresh)) & (df['low'] <= df['ema100'] * (1 + touch_thresh))
+df['touch_ema200'] = (df['high'] >= df['ema200'] * (1 - touch_thresh)) & (df['low'] <= df['ema200'] * (1 + touch_thresh))
+
+df['has_trigger'] = df['touch_r1'] | df['touch_r2'] | df['touch_ema50'] | df['touch_ema100'] | df['touch_ema200']
+df['valid_entry'] = df['c1_trend'] & df['has_trigger'] & (df['confirmations'] >= MIN_CONFIRMATIONS)
+
+print("=== ESTADÍSTICAS DEL SETUP (CALIBRADO) ===")
+for c in cond_cols:
+    print(f"  {c}: {df[c].mean() * 100:.1f}%")
+print(f"  Señales válidas totales: {int(df['valid_entry'].sum())}")
+
+# --- 6. Motor de Backtest con Trailing ATR ---
+equity = INITIAL_CAPITAL
+position_qty = 0.0
+entry_price = 0.0
+entry_idx = -1
+entry_time = None
+
+best_low = np.nan
+active_stop = np.nan
+trailing_active = False
+
+trades = []
+last_trade_idx = -MIN_BARS_BETWEEN_TRADES
+cooldown_until = 0
+
+def apply_entry_cost(price):
+    return price * (1.0 + SLIPPAGE_RATE)
+
+def apply_exit_cost(price):
+    return price * (1.0 - SLIPPAGE_RATE)
+
+for i in range(len(df)):
+    row = df.iloc[i]
+    high, low = float(row['high']), float(row['low'])
+    atr = row['atr14']
+    
+    # --------------------------------------------------------
+    # POSICIÓN ABIERTA (SHORT)
+    # --------------------------------------------------------
+    if position_qty > 0:
+        # Evaluar stop ANTES de actualizar best_low (evita look-ahead)
+        hit_stop = high >= active_stop
+        
+        if hit_stop:
+            raw_exit = min(active_stop, float(row['open']))  # Gap up protection
+            exit_price = apply_exit_cost(raw_exit)
+            
+            gross_pnl = (entry_price - exit_price) * position_qty
+            exit_fee = exit_price * position_qty * FEE_RATE
+            pnl_usd = gross_pnl - exit_fee
+            
+            equity += gross_pnl - exit_fee
+            
+            exit_reason = 'TRAILING_STOP' if trailing_active else 'SL'
+            
+            max_profit_pct = (entry_price - best_low) / entry_price * 100
+            
+            trades.append({
+                'side': 'SHORT',
+                'entry_idx': int(entry_idx),
+                'exit_idx': int(i),
+                'entry_time': str(entry_time),
+                'exit_time': str(row['timestamp']),
+                'entry_price': float(entry_price),
+                'exit_price': float(exit_price),
+                'position_qty': float(position_qty),
+                'pnl_usd': float(pnl_usd),
+                'equity_after': float(equity),
+                'exit_reason': exit_reason,
+                'confirmations': int(df.iloc[entry_idx]['confirmations']),
+                'best_low': float(best_low),
+                'max_profit_pct': float(max_profit_pct)
+            })
+            
+            position_qty = 0.0
+            last_trade_idx = i
+            if exit_reason == 'SL':
+                cooldown_until = i + COOLDOWN_BARS_POST_SL
+            continue
+        
+        # Actualizar mínimo favorable (después de checkear stop)
+        best_low = min(best_low, low)
+        
+        favorable_move = (entry_price - best_low) / entry_price
+        
+        # ----------------------------------------------------
+        # TRAILING STOP ATR
+        # ----------------------------------------------------
+        if favorable_move >= TRAIL_ACTIVATION_PCT:
+            trailing_active = True
+            if pd.notna(atr) and atr > 0:
+                trail_distance = TRAIL_ATR_MULT * float(atr) / entry_price
+                trail_distance = float(np.clip(trail_distance, TRAIL_MIN_PCT, TRAIL_MAX_PCT))
+            else:
+                trail_distance = TRAIL_MIN_PCT
+            
+            candidate_stop = best_low * (1.0 + trail_distance)
+            # Trailing SHORT nunca puede subir (solo bajar = más favorable)
+            active_stop = min(active_stop, candidate_stop)
+    
+    # --------------------------------------------------------
+    # BUSCAR NUEVA ENTRADA SHORT
+    # --------------------------------------------------------
+    elif equity > 5.0 and i >= cooldown_until and (i - last_trade_idx) >= MIN_BARS_BETWEEN_TRADES:
+        if bool(df['valid_entry'].iloc[i]) and (i + 1 < len(df)):
+            entry_idx = i + 1
+            raw_entry = float(df.iloc[entry_idx]['open'])
+            entry_price = apply_entry_cost(raw_entry)
+            entry_time = df.iloc[entry_idx]['timestamp']
+            
+            position_qty = (equity * LEVERAGE) / entry_price
+            
+            entry_fee = entry_price * position_qty * FEE_RATE
+            equity -= entry_fee
+            
+            best_low = entry_price
+            active_stop = entry_price * (1.0 + SL_PCT_PRICE)
+            trailing_active = False
+
+# --- Cierre final si queda posición abierta ---
+if position_qty > 0:
+    raw_exit = float(df.iloc[-1]['close'])
+    exit_price = apply_exit_cost(raw_exit)
+    gross_pnl = (entry_price - exit_price) * position_qty
+    exit_fee = exit_price * position_qty * FEE_RATE
+    pnl_usd = gross_pnl - exit_fee
+    equity += gross_pnl - exit_fee
+    max_profit_pct = (entry_price - best_low) / entry_price * 100
+    trades.append({
+        'side': 'SHORT',
+        'entry_idx': int(entry_idx),
+        'exit_idx': int(len(df) - 1),
+        'entry_time': str(entry_time),
+        'exit_time': str(df.iloc[-1]['timestamp']),
+        'entry_price': float(entry_price),
+        'exit_price': float(exit_price),
+        'position_qty': float(position_qty),
+        'pnl_usd': float(pnl_usd),
+        'equity_after': float(equity),
+        'exit_reason': 'CLOSE',
+        'confirmations': int(df.iloc[entry_idx]['confirmations']),
+        'best_low': float(best_low),
+        'max_profit_pct': float(max_profit_pct)
+    })
+
+# --- 7. Reporte Final ---
+trades_df = pd.DataFrame(trades)
+
+print("\n============================================================")
+print("RESULTADOS BACKTEST SHORT - TRAILING ATR (SIN TP FIJO)")
+print("============================================================")
+
+if len(trades_df) > 0:
+    wins = trades_df[trades_df['pnl_usd'] > 0]
+    losses = trades_df[trades_df['pnl_usd'] < 0]
+    win_rate = len(wins) / len(trades_df) * 100
+    gross_profit = wins['pnl_usd'].sum()
+    gross_loss = abs(losses['pnl_usd'].sum())
+    pf = gross_profit / gross_loss if gross_loss > 0 else float('inf')
+    
+    eq_curve = np.array([INITIAL_CAPITAL] + trades_df['equity_after'].tolist())
+    peaks = np.maximum.accumulate(eq_curve)
+    drawdowns = np.where(peaks > 0, (peaks - eq_curve) / peaks * 100, 0)
+    max_dd = float(drawdowns.max())
+    
+    print(f"[RESULT] Total Trades: {len(trades_df)}")
+    print(f"[RESULT] Ganadores: {len(wins)}")
+    print(f"[RESULT] Perdedores: {len(losses)}")
+    print(f"[RESULT] Win Rate: {win_rate:.2f}%")
+    print(f"[RESULT] Capital Inicial: ${INITIAL_CAPITAL:.2f}")
+    print(f"[RESULT] Capital Final: ${equity:.2f}")
+    print(f"[RESULT] PnL Neto: ${equity - INITIAL_CAPITAL:.2f}")
+    print(f"[RESULT] ROI: {(equity / INITIAL_CAPITAL - 1) * 100:.2f}%")
+    print(f"[RESULT] Profit Factor: {pf:.2f}")
+    print(f"[RESULT] Max Drawdown: {max_dd:.2f}%")
+    print(f"[RESULT] Avg Win: ${wins['pnl_usd'].mean():.2f}" if len(wins) else "Avg Win: $0.00")
+    print(f"[RESULT] Avg Loss: ${losses['pnl_usd'].mean():.2f}" if len(losses) else "Avg Loss: $0.00")
+    print(f"[RESULT] Best Trade: ${trades_df['pnl_usd'].max():.2f}")
+    print(f"[RESULT] Worst Trade: ${trades_df['pnl_usd'].min():.2f}")
+    
+    # --- Tipos de salida ---
+    print("\n--- TIPOS DE SALIDA ---")
+    print(trades_df['exit_reason'].value_counts().to_string())
+    
+    # --- Análisis Trailing ---
+    trailing_trades = trades_df[trades_df['exit_reason'] == 'TRAILING_STOP']
+    print("\n--- ANÁLISIS TRAILING ---")
+    print(f"Recorrido favorable promedio: {trades_df['max_profit_pct'].mean():.2f}%")
+    print(f"Mayor recorrido favorable: {trades_df['max_profit_pct'].max():.2f}%")
+    print(f"Trades cerrados por trailing: {len(trailing_trades)}")
+    if len(trailing_trades):
+        print(f"Beneficio promedio trailing: ${trailing_trades['pnl_usd'].mean():.2f}")
+        print(f"Recorrido favorable promedio (trailing): {trailing_trades['max_profit_pct'].mean():.2f}%")
+    
+    # --- Desglose mensual ---
+    trades_df['month'] = pd.to_datetime(trades_df['entry_time'], utc=True).dt.tz_convert(None).dt.to_period('M').astype(str)
+    print("\n--- DESGLOSE MENSUAL ---")
+    monthly = trades_df.groupby('month').agg(
+        trades=('pnl_usd', 'count'),
+        pnl=('pnl_usd', 'sum'),
+        win_rate=('pnl_usd', lambda x: (x > 0).mean() * 100)
+    )
+    print(monthly.to_string())
+    
+    # --- Detalle operaciones ---
+    print("\n--- DETALLE DE OPERACIONES ---")
+    print(trades_df[['side', 'entry_time', 'exit_time', 'entry_price', 'exit_price', 'pnl_usd', 'equity_after', 'exit_reason', 'confirmations', 'max_profit_pct']].to_string(index=False))
+    
+    # --- Chart payload para UI ---
+    chart_payload = {
+        'timestamps': [int(pd.Timestamp(t).timestamp()) for t in trades_df['entry_time']],
+        'equity': [INITIAL_CAPITAL] + trades_df['equity_after'].tolist(),
+        'drawdown': drawdowns.tolist(),
+        'initial_capital': INITIAL_CAPITAL,
+        'trades': []
+    }
+    for _, tr in trades_df.iterrows():
+        chart_payload['trades'].append({
+            'entry_index': int(tr['entry_idx']),
+            'exit_index': int(tr['exit_idx']),
+            'entry_price': float(tr['entry_price']),
+            'exit_price': float(tr['exit_price']),
+            'return_pct': float(tr['pnl_usd'] / (INITIAL_CAPITAL / len(trades_df)) * 100) if len(trades_df) > 0 else 0,
+            'direction': 'SHORT'
+        })
+    
+    import json
+    def compact_chart_payload(payload, max_points=1200, max_trades=400):
+        if len(payload.get('timestamps', [])) <= max_points:
+            return payload
+        # Downsample timestamps/equity/drawdown
+        step = len(payload['timestamps']) // max_points + 1
+        payload['timestamps'] = payload['timestamps'][::step]
+        payload['equity'] = payload['equity'][::step]
+        payload['drawdown'] = payload['drawdown'][::step]
+        if len(payload['trades']) > max_trades:
+            payload['trades'] = payload['trades'][:max_trades]
+        return payload
+    
+    compacted = compact_chart_payload(chart_payload)
+    print('\n[CHART] ' + json.dumps(compacted, allow_nan=False))
+
+else:
+    print("No se encontraron operaciones SHORT.")
+
+
+
+
+
+
+
+
+
+
+    RESULTADOS DE EL BACKTEST
+
+
+    === ESTADÍSTICAS DEL SETUP (CALIBRADO) ===
+  c1_trend: 28.8%
+  c2_rsi: 18.9%
+  c3_macd: 45.4%
+  c4_adx: 48.9%
+  c5_ob: 3.1%
+  c6_squeeze: 26.2%
+  c7_vol: 26.6%
+  c8_of: 45.5%
+  Señales válidas totales: 39
+
+============================================================
+RESULTADOS BACKTEST SHORT - TRAILING ATR (SIN TP FIJO)
+============================================================
+[RESULT] Total Trades: 29
+[RESULT] Ganadores: 17
+[RESULT] Perdedores: 12
+[RESULT] Win Rate: 58.62%
+[RESULT] Capital Inicial: $200.00
+[RESULT] Capital Final: $374.36
+[RESULT] PnL Neto: $174.36
+[RESULT] ROI: 87.18%
+[RESULT] Profit Factor: 4.36
+[RESULT] Max Drawdown: 9.62%
+[RESULT] Avg Win: $13.31
+[RESULT] Avg Loss: $-4.32
+[RESULT] Best Trade: $39.30
+[RESULT] Worst Trade: $-6.99
+
+--- TIPOS DE SALIDA ---
+exit_reason
+TRAILING_STOP    16
+SL               13
+
+--- ANÁLISIS TRAILING ---
+Recorrido favorable promedio: 1.47%
+Mayor recorrido favorable: 5.19%
+Trades cerrados por trailing: 16
+Beneficio promedio trailing: $14.09
+Recorrido favorable promedio (trailing): 2.30%
+
+--- DESGLOSE MENSUAL ---
+         trades        pnl    win_rate
+month                                 
+2026-01       2   7.282744  100.000000
+2026-02       6  29.510507   50.000000
+2026-03       2  -9.061214    0.000000
+2026-04       3  -2.239613   33.333333
+2026-05       1   7.545386  100.000000
+2026-06       6  77.879057   66.666667
+2026-09       3   8.986816   66.666667
+2026-10       1  -5.808308    0.000000
+2026-11       5  60.267765   80.000000
+
+--- DETALLE DE OPERACIONES ---
+ side                entry_time                 exit_time  entry_price   exit_price   pnl_usd  equity_after   exit_reason  confirmations  max_profit_pct
+SHORT 2026-01-21 12:00:00+00:00 2026-01-21 14:00:00+00:00     88691.73 88575.400000  0.786973    200.786973            SL              7        0.659103
+SHORT 2026-01-31 07:30:00+00:00 2026-01-31 08:45:00+00:00     83536.01 82635.170000  6.495771    207.282744 TRAILING_STOP              6        1.335711
+SHORT 2026-02-04 11:15:00+00:00 2026-02-04 14:00:00+00:00     75690.52 74745.180000  7.766600    215.049344 TRAILING_STOP              6        1.286185
+SHORT 2026-02-05 15:00:00+00:00 2026-02-05 15:30:00+00:00     69273.99 66699.600000 23.975270    239.024615 TRAILING_STOP              7        3.844098
+SHORT 2026-02-10 14:45:00+00:00 2026-02-10 15:00:00+00:00     68180.79 68402.000000 -2.326519    236.698096            SL              6        0.474899
+SHORT 2026-02-17 14:45:00+00:00 2026-02-17 16:00:00+00:00     67057.95 67355.410000 -3.149882    233.548214            SL              8        0.728281
+SHORT 2026-02-18 16:15:00+00:00 2026-02-18 19:45:00+00:00     67037.99 66114.010000  9.656937    243.205150 TRAILING_STOP              4        1.827949
+SHORT 2026-02-19 15:15:00+00:00 2026-02-19 17:15:00+00:00     66054.45 66634.940000 -6.411899    236.793251            SL              5        0.309517
+SHORT 2026-03-08 03:00:00+00:00 2026-03-08 09:00:00+00:00     66922.69 67527.890000 -6.424156    230.369095            SL              7        0.568895
+SHORT 2026-03-20 14:00:00+00:00 2026-03-20 21:15:00+00:00     69848.28 70114.800000 -2.637057    227.732038            SL              6        0.699058
+SHORT 2026-04-03 02:30:00+00:00 2026-04-03 07:30:00+00:00     66454.99 66943.510000 -5.022271    222.709767            SL              6        0.270830
+SHORT 2026-04-13 07:30:00+00:00 2026-04-13 13:45:00+00:00     70739.99 71047.780000 -2.907033    219.802733            SL              3        0.231439
+SHORT 2026-04-28 06:45:00+00:00 2026-04-28 15:00:00+00:00     76600.96 75940.010000  5.689692    225.492425 TRAILING_STOP              2        1.245572
+SHORT 2026-05-17 01:00:00+00:00 2026-05-17 23:45:00+00:00     77918.96 77049.856716  7.545386    233.037811 TRAILING_STOP              5        1.598353
+SHORT 2026-06-10 11:15:00+00:00 2026-06-10 12:30:00+00:00     61111.99 61117.460000 -0.062576    232.975235            SL              7        0.468141
+SHORT 2026-06-18 13:45:00+00:00 2026-06-18 18:15:00+00:00     63805.99 62623.560000 12.952244    245.927478 TRAILING_STOP              4        2.580056
+SHORT 2026-06-19 07:45:00+00:00 2026-06-19 13:45:00+00:00     62483.21 63027.540000 -6.427280    239.500198            SL              4        0.379254
+SHORT 2026-06-24 13:15:00+00:00 2026-06-24 18:15:00+00:00     61956.16 59510.500000 28.362122    267.862320 TRAILING_STOP              7        4.754039
+SHORT 2026-06-25 11:00:00+00:00 2026-06-25 14:00:00+00:00     61178.00 58186.390000 39.295478    307.157798 TRAILING_STOP              4        5.194678
+SHORT 2026-06-26 12:45:00+00:00 2026-06-26 13:30:00+00:00     59050.17 58809.280000  3.759070    310.916868 TRAILING_STOP              5        1.084823
+SHORT 2026-09-15 18:45:00+00:00 2026-09-15 19:00:00+00:00     75714.31 75565.052210  1.838758    312.755626 TRAILING_STOP              6        1.092013
+SHORT 2026-09-16 17:45:00+00:00 2026-09-16 18:00:00+00:00     75390.74 75688.820000 -3.709721    309.045906            SL              3        0.154701
+SHORT 2026-09-24 01:45:00+00:00 2026-09-24 09:45:00+00:00     84123.79 83138.610000 10.857779    319.903685 TRAILING_STOP              6        1.681843
+SHORT 2026-10-15 02:30:00+00:00 2026-10-15 02:45:00+00:00     80730.09 81218.680000 -5.808308    314.095377            SL              4        0.393459
+SHORT 2026-11-06 15:00:00+00:00 2026-11-08 22:00:00+00:00     75414.39 73804.751298 20.112080    334.207457 TRAILING_STOP              3        2.568992
+SHORT 2026-11-10 13:45:00+00:00 2026-11-10 15:00:00+00:00     73799.23 74313.880000 -6.991937    327.215519            SL              7        0.394625
+SHORT 2026-11-19 17:45:00+00:00 2026-11-19 20:45:00+00:00     62839.72 62046.080000 12.397795    339.613314 TRAILING_STOP              6        1.879703
+SHORT 2026-11-20 15:15:00+00:00 2026-11-20 16:15:00+00:00     60853.08 59382.621760 24.619322    364.232636 TRAILING_STOP              7        3.573525
+SHORT 2026-11-24 15:45:00+00:00 2026-11-25 02:30:00+00:00     59632.66 59079.800000 10.130505    374.363142 TRAILING_STOP              5        1.307673
