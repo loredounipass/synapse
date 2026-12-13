@@ -1,21 +1,31 @@
-"""Manejadores MCP para que Woody Agent controle el entorno Quant Sandbox.
+"""Manejadores MCP para que Woody Agent controle el entorno Quant Sandbox IDE.
 
-Permite al modelo abrir/cerrar/cambiar pestañas del panel Sandbox en la UI,
-leer el código y salida actual, listar o cargar plantillas y escribir/ejecutar
-scripts de Python con los datos OHLCV e indicadores reales del activo activo.
+Permite al modelo:
+- Abrir/cerrar/cambiar pestañas del panel Sandbox en la UI (`control_sandbox_ui`).
+- Gestionar un sistema de archivos modular tipo IDE (`sandbox_list_files`, `sandbox_read_file`,
+  `sandbox_write_file`, `sandbox_patch_file`, `sandbox_delete_file`, `sandbox_rename_file`)
+  persistido en PostgreSQL.
+- Leer el estado actual, listar/cargar plantillas y librerías, preparar datasets históricos
+  y ejecutar código/proyectos modulares sin límite de tiempo y con salida en streaming.
 """
 
+import logging
 import unicodedata
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from uuid import uuid4
+
+from database import sandbox_store
 from services.sandbox import (
     execute_python_code,
     get_all_templates,
     get_template_by_id,
     inspect_sandbox_libraries,
 )
-from services.sandbox.executor import MAX_TIMEOUT_SECONDS
+
+logger = logging.getLogger(__name__)
 
 VALID_TABS = {"terminal", "editor", "metrics"}
+MODEL_LOG_CHAR_LIMIT = 16000
 
 
 def _normalize_tab(tab: Optional[str], default: str = "terminal") -> str:
@@ -38,12 +48,53 @@ def _parse_bool(val: Any, default: bool = True) -> bool:
     return bool(val)
 
 
-def _parse_timeout(val: Any, default: float = 10.0) -> float:
+def _parse_timeout(val: Any, default: Optional[float] = None) -> Optional[float]:
+    """Sin límite por defecto (None). Si se pasa un número positivo, se respeta."""
+    if val is None:
+        return default
     try:
-        parsed = float(val if val is not None else default)
+        parsed = float(val)
     except (TypeError, ValueError):
-        parsed = default
-    return min(MAX_TIMEOUT_SECONDS, max(1.0, parsed))
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _can_use_db(owner_id: Any) -> bool:
+    return bool(owner_id and sandbox_store.is_valid_uuid(owner_id))
+
+
+def _resolve_workspace_files(owner_id: Any, sandbox_state: Optional[Dict[str, Any]]) -> Tuple[Dict[str, str], str, str]:
+    """Obtiene ({path: content}, entrypoint_path, active_file_path) desde estado o DB."""
+    state = sandbox_state if isinstance(sandbox_state, dict) else {}
+    files_map: Dict[str, str] = {}
+    entrypoint = state.get("entrypoint_path") or "main.py"
+    active_file = state.get("active_file_path") or entrypoint
+
+    if _can_use_db(owner_id):
+        try:
+            ws_data = sandbox_store.get_workspace(owner_id)
+            for f in ws_data.get("files") or []:
+                files_map[f["path"]] = f["content"]
+            ws = ws_data.get("workspace") or {}
+            entrypoint = state.get("entrypoint_path") or ws.get("entrypoint_path") or entrypoint
+            active_file = state.get("active_file_path") or ws.get("active_file_path") or active_file
+        except Exception as exc:
+            logger.debug(f"[SandboxMCP] Fallback a memoria al leer workspace: {exc}")
+
+    state_files = state.get("files")
+    if isinstance(state_files, dict):
+        for p, c in state_files.items():
+            if isinstance(p, str) and isinstance(c, str):
+                files_map[p] = c
+    elif isinstance(state_files, list):
+        for item in state_files:
+            if isinstance(item, dict) and isinstance(item.get("path"), str) and isinstance(item.get("content"), str):
+                files_map[item["path"]] = item["content"]
+
+    if not files_map and isinstance(state.get("code"), str) and state["code"].strip():
+        files_map[active_file] = state["code"]
+
+    return files_map, entrypoint, active_file
 
 
 def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -55,11 +106,14 @@ def handle_control_sandbox_ui(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dic
     tab = _normalize_tab(args.get("tab"), default="editor" if action == "open" else "terminal")
     open_flag = False if action == "close" else True
 
-    sandbox_action = {
+    sandbox_action: Dict[str, Any] = {
         "action": action,
         "open_sandbox": open_flag,
         "tab": tab,
     }
+    if isinstance(args.get("path"), str) and args["path"].strip():
+        sandbox_action["path"] = args["path"].strip()
+
     result = {
         "success": True,
         "action": action,
@@ -103,6 +157,10 @@ def _without_chart_series(output: Optional[Dict[str, Any]]) -> Optional[Dict[str
     if not isinstance(output, dict):
         return None
     compact = {key: value for key, value in output.items() if key != "charts"}
+    for log_key in ("stdout", "stderr"):
+        val = compact.get(log_key)
+        if isinstance(val, str) and len(val) > MODEL_LOG_CHAR_LIMIT:
+            compact[log_key] = val[:4000] + "\n... [recortado para contexto] ...\n" + val[-MODEL_LOG_CHAR_LIMIT + 4000:]
     summary = _chart_summary(output)
     if summary:
         compact["has_charts"] = True
@@ -116,6 +174,10 @@ def _build_terminal_log(output: Optional[Dict[str, Any]]) -> Optional[Dict[str, 
         return None
     stdout = str(output.get("stdout") or "")
     stderr = str(output.get("stderr") or "")
+    if len(stdout) > MODEL_LOG_CHAR_LIMIT:
+        stdout = stdout[-MODEL_LOG_CHAR_LIMIT:]
+    if len(stderr) > MODEL_LOG_CHAR_LIMIT:
+        stderr = stderr[-MODEL_LOG_CHAR_LIMIT:]
     error = output.get("error")
     success = bool(output.get("success", False))
     timed_out = bool(output.get("timeout", False))
@@ -150,8 +212,48 @@ def merge_sandbox_state_from_action(
         target["is_open"] = bool(sandbox_action["open_sandbox"])
     if sandbox_action.get("tab"):
         target["active_tab"] = sandbox_action["tab"]
+
+    files = target.get("files")
+    if not isinstance(files, dict):
+        files = {}
+        target["files"] = files
+
+    if isinstance(sandbox_action.get("file"), dict):
+        fobj = sandbox_action["file"]
+        if isinstance(fobj.get("path"), str) and isinstance(fobj.get("content"), str):
+            files[fobj["path"]] = fobj["content"]
+            target["active_file_path"] = fobj["path"]
+            target["code"] = fobj["content"]
+
+    if isinstance(sandbox_action.get("generated_files"), dict):
+        for gpath, gcontent in sandbox_action["generated_files"].items():
+            if isinstance(gpath, str) and isinstance(gcontent, str):
+                files[gpath] = gcontent
+
+    if isinstance(sandbox_action.get("deleted_path"), str):
+        files.pop(sandbox_action["deleted_path"], None)
+
+    if isinstance(sandbox_action.get("renamed_file"), dict):
+        old_p = sandbox_action["renamed_file"].get("old_path")
+        new_p = sandbox_action["renamed_file"].get("new_path")
+        if old_p and new_p and old_p in files:
+            files[new_p] = files.pop(old_p)
+            if target.get("active_file_path") == old_p:
+                target["active_file_path"] = new_p
+            if target.get("entrypoint_path") == old_p:
+                target["entrypoint_path"] = new_p
+
+    if isinstance(sandbox_action.get("path"), str) and sandbox_action["path"].strip():
+        target["active_file_path"] = sandbox_action["path"].strip()
+
+    if isinstance(sandbox_action.get("entrypoint"), str) and sandbox_action["entrypoint"].strip():
+        target["entrypoint_path"] = sandbox_action["entrypoint"].strip()
+
     if isinstance(sandbox_action.get("code"), str):
         target["code"] = sandbox_action["code"]
+        active_p = target.get("active_file_path") or target.get("entrypoint_path") or "main.py"
+        files[active_p] = sandbox_action["code"]
+
     if sandbox_action.get("clear_output"):
         target["last_output"] = None
     if isinstance(sandbox_action.get("output"), dict):
@@ -165,15 +267,37 @@ def merge_sandbox_state_from_action(
     return target
 
 
-def handle_get_sandbox_state(sandbox_state: Optional[Dict[str, Any]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Devuelve el estado actual del Sandbox (código, pestaña y log de terminal)."""
+def handle_get_sandbox_state(
+    sandbox_state: Optional[Dict[str, Any]],
+    *,
+    owner_id: Any = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Devuelve el estado actual del Sandbox (archivos, código activo, pestaña y terminal)."""
     state = sandbox_state if isinstance(sandbox_state, dict) else {}
-    code = state.get("code") or ""
+    files_map, entrypoint, active_file = _resolve_workspace_files(owner_id, state)
+    code = state.get("code")
+    if not code and active_file in files_map:
+        code = files_map[active_file]
+    code = code or ""
     last_output = state.get("last_output")
     terminal_log = _build_terminal_log(last_output)
+    files_summary = [
+        {
+            "path": p,
+            "lines": len(c.splitlines()),
+            "bytes": len(c.encode("utf-8")),
+            "is_entrypoint": p == entrypoint,
+            "is_active": p == active_file,
+        }
+        for p, c in sorted(files_map.items())
+    ]
     result = {
         "is_open": bool(state.get("is_open", False)),
         "active_tab": state.get("active_tab") or "terminal",
+        "active_file_path": active_file,
+        "entrypoint_path": entrypoint,
+        "files_count": len(files_summary),
+        "files": files_summary,
         "code": code,
         "code_lines": len(code.splitlines()) if code else 0,
         "last_output": _without_chart_series(last_output),
@@ -185,9 +309,337 @@ def handle_get_sandbox_state(sandbox_state: Optional[Dict[str, Any]]) -> Tuple[D
         "tool": "get_sandbox_state",
         "is_open": result["is_open"],
         "active_tab": result["active_tab"],
+        "files_count": len(files_summary),
         "has_error": bool(terminal_log and terminal_log.get("has_error")),
     }
     return result, meta
+
+
+def handle_sandbox_list_files(
+    args: Dict[str, Any],
+    *,
+    owner_id: Any = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Lista todos los archivos del workspace IDE del Quant Sandbox."""
+    files_map, entrypoint, active_file = _resolve_workspace_files(owner_id, sandbox_state)
+    prefix = str(args.get("directory") or "").strip().strip("/")
+    items = []
+    for p, c in sorted(files_map.items()):
+        if prefix and not (p == prefix or p.startswith(prefix + "/")):
+            continue
+        items.append({
+            "path": p,
+            "language": sandbox_store.infer_language(p),
+            "lines": len(c.splitlines()),
+            "bytes": len(c.encode("utf-8")),
+            "is_entrypoint": p == entrypoint,
+            "is_active": p == active_file,
+        })
+    result = {
+        "success": True,
+        "entrypoint_path": entrypoint,
+        "active_file_path": active_file,
+        "count": len(items),
+        "files": items,
+    }
+    meta = {
+        "tool": "sandbox_list_files",
+        "success": True,
+        "count": len(items),
+    }
+    return result, meta
+
+
+def handle_sandbox_read_file(
+    args: Dict[str, Any],
+    *,
+    owner_id: Any = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Lee el contenido de un archivo específico del workspace IDE (con rango opcional de líneas)."""
+    raw_path = args.get("path") or args.get("file_path")
+    try:
+        clean_path = sandbox_store.normalize_sandbox_path(raw_path)
+    except ValueError as err:
+        return {"success": False, "error": str(err)}, {"tool": "sandbox_read_file", "success": False}
+
+    files_map, _, _ = _resolve_workspace_files(owner_id, sandbox_state)
+    if clean_path not in files_map:
+        return (
+            {"success": False, "error": f"Archivo '{clean_path}' no encontrado."},
+            {"tool": "sandbox_read_file", "success": False, "path": clean_path},
+        )
+
+    content = files_map[clean_path]
+    lines = content.splitlines()
+    total_lines = len(lines)
+
+    start_line = args.get("start_line")
+    end_line = args.get("end_line")
+    if start_line is not None or end_line is not None:
+        try:
+            s_idx = max(1, int(start_line or 1))
+        except (TypeError, ValueError):
+            s_idx = 1
+        try:
+            e_idx = min(total_lines, int(end_line or total_lines))
+        except (TypeError, ValueError):
+            e_idx = total_lines
+        sliced = "\n".join(lines[s_idx - 1:e_idx])
+    else:
+        s_idx = 1
+        e_idx = total_lines
+        sliced = content
+
+    result = {
+        "success": True,
+        "path": clean_path,
+        "language": sandbox_store.infer_language(clean_path),
+        "total_lines": total_lines,
+        "start_line": s_idx,
+        "end_line": e_idx,
+        "content": sliced,
+    }
+    meta = {"tool": "sandbox_read_file", "success": True, "path": clean_path, "total_lines": total_lines}
+    return result, meta
+
+
+def handle_sandbox_write_file(
+    args: Dict[str, Any],
+    *,
+    owner_id: Any = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Crea o sobrescribe un archivo en el workspace IDE y actualiza la UI en vivo."""
+    raw_path = args.get("path") or args.get("file_path")
+    content = args.get("content")
+    if content is None:
+        content = args.get("code")
+    if not isinstance(content, str):
+        return (
+            {"success": False, "error": "El parámetro 'content' es obligatorio."},
+            {"tool": "sandbox_write_file", "success": False},
+        )
+
+    try:
+        clean_path = sandbox_store.normalize_sandbox_path(raw_path)
+    except ValueError as err:
+        return {"success": False, "error": str(err)}, {"tool": "sandbox_write_file", "success": False}
+
+    open_in_editor = _parse_bool(args.get("open_in_editor"), default=True)
+    set_entrypoint = _parse_bool(args.get("set_entrypoint"), default=False)
+
+    saved_file = {
+        "path": clean_path,
+        "content": content,
+        "language": sandbox_store.infer_language(clean_path),
+        "last_modified_by": "assistant",
+    }
+    if _can_use_db(owner_id):
+        try:
+            saved_file = sandbox_store.upsert_file(
+                owner_id,
+                clean_path,
+                content,
+                last_modified_by="assistant",
+                open_in_editor=open_in_editor,
+                set_entrypoint=set_entrypoint,
+            )
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}, {"tool": "sandbox_write_file", "success": False, "path": clean_path}
+
+    sandbox_action: Dict[str, Any] = {
+        "action": "write_file",
+        "open_sandbox": True,
+        "tab": "editor" if open_in_editor else ((sandbox_state or {}).get("active_tab") or "editor"),
+        "path": clean_path,
+        "file": saved_file,
+        "code": content,
+        "is_agent_writing": False,
+    }
+    if set_entrypoint:
+        sandbox_action["entrypoint"] = clean_path
+
+    result = {
+        "success": True,
+        "path": clean_path,
+        "lines": len(content.splitlines()),
+        "bytes": len(content.encode("utf-8")),
+        "set_entrypoint": set_entrypoint,
+        "message": f"Archivo '{clean_path}' guardado en el workspace IDE.",
+    }
+    meta = {
+        "tool": "sandbox_write_file",
+        "success": True,
+        "path": clean_path,
+        "lines": result["lines"],
+        "sandbox_action": sandbox_action,
+    }
+    return result, meta
+
+
+def handle_sandbox_patch_file(
+    args: Dict[str, Any],
+    *,
+    owner_id: Any = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Edita fragmentos específicos de un archivo existente sin reescribir todo el archivo."""
+    raw_path = args.get("path") or args.get("file_path")
+    try:
+        clean_path = sandbox_store.normalize_sandbox_path(raw_path)
+    except ValueError as err:
+        return {"success": False, "error": str(err)}, {"tool": "sandbox_patch_file", "success": False}
+
+    edits = args.get("edits")
+    if not isinstance(edits, list) or not edits:
+        old_text = args.get("old_text")
+        new_text = args.get("new_text", "")
+        if isinstance(old_text, str) and old_text:
+            edits = [{"old_text": old_text, "new_text": str(new_text), "replace_all": bool(args.get("replace_all", False))}]
+        else:
+            return (
+                {"success": False, "error": "Se requiere 'edits' o ('old_text', 'new_text')."},
+                {"tool": "sandbox_patch_file", "success": False, "path": clean_path},
+            )
+
+    if _can_use_db(owner_id):
+        try:
+            ok, payload = sandbox_store.patch_file(owner_id, clean_path, edits, last_modified_by="assistant")
+            if not ok:
+                return {"success": False, **payload}, {"tool": "sandbox_patch_file", "success": False, "path": clean_path}
+            saved_file = payload["file"]
+            applied_edits = payload["applied_edits"]
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}, {"tool": "sandbox_patch_file", "success": False, "path": clean_path}
+    else:
+        files_map, _, _ = _resolve_workspace_files(owner_id, sandbox_state)
+        if clean_path not in files_map:
+            return (
+                {"success": False, "error": f"El archivo '{clean_path}' no existe."},
+                {"tool": "sandbox_patch_file", "success": False, "path": clean_path},
+            )
+        updated = files_map[clean_path]
+        applied_edits = 0
+        for idx, edit in enumerate(edits):
+            old_t = (edit or {}).get("old_text")
+            new_t = (edit or {}).get("new_text", "")
+            if not isinstance(old_t, str) or not old_t:
+                return {"success": False, "error": f"Edición #{idx + 1} sin old_text válido."}, {"tool": "sandbox_patch_file", "success": False}
+            cnt = updated.count(old_t)
+            if cnt == 0:
+                return {"success": False, "error": f"Fragmento no encontrado en '{clean_path}' (edición #{idx + 1})."}, {"tool": "sandbox_patch_file", "success": False}
+            if cnt > 1 and not edit.get("replace_all"):
+                return {"success": False, "error": f"Fragmento ambiguo ({cnt} ocurrencias) en '{clean_path}'."}, {"tool": "sandbox_patch_file", "success": False}
+            updated = updated.replace(old_t, str(new_t)) if edit.get("replace_all") else updated.replace(old_t, str(new_t), 1)
+            applied_edits += 1
+        saved_file = {
+            "path": clean_path,
+            "content": updated,
+            "language": sandbox_store.infer_language(clean_path),
+            "last_modified_by": "assistant",
+        }
+
+    sandbox_action = {
+        "action": "write_file",
+        "open_sandbox": True,
+        "tab": "editor",
+        "path": clean_path,
+        "file": saved_file,
+        "code": saved_file["content"],
+        "is_agent_writing": False,
+    }
+    result = {
+        "success": True,
+        "path": clean_path,
+        "applied_edits": applied_edits,
+        "lines": len(saved_file["content"].splitlines()),
+        "message": f"Archivo '{clean_path}' actualizado con {applied_edits} cambio(s).",
+    }
+    meta = {
+        "tool": "sandbox_patch_file",
+        "success": True,
+        "path": clean_path,
+        "applied_edits": applied_edits,
+        "sandbox_action": sandbox_action,
+    }
+    return result, meta
+
+
+def handle_sandbox_delete_file(
+    args: Dict[str, Any],
+    *,
+    owner_id: Any = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Elimina un archivo del workspace IDE."""
+    raw_path = args.get("path") or args.get("file_path")
+    try:
+        clean_path = sandbox_store.normalize_sandbox_path(raw_path)
+    except ValueError as err:
+        return {"success": False, "error": str(err)}, {"tool": "sandbox_delete_file", "success": False}
+
+    if _can_use_db(owner_id):
+        try:
+            ok, err_msg = sandbox_store.delete_file(owner_id, clean_path)
+            if not ok:
+                return {"success": False, "error": err_msg}, {"tool": "sandbox_delete_file", "success": False, "path": clean_path}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}, {"tool": "sandbox_delete_file", "success": False, "path": clean_path}
+    else:
+        files_map, _, _ = _resolve_workspace_files(owner_id, sandbox_state)
+        if clean_path not in files_map:
+            return {"success": False, "error": f"El archivo '{clean_path}' no existe."}, {"tool": "sandbox_delete_file", "success": False}
+
+    sandbox_action = {
+        "action": "delete_file",
+        "open_sandbox": True,
+        "deleted_path": clean_path,
+    }
+    return (
+        {"success": True, "deleted_path": clean_path, "message": f"Archivo '{clean_path}' eliminado."},
+        {"tool": "sandbox_delete_file", "success": True, "path": clean_path, "sandbox_action": sandbox_action},
+    )
+
+
+def handle_sandbox_rename_file(
+    args: Dict[str, Any],
+    *,
+    owner_id: Any = None,
+    sandbox_state: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Renombra o mueve un archivo dentro del workspace IDE."""
+    try:
+        old_path = sandbox_store.normalize_sandbox_path(args.get("old_path"))
+        new_path = sandbox_store.normalize_sandbox_path(args.get("new_path"))
+    except ValueError as err:
+        return {"success": False, "error": str(err)}, {"tool": "sandbox_rename_file", "success": False}
+
+    if _can_use_db(owner_id):
+        try:
+            ok, payload = sandbox_store.rename_file(owner_id, old_path, new_path)
+            if not ok:
+                return {"success": False, "error": payload}, {"tool": "sandbox_rename_file", "success": False}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}, {"tool": "sandbox_rename_file", "success": False}
+    else:
+        files_map, _, _ = _resolve_workspace_files(owner_id, sandbox_state)
+        if old_path not in files_map:
+            return {"success": False, "error": f"El archivo '{old_path}' no existe."}, {"tool": "sandbox_rename_file", "success": False}
+        if new_path in files_map and new_path != old_path:
+            return {"success": False, "error": f"Ya existe '{new_path}'."}, {"tool": "sandbox_rename_file", "success": False}
+
+    sandbox_action = {
+        "action": "rename_file",
+        "open_sandbox": True,
+        "renamed_file": {"old_path": old_path, "new_path": new_path},
+        "path": new_path,
+    }
+    return (
+        {"success": True, "old_path": old_path, "new_path": new_path},
+        {"tool": "sandbox_rename_file", "success": True, "old_path": old_path, "new_path": new_path, "sandbox_action": sandbox_action},
+    )
 
 
 def handle_list_sandbox_templates(args: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -357,100 +809,175 @@ def handle_run_sandbox_code(
     context_data: Optional[Dict[str, Any]] = None,
     sandbox_state: Optional[Dict[str, Any]] = None,
     setup_parameters: Optional[Dict[str, Any]] = None,
+    owner_id: Any = None,
+    on_output_chunk: Optional[Callable[[str, str], None]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Escribe código Python en el Sandbox y opcionalmente lo ejecuta con datos reales."""
-    code = args.get("code", "")
-    if not isinstance(code, str) or not code.strip():
+    """Escribe/ejecuta código o un proyecto modular Python en el Sandbox sin límite de tiempo."""
+    raw_code = args.get("code")
+    code = raw_code if isinstance(raw_code, str) else ""
+
+    files_map, ws_entrypoint, active_file = _resolve_workspace_files(owner_id, sandbox_state)
+    raw_entry = args.get("entrypoint") or args.get("path") or args.get("file_path")
+    if isinstance(raw_entry, str) and raw_entry.strip():
+        try:
+            entrypoint = sandbox_store.normalize_sandbox_path(raw_entry)
+        except ValueError as err:
+            return {"success": False, "error": str(err)}, {"tool": "run_sandbox_code", "success": False}
+    else:
+        entrypoint = ws_entrypoint or active_file or "main.py"
+
+    if not code.strip() and not (files_map.get(entrypoint, "").strip()):
         return (
-            {"success": False, "error": "El parámetro 'code' es obligatorio y no puede estar vacío."},
+            {"success": False, "error": "El parámetro 'code' es obligatorio si el entrypoint está vacío."},
             {"tool": "run_sandbox_code", "success": False},
         )
 
     execute = _parse_bool(args.get("execute"), default=True)
     open_ui = _parse_bool(args.get("open_ui"), default=True)
-    timeout = _parse_timeout(args.get("timeout"), default=10.0)
+    timeout = _parse_timeout(args.get("timeout"), default=None)
     backtest_dataset_id = args.get("backtest_dataset_id")
     if not isinstance(backtest_dataset_id, str) or not backtest_dataset_id.strip():
         backtest_dataset_id = (sandbox_state or {}).get("backtest_dataset_id") if isinstance(sandbox_state, dict) else None
     else:
         backtest_dataset_id = backtest_dataset_id.strip()
 
+    saved_file = None
+    if code.strip():
+        files_map[entrypoint] = code
+        saved_file = {
+            "path": entrypoint,
+            "content": code,
+            "language": sandbox_store.infer_language(entrypoint),
+            "last_modified_by": "assistant",
+        }
+        if _can_use_db(owner_id):
+            try:
+                saved_file = sandbox_store.upsert_file(
+                    owner_id,
+                    entrypoint,
+                    code,
+                    last_modified_by="assistant",
+                    open_in_editor=True,
+                    set_entrypoint=True,
+                )
+            except Exception as exc:
+                logger.debug(f"[SandboxMCP] No se pudo persistir archivo '{entrypoint}': {exc}")
+
     if not execute:
         tab = _normalize_tab(args.get("tab"), default="editor")
-        sandbox_action = {
+        sandbox_action: Dict[str, Any] = {
             "action": "write",
             "open_sandbox": open_ui,
             "tab": tab,
-            "code": code,
+            "path": entrypoint,
+            "entrypoint": entrypoint,
+            "code": code or files_map.get(entrypoint, ""),
+            "is_agent_writing": False,
         }
+        if saved_file:
+            sandbox_action["file"] = saved_file
         if backtest_dataset_id:
             sandbox_action["backtest_dataset_id"] = backtest_dataset_id
         result = {
             "success": True,
             "executed": False,
+            "entrypoint": entrypoint,
             "backtest_dataset_id": backtest_dataset_id,
-            "message": "Código escrito en el editor del Quant Sandbox.",
+            "message": f"Código escrito en '{entrypoint}' del Quant Sandbox.",
         }
         meta = {
             "tool": "run_sandbox_code",
             "executed": False,
             "success": True,
+            "entrypoint": entrypoint,
             "sandbox_action": sandbox_action,
         }
         return result, meta
 
+    run_id = str(uuid4())
     exec_result = execute_python_code(
         code=code,
         context_data=context_data,
         timeout=timeout,
         backtest_dataset_id=backtest_dataset_id,
         setup_parameters=setup_parameters,
+        files=files_map if files_map else None,
+        entrypoint=entrypoint,
+        run_id=run_id,
+        on_output_chunk=on_output_chunk,
     )
-    has_metrics = bool(exec_result.get("metrics"))
-    default_tab = "terminal"
-    tab = _normalize_tab(args.get("tab"), default=default_tab)
 
+    generated_files = exec_result.get("generated_files") or {}
+    if _can_use_db(owner_id):
+        try:
+            for gen_path, gen_content in generated_files.items():
+                if isinstance(gen_content, str):
+                    sandbox_store.upsert_file(
+                        owner_id,
+                        gen_path,
+                        gen_content,
+                        last_modified_by="assistant",
+                        open_in_editor=False,
+                    )
+            sandbox_store.update_workspace_state(
+                owner_id,
+                entrypoint_path=entrypoint,
+                active_file_path=entrypoint,
+                backtest_dataset_id=backtest_dataset_id,
+                last_output=exec_result,
+            )
+        except Exception as exc:
+            logger.debug(f"[SandboxMCP] Error persistiendo salida de ejecución: {exc}")
+
+    has_metrics = bool(exec_result.get("metrics"))
+    tab = _normalize_tab(args.get("tab"), default="terminal")
     terminal_log = _build_terminal_log(exec_result)
+    effective_code = code if code.strip() else files_map.get(entrypoint, "")
+
     sandbox_action = {
         "action": "run",
         "open_sandbox": open_ui,
         "tab": tab,
-        "code": code,
+        "path": entrypoint,
+        "entrypoint": entrypoint,
+        "code": effective_code,
         "output": exec_result,
+        "generated_files": generated_files,
+        "is_agent_writing": False,
     }
+    if saved_file:
+        sandbox_action["file"] = saved_file
     if backtest_dataset_id:
         sandbox_action["backtest_dataset_id"] = backtest_dataset_id
+
     result = {
         "executed": True,
+        "entrypoint": entrypoint,
         "symbol": (context_data or {}).get("symbol"),
         "timeframe": (context_data or {}).get("timeframe"),
         "provider": (context_data or {}).get("provider"),
         "market": (context_data or {}).get("market"),
         "backtest_dataset_id": backtest_dataset_id,
         "has_metrics": has_metrics,
+        "generated_file_paths": sorted(generated_files.keys()),
         "terminal_log": terminal_log,
         **exec_result,
     }
-    # Las series completas viajan en sandbox_action para la UI, no en el
-    # mensaje de herramienta que se vuelve a enviar al modelo.
     result = _without_chart_series(result) or result
     if not exec_result.get("success"):
         if exec_result.get("timeout"):
             result["self_debug_instruction"] = (
-                "TIMEOUT: No repitas el mismo barrido. Reduce combinaciones con una búsqueda gruesa y acotada, "
-                "vectoriza señales y calcula cada indicador una sola vez. Conserva la separación train/OOS, "
-                "las métricas y una única gráfica compacta con `compact_chart_payload`; vuelve a ejecutar "
-                "con el script optimizado antes de emitir tu respuesta final."
+                "TIMEOUT: El script excedió el timeout explícito indicado. Optimiza el cálculo o ejecuta sin timeout."
             )
         else:
             result["self_debug_instruction"] = (
-                "EJECUCIÓN FALLIDA: Inspecciona 'stderr' y 'terminal_log', corrige el error en el código Python "
-                "y vuelve a llamar inmediatamente a `run_sandbox_code` con el script corregido hasta obtener success=True "
-                "antes de emitir tu respuesta final."
+                "EJECUCIÓN FALLIDA: Inspecciona 'stderr' y 'terminal_log', corrige el error en el archivo correspondiente "
+                "(`sandbox_patch_file`, `sandbox_write_file` o `run_sandbox_code`) y vuelve a ejecutar hasta obtener success=True."
             )
     meta = {
         "tool": "run_sandbox_code",
         "executed": True,
+        "entrypoint": entrypoint,
         "success": bool(exec_result.get("success")),
         "execution_time_ms": exec_result.get("execution_time_ms"),
         "metrics_count": len(exec_result.get("metrics") or {}),

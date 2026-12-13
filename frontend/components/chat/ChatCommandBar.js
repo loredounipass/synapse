@@ -1,25 +1,55 @@
 "use client"
 
-import React, { useEffect, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { ArrowRight, Square } from "lucide-react"
 import { MicIcon } from "../VoiceTTS"
+import { saveChatDraft } from "@/services/api/chatApi"
 
 // Altura máxima del campo en multilinea (~4 líneas de 1.4 de interlineado).
 // Mas alla de ese limite el texto rueda dentro del propio campo.
 const MAX_INPUT_HEIGHT = 84
+const DRAFT_STORAGE_PREFIX = "synapse_chat_draft_"
+
+function getDraftStorageKey(sessionId) {
+  return `${DRAFT_STORAGE_PREFIX}${sessionId || "default"}`
+}
+
+function readLocalDraft(sessionId) {
+  if (typeof window === "undefined") return ""
+  try {
+    return localStorage.getItem(getDraftStorageKey(sessionId)) || ""
+  } catch {
+    return ""
+  }
+}
+
+function writeLocalDraft(sessionId, text) {
+  if (typeof window === "undefined") return
+  try {
+    const key = getDraftStorageKey(sessionId)
+    if (text) {
+      localStorage.setItem(key, text)
+    } else {
+      localStorage.removeItem(key)
+    }
+  } catch {
+    // localStorage no disponible
+  }
+}
 
 /**
  * Barra de comandos inferior:
  * Símbolo de prompt verde '>', campo de entrada de texto, botón de micrófono/TTS,
  * y botón de envío o detención de respuesta.
  *
- * El texto del campo es ESTADO LOCAL: vive aqui y no en useChatSession para que
- * cada pulsacion re-renderice SOLO esta hoja, en lugar de toda la ventana del
- * chat (header + mensajes + quick actions + drawer). El texto se sube al padre
- * unicamente al enviar, via onSend(text).
+ * El texto del campo es ESTADO LOCAL con persistencia instantánea en localStorage
+ * por sesión (y respaldo debounced en PostgreSQL) para que refrescar la página
+ * nunca borre el texto escrito sin provocar re-renders en el árbol del chat.
  */
 export default function ChatCommandBar({
   inputRef,
+  sessionId = null,
+  serverDraft = "",
   onSend,
   onStop,
   loading,
@@ -28,12 +58,35 @@ export default function ChatCommandBar({
   ttsEnabled,
   onToggleTTS,
 }) {
-  const [value, setValue] = useState("")
+  const [value, setValue] = useState(() => readLocalDraft(sessionId) || serverDraft || "")
+  const dbSyncTimerRef = useRef(null)
+  const prevSessionIdRef = useRef(sessionId)
   const busy = loading || isTyping
 
-  // El campo crece hacia arriba a medida que se escribe (la barra está anclada
-  // al final del chat, así que gana altura hacia arriba y la lista de mensajes
-  // se reduce) y vuelve a su altura mínima al enviar o borrar el comando.
+  // Restaurar borrador al hidratar o al cambiar de sesión (respetando texto ya tecleado antes de hidratar)
+  useEffect(() => {
+    const prevId = prevSessionIdRef.current
+    prevSessionIdRef.current = sessionId
+    const localForSession = readLocalDraft(sessionId)
+
+    if (!prevId && sessionId && value && !localForSession) {
+      // El usuario empezó a escribir antes de que terminara de cargar `activeSessionId`
+      writeLocalDraft(sessionId, value)
+      writeLocalDraft(null, "")
+      return
+    }
+
+    const restored = localForSession || serverDraft || ""
+    setValue(restored)
+  }, [sessionId, serverDraft])
+
+  useEffect(() => {
+    return () => {
+      if (dbSyncTimerRef.current) clearTimeout(dbSyncTimerRef.current)
+    }
+  }, [])
+
+  // El campo crece hacia arriba a medida que se escribe y vuelve a su altura mínima al enviar.
   useEffect(() => {
     const el = inputRef.current
     if (!el) return
@@ -41,11 +94,32 @@ export default function ChatCommandBar({
     el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT)}px`
   }, [value, inputRef])
 
+  const handleChange = (nextText) => {
+    setValue(nextText)
+    writeLocalDraft(sessionId, nextText)
+
+    if (sessionId) {
+      if (dbSyncTimerRef.current) clearTimeout(dbSyncTimerRef.current)
+      dbSyncTimerRef.current = setTimeout(() => {
+        saveChatDraft(sessionId, nextText).catch(() => {})
+      }, 1000)
+    }
+  }
+
   const submit = () => {
     const text = value.trim()
     if (!text || busy || disabled) return
-    onSend(text)
+    if (dbSyncTimerRef.current) {
+      clearTimeout(dbSyncTimerRef.current)
+      dbSyncTimerRef.current = null
+    }
+    writeLocalDraft(sessionId, "")
+    writeLocalDraft(null, "")
+    if (sessionId) {
+      saveChatDraft(sessionId, "").catch(() => {})
+    }
     setValue("")
+    onSend(text)
   }
 
   const handleKeyDown = (e) => {
@@ -67,7 +141,7 @@ export default function ChatCommandBar({
           id="ai-chat-input"
           rows={1}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => handleChange(e.target.value)}
           onKeyDown={handleKeyDown}
           disabled={disabled}
           placeholder="type a command, indicator setup, or question..."

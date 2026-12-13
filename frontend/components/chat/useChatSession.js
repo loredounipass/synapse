@@ -15,6 +15,8 @@ import {
 } from "@/services/api/chatApi"
 import { getStockDataProvider } from "@/services/api/tradingApi"
 
+const ACTIVE_SESSION_STORAGE_KEY = "trading_active_session_id"
+
 export const INTERVAL_LABELS = {
   "1m": "1 minuto",
   "5m": "5 minutos",
@@ -403,8 +405,16 @@ export function useChatSession({
         setAgentModelsState({ ...DEFAULT_AGENT_MODELS, ...(state.agent_models || {}) })
         setWebSearchEnabledState(Boolean(state.web_search_enabled))
         setSessions(state.sessions)
-        setActiveSessionId(state.sessions[0].id)
-        setMessages(state.sessions[0].messages || [])
+        let savedSessionId = null
+        try {
+          savedSessionId = localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
+        } catch {
+          // localStorage no disponible
+        }
+        const matchedSession =
+          state.sessions.find((s) => s.id === savedSessionId) || state.sessions[0]
+        setActiveSessionId(matchedSession.id)
+        setMessages(matchedSession.messages || [])
         setChatReady(true)
       } catch (error) {
         console.error("Failed to load chat state from the API.", error)
@@ -466,6 +476,15 @@ export function useChatSession({
       }
     }
   }, [symbol, interval, selectedModel])
+
+  useEffect(() => {
+    if (!activeSessionId) return
+    try {
+      localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, String(activeSessionId))
+    } catch {
+      // localStorage no disponible
+    }
+  }, [activeSessionId])
 
   useEffect(() => {
     if (activeSessionId) {
@@ -883,7 +902,14 @@ export function useChatSession({
               return
             } else if (parsed.type === "tool") {
               memoryMeta.push(parsed)
-            } else if (parsed.type === "sandbox_action") {
+            } else if (
+              parsed.type === "sandbox_action" ||
+              parsed.type === "sandbox_agent_start" ||
+              parsed.type === "sandbox_focus_file" ||
+              parsed.type === "sandbox_code_delta" ||
+              parsed.type === "sandbox_exec_start" ||
+              parsed.type === "sandbox_output_delta"
+            ) {
               onSandboxAction?.(parsed)
             } else if (parsed.type === "setup_params_updated") {
               if (parsed.profile) {
@@ -1124,6 +1150,11 @@ export function useChatSession({
   const currentModelName =
     models.find((m) => m.key === selectedModel)?.name || "Nemotron 3 Nano Omni"
 
+  const activeSessionDraft = useMemo(() => {
+    const cur = sessions.find((s) => s.id === activeSessionId)
+    return typeof cur?.draft_text === "string" ? cur.draft_text : ""
+  }, [sessions, activeSessionId])
+
   const toggleWebSearch = () => {
     const nextValue = !webSearchEnabled
     setWebSearchEnabledState(nextValue)
@@ -1141,6 +1172,7 @@ export function useChatSession({
   return {
     sessions,
     activeSessionId,
+    activeSessionDraft,
     messages,
     chatReady,
     loading,

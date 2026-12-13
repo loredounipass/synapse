@@ -136,21 +136,29 @@ def resolve_request_context(
     effective_data = indicator_data if intent in ('analysis', 'ambiguous') else None
     resolved_geo = geo_context or (indicator_data.get('geo_context') if isinstance(indicator_data, dict) else None)
     has_sandbox_context = isinstance(sandbox_state, dict) and bool(
-        sandbox_state.get("is_open") or sandbox_state.get("last_output")
+        sandbox_state.get("is_open") or sandbox_state.get("last_output") or sandbox_state.get("files")
     )
-    is_setup_or_sandbox_prompt = bool(
+    is_sandbox_code_prompt = bool(
         re.search(
-            r"\b(sandbox|backtest|python|script|simulaci[oó]n|kelly|monte\s*carlo|setup|par[aá]metros?|indicador(?:es)?|activa|desactiva)\b",
+            r"\b(sandbox|backtest(?:ing)?|python|script|simulaci[oó]n|kelly|monte\s*carlo|archivo|m[oó]dulo|c[oó]digo|ide)\b",
             prompt or "",
             re.IGNORECASE,
         )
         or (
             has_sandbox_context
             and re.search(
-                r"\b(error|traceback|fall[oó]|corrige|arregla|debug|terminal|log|stdout|stderr|c[oó]digo)\b",
+                r"\b(error|traceback|fall[oó]|corrige|arregla|debug|terminal|log|stdout|stderr|c[oó]digo|archivo|m[oó]dulo)\b",
                 prompt or "",
                 re.IGNORECASE,
             )
+        )
+    )
+    is_setup_or_sandbox_prompt = bool(
+        is_sandbox_code_prompt
+        or re.search(
+            r"\b(setup|par[aá]metros?|indicador(?:es)?|activa|desactiva)\b",
+            prompt or "",
+            re.IGNORECASE,
         )
     )
     effective_setup_policy = setup_policy
@@ -201,6 +209,7 @@ def resolve_request_context(
         "get_selected_market_data"
         if intent in ("analysis", "ambiguous")
         and indicator_data is not None
+        and not is_sandbox_code_prompt
         and model_config.get("supports_tool_choice", True)
         else None
     )

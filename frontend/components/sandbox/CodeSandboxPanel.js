@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { Terminal, Code2, BarChart3, X, Play, Loader2, Sparkles, Cpu } from "lucide-react"
+import { Terminal, Code2, BarChart3, X, Cpu } from "lucide-react"
 import TerminalViewer from "./TerminalViewer"
 import CodeEditorViewer from "./CodeEditorViewer"
 import MetricsVisualizer from "./MetricsVisualizer"
@@ -15,8 +15,21 @@ export default function CodeSandboxPanel({
   const {
     code,
     setCode,
+    fileList,
+    openTabs,
+    activeFilePath,
+    entrypointPath,
+    isExplorerOpen,
+    setIsExplorerOpen,
+    selectFile,
+    closeFileTab,
+    createFile,
+    renameFile,
+    deleteFile,
+    setEntrypoint,
     isRunning,
     isAgentWriting,
+    writingFilePath,
     activeTab,
     setActiveTab,
     output,
@@ -27,6 +40,7 @@ export default function CodeSandboxPanel({
     setIsLibrariesMenuOpen,
     backtestDataset,
     runCode,
+    stopExecution,
     loadTemplate,
     clearOutput,
   } = sandbox
@@ -45,7 +59,7 @@ export default function CodeSandboxPanel({
           <div className="flex flex-col min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="text-white font-mono font-bold text-xs tracking-wider whitespace-nowrap">
-                QUANT SANDBOX
+                QUANT SANDBOX IDE
               </span>
               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
                 {symbol} • {interval}
@@ -71,10 +85,10 @@ export default function CodeSandboxPanel({
               />
               <span className="truncate">
                 {isAgentWriting
-                  ? "WOODY ESCRIBIENDO CÓDIGO..."
+                  ? `WOODY ESCRIBIENDO ${writingFilePath || activeFilePath || "CÓDIGO"}...`
                   : isRunning
-                    ? "EJECUTANDO SCRIPT..."
-                    : "ENTORNO ACTIVO"}
+                    ? `EJECUTANDO ${entrypointPath || "main.py"}...`
+                    : `${fileList?.length || 1} ARCHIVO(S) · DB SYNC`}
               </span>
             </div>
           </div>
@@ -112,7 +126,7 @@ export default function CodeSandboxPanel({
           }`}
         >
           <Code2 className="w-3.5 h-3.5" />
-          <span>Editor Python</span>
+          <span>Editor IDE</span>
         </button>
 
         <button
@@ -138,34 +152,52 @@ export default function CodeSandboxPanel({
         </button>
       </div>
 
-      {/* 3. Contenedor de la Vista Activa */}
-      <div className="flex-1 min-h-0 min-w-0 p-2 sm:p-3 overflow-hidden">
-        <div key={activeTab} className="sandbox-tab-fade h-full min-h-0 min-w-0">
-          {activeTab === "terminal" && (
-            <TerminalViewer
-              output={output}
-              isRunning={isRunning}
-              onClear={clearOutput}
-              symbol={symbol}
-              interval={interval}
-            />
-          )}
-          {activeTab === "editor" && (
-            <CodeEditorViewer
-              code={code}
-              setCode={setCode}
-              onRun={runCode}
-              isRunning={isRunning}
-              isAgentWriting={isAgentWriting}
-              templates={templates}
-              onLoadTemplate={loadTemplate}
-              libraries={libraries}
-              librariesSummary={librariesSummary}
-              isLibrariesMenuOpen={isLibrariesMenuOpen}
-              setIsLibrariesMenuOpen={setIsLibrariesMenuOpen}
-            />
-          )}
-          {activeTab === "metrics" && <MetricsVisualizer metrics={output?.metrics} charts={output?.charts} />}
+      {/* 3. Contenedor de Vistas (montadas en paralelo para cambio 0ms sin perder scroll/cursor/gráficas) */}
+      <div className="flex-1 min-h-0 min-w-0 p-2 sm:p-3 overflow-hidden relative">
+        <div className={activeTab === "terminal" ? "h-full min-h-0 min-w-0" : "hidden"}>
+          <TerminalViewer
+            output={output}
+            isRunning={isRunning}
+            onClear={clearOutput}
+            onStop={stopExecution}
+            entrypointPath={entrypointPath}
+            symbol={symbol}
+            interval={interval}
+          />
+        </div>
+
+        <div className={activeTab === "editor" ? "h-full min-h-0 min-w-0" : "hidden"}>
+          <CodeEditorViewer
+            code={code}
+            setCode={setCode}
+            onRun={runCode}
+            onStop={stopExecution}
+            isRunning={isRunning}
+            isAgentWriting={isAgentWriting}
+            templates={templates}
+            onLoadTemplate={loadTemplate}
+            libraries={libraries}
+            librariesSummary={librariesSummary}
+            isLibrariesMenuOpen={isLibrariesMenuOpen}
+            setIsLibrariesMenuOpen={setIsLibrariesMenuOpen}
+            fileList={fileList}
+            openTabs={openTabs}
+            activeFilePath={activeFilePath}
+            entrypointPath={entrypointPath}
+            writingFilePath={writingFilePath}
+            isExplorerOpen={isExplorerOpen}
+            setIsExplorerOpen={setIsExplorerOpen}
+            onSelectFile={selectFile}
+            onCloseTab={closeFileTab}
+            onCreateFile={createFile}
+            onRenameFile={renameFile}
+            onDeleteFile={deleteFile}
+            onSetEntrypoint={setEntrypoint}
+          />
+        </div>
+
+        <div className={activeTab === "metrics" ? "h-full min-h-0 min-w-0 overflow-y-auto scrollbar-hidden" : "hidden"}>
+          <MetricsVisualizer metrics={output?.metrics} charts={output?.charts} />
         </div>
       </div>
     </div>

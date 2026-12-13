@@ -14,6 +14,7 @@ import {
 import { INTERVAL_LABELS, isDeepAnalysisPrompt } from "@/components/chat/useChatSession"
 import { fetchSandboxTemplates, fetchSandboxLibraries, runSandboxCode } from "@/services/api/sandboxApi"
 import { useCodeSandbox } from "@/hooks/useCodeSandbox"
+import ChatCommandBar from "@/components/chat/ChatCommandBar"
 import {
   fetchSetupParameters,
   saveSetupParameters,
@@ -375,6 +376,162 @@ describe("AI Chat Agent Services & Telemetry", () => {
       expect(sandbox?.output).toEqual(output)
       expect(sandbox?.activeTab).toBe("terminal")
       expect(sandbox?.isAgentWriting).toBe(false)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      container.remove()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment
+    }
+  })
+
+  it("supports modular IDE files, live code streaming deltas, and live terminal output deltas", async () => {
+    let sandbox: ReturnType<typeof useCodeSandbox> | undefined
+    function Harness() {
+      sandbox = useCodeSandbox({ enabled: false })
+      return null
+    }
+
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+      })
+
+      // 1. Model streams a new modular file
+      await act(async () => {
+        sandbox?.applyAgentAction({
+          type: "sandbox_code_delta",
+          path: "strategies/squeeze.py",
+          code: "def run():\n    return 1",
+        })
+      })
+      expect(sandbox?.activeTab).toBe("editor")
+      expect(sandbox?.activeFilePath).toBe("strategies/squeeze.py")
+      expect(sandbox?.isAgentWriting).toBe(true)
+      expect(sandbox?.code).toBe("def run():\n    return 1")
+      expect(sandbox?.openTabs).toContain("strategies/squeeze.py")
+
+      // 2. Execution starts and streams stdout chunks live
+      await act(async () => {
+        sandbox?.applyAgentAction({
+          type: "sandbox_exec_start",
+          tab: "terminal",
+          entrypoint: "main.py",
+        })
+      })
+      expect(sandbox?.activeTab).toBe("terminal")
+      expect(sandbox?.isRunning).toBe(true)
+      expect(sandbox?.isAgentWriting).toBe(false)
+
+      await act(async () => {
+        sandbox?.applyAgentAction({
+          type: "sandbox_output_delta",
+          stream: "stdout",
+          chunk: "Paso 1\n",
+        })
+      })
+      expect(sandbox?.output?.stdout).toBe("Paso 1\n")
+
+      // 3. User creates, renames, sets entrypoint, and deletes modular files
+      await act(async () => {
+        await sandbox?.createFile("utils/helpers.py", "X = 10")
+      })
+      expect(sandbox?.files["utils/helpers.py"]?.content).toBe("X = 10")
+      await act(async () => {
+        await sandbox?.renameFile("utils/helpers.py", "utils/math_helpers.py")
+      })
+      expect(sandbox?.files["utils/math_helpers.py"]?.content).toBe("X = 10")
+      expect(sandbox?.files["utils/helpers.py"]).toBeUndefined()
+
+      await act(async () => {
+        sandbox?.setEntrypoint("strategies/squeeze.py")
+      })
+      expect(sandbox?.entrypointPath).toBe("strategies/squeeze.py")
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      container.remove()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment
+    }
+  })
+
+  it("persists typed chat draft across remount/refresh and clears only on submit", async () => {
+    const onSend = vi.fn()
+    const inputRef = { current: null as HTMLTextAreaElement | null }
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    let root = createRoot(container)
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(ChatCommandBar, {
+            inputRef,
+            sessionId: "sess-123",
+            onSend,
+            onStop: () => {},
+            loading: false,
+            disabled: false,
+            isTyping: false,
+            ttsEnabled: false,
+            onToggleTTS: () => {},
+          })
+        )
+      })
+
+      const textarea = container.querySelector("#ai-chat-input") as HTMLTextAreaElement
+      expect(textarea).toBeTruthy()
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set
+        setter?.call(textarea, "Analiza BTC con backtest modular")
+        textarea.dispatchEvent(new Event("input", { bubbles: true }))
+        textarea.dispatchEvent(new Event("change", { bubbles: true }))
+      })
+
+      expect(localStorage.getItem("synapse_chat_draft_sess-123")).toBe("Analiza BTC con backtest modular")
+
+      // Simulate page refresh (unmount & remount)
+      await act(async () => {
+        root.unmount()
+      })
+      root = createRoot(container)
+      await act(async () => {
+        root.render(
+          createElement(ChatCommandBar, {
+            inputRef,
+            sessionId: "sess-123",
+            onSend,
+            onStop: () => {},
+            loading: false,
+            disabled: false,
+            isTyping: false,
+            ttsEnabled: false,
+            onToggleTTS: () => {},
+          })
+        )
+      })
+
+      const restoredTextarea = container.querySelector("#ai-chat-input") as HTMLTextAreaElement
+      expect(restoredTextarea.value).toBe("Analiza BTC con backtest modular")
+
+      // Submit clears draft
+      const sendBtn = container.querySelector("#ai-chat-send") as HTMLButtonElement
+      await act(async () => {
+        sendBtn.click()
+      })
+      expect(onSend).toHaveBeenCalledWith("Analiza BTC con backtest modular")
+      expect(localStorage.getItem("synapse_chat_draft_sess-123")).toBeNull()
     } finally {
       await act(async () => {
         root.unmount()

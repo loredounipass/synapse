@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo, useState } from "react"
+import React, { useMemo, useState, useEffect, useRef } from "react"
 import {
   Terminal,
   Copy,
@@ -12,6 +12,7 @@ import {
   Loader2,
   WrapText,
   AlignLeft,
+  Square,
 } from "lucide-react"
 import TerminalOutputLine from "./TerminalOutputLine"
 
@@ -24,15 +25,25 @@ export default function TerminalViewer({
   output,
   isRunning,
   onClear,
+  onStop,
+  entrypointPath = "main.py",
   symbol = "BTC/USDT",
   interval = "15m",
 }) {
   const [copied, setCopied] = useState(false)
   const [wrapMode, setWrapMode] = useState(false)
+  const bodyRef = useRef(null)
 
   const stdoutLines = useMemo(() => splitTerminalLines(output?.stdout), [output?.stdout])
   const stderrLines = useMemo(() => splitTerminalLines(output?.stderr), [output?.stderr])
   const metricsCount = output?.metrics ? Object.keys(output.metrics).length : 0
+  const effectiveEntry = output?.entrypoint || entrypointPath || "main.py"
+
+  useEffect(() => {
+    if (isRunning && bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight
+    }
+  }, [isRunning, output?.stdout, output?.stderr])
 
   const handleCopy = () => {
     if (!output) return
@@ -65,7 +76,7 @@ export default function TerminalViewer({
             tty0 · bash
           </span>
 
-          {output && (
+          {!isRunning && output && !output.streaming && (
             <span
               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                 output.success
@@ -80,7 +91,14 @@ export default function TerminalViewer({
               ) : (
                 <AlertCircle className="w-2.5 h-2.5" />
               )}
-              {output.success ? "EXIT 0" : isTimeout ? "TIMEOUT" : "EXIT 1"}
+              {output.success ? "EXIT 0" : output.cancelled ? "STOPPED" : isTimeout ? "TIMEOUT" : "EXIT 1"}
+            </span>
+          )}
+
+          {isRunning && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 animate-pulse">
+              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+              RUNNING
             </span>
           )}
 
@@ -93,6 +111,18 @@ export default function TerminalViewer({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {isRunning && onStop && (
+            <button
+              type="button"
+              onClick={onStop}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30 transition-colors"
+              title="Detener ejecución"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>Detener</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setWrapMode((prev) => !prev)}
@@ -135,6 +165,7 @@ export default function TerminalViewer({
 
       {/* Linux Console Stream Body */}
       <div
+        ref={bodyRef}
         className={`flex-1 p-3 overflow-y-auto scrollbar-hidden scroll-smooth text-slate-200 ${
           wrapMode ? "overflow-x-hidden" : "overflow-x-auto"
         }`}
@@ -146,15 +177,10 @@ export default function TerminalViewer({
           <span className="text-cyan-400">~/quant-sandbox</span>{" "}
           <span className="text-amber-300/90">({symbol}·{interval})</span>
           <span className="text-slate-400"> $ </span>
-          <span className="text-slate-200">python3 backtest.py</span>
+          <span className="text-slate-200">python3 {effectiveEntry}</span>
         </div>
 
-        {isRunning ? (
-          <div className="flex items-center gap-2 text-emerald-400 animate-pulse py-3">
-            <Loader2 className="w-4 h-4 animate-spin text-[#00f5c4]" />
-            <span>Ejecutando proceso Python en sandbox aislado (timeout: 10s, máx 20s)...</span>
-          </div>
-        ) : output ? (
+        {(output && (stdoutLines.length > 0 || stderrLines.length > 0)) ? (
           <div className={wrapMode ? "space-y-2 whitespace-pre-wrap break-words" : "space-y-2 whitespace-pre min-w-max"}>
             {stdoutLines.length > 0 && (
               <div className="space-y-0.5">
@@ -175,17 +201,27 @@ export default function TerminalViewer({
               </div>
             )}
 
-            {stdoutLines.length === 0 && stderrLines.length === 0 && (
-              <span className="text-slate-500 italic">
-                Proceso terminado sin salida en stdout ni stderr.
-              </span>
+            {isRunning && (
+              <div className="flex items-center gap-2 text-emerald-400 animate-pulse pt-1">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00f5c4]" />
+                <span className="text-[11px]">Streaming en vivo...</span>
+              </div>
             )}
           </div>
+        ) : isRunning ? (
+          <div className="flex items-center gap-2 text-emerald-400 animate-pulse py-3">
+            <Loader2 className="w-4 h-4 animate-spin text-[#00f5c4]" />
+            <span>Ejecutando proceso Python en sandbox modular (sin límite de tiempo)...</span>
+          </div>
+        ) : output ? (
+          <span className="text-slate-500 italic">
+            Proceso terminado sin salida en stdout ni stderr.
+          </span>
         ) : (
           <div className="py-8 text-center text-slate-500 space-y-2 whitespace-normal">
             <p className="text-slate-400 font-medium">TTY listo para ejecución cuantitativa.</p>
             <p className="text-[11px] text-slate-600 max-w-sm mx-auto">
-              Presiona <span className="text-[#00f5c4] font-semibold">Ejecutar</span> o pide a Woody que abra el menú de librerías y diseñe un backtest sobre{" "}
+              Presiona <span className="text-[#00f5c4] font-semibold">Ejecutar</span> o pide a Woody que diseñe módulos y backtests sobre{" "}
               <span className="text-cyan-300">{symbol}</span>.
             </p>
           </div>

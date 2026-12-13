@@ -13,11 +13,14 @@ cuando una ronda gasta todo el presupuesto en 'thinking'.
 
 import json
 import logging
+import queue
+import threading
 from urllib.request import Request, urlopen
 
 from services.chat.config import NvidiaChatError
 from services.chat.context import build_tool_request_options, resolve_request_context
 from services.chat.tool_parsing import (
+    StreamingSandboxToolTracker,
     StreamingXmlTagFilter,
     extract_xml_tool_calls,
     parse_tool_arguments,
@@ -28,7 +31,7 @@ from services.chat.tools_sandbox import merge_sandbox_state_from_action
 logger = logging.getLogger(__name__)
 
 # Maximo de rondas de tool-calling y de continuaciones por longitud.
-MAX_TOOL_ROUNDS = 10
+MAX_TOOL_ROUNDS = 14
 MAX_CONTINUATIONS = 6
 
 
@@ -256,6 +259,7 @@ def nvidia_chat_stream(
             round_content = []
             round_reasoning = []
             xml_filter = StreamingXmlTagFilter()
+            sandbox_tracker = StreamingSandboxToolTracker()
             finish_reason = None
             with urlopen(req, timeout=timeout) as resp:
                 for chunk_json in _iter_chunks(resp, stream_response):
@@ -279,7 +283,7 @@ def nvidia_chat_stream(
                                 round_content.append(clean_chunk)
                                 yield {"type": "content", "chunk": clean_chunk}
 
-                        # Accumulate tool calls (memoria o web_search) de esta ronda
+                        # Accumulate tool calls (memoria, web o Sandbox IDE) y emitir deltas al editor en vivo
                         if "tool_calls" in delta and delta["tool_calls"]:
                             for tc in delta["tool_calls"]:
                                 raw_idx = tc.get("index")
@@ -293,6 +297,12 @@ def nvidia_chat_stream(
                                     tool_calls_acc[idx]["function"]["name"] = fn["name"]
                                 if fn.get("arguments"):
                                     tool_calls_acc[idx]["function"]["arguments"] += fn["arguments"]
+                                cur_name = tool_calls_acc[idx]["function"]["name"]
+                                if cur_name:
+                                    for sb_ev in sandbox_tracker.process_delta(
+                                        idx, cur_name, tool_calls_acc[idx]["function"]["arguments"]
+                                    ):
+                                        yield sb_ev
                     except Exception as chunk_err:
                         logger.debug(f"[NvidiaChatStream] Error procesando chunk SSE: {chunk_err}")
 
@@ -487,7 +497,19 @@ def nvidia_chat_stream(
                     act = args.get("action", "open")
                     yield {"type": "thought", "chunk": f"\n[🖥️ Controlando interfaz Quant Sandbox ({act})]\n"}
                 elif fn_name == "get_sandbox_state":
-                    yield {"type": "thought", "chunk": "\n[🔎 Inspeccionando código y terminal actual del Quant Sandbox]\n"}
+                    yield {"type": "thought", "chunk": "\n[🔎 Inspeccionando archivos y terminal del Quant Sandbox]\n"}
+                elif fn_name == "sandbox_list_files":
+                    yield {"type": "thought", "chunk": "\n[📁 Listando archivos del workspace IDE]\n"}
+                elif fn_name == "sandbox_read_file":
+                    yield {"type": "thought", "chunk": f"\n[📄 Leyendo archivo `{args.get('path', '')}`]\n"}
+                elif fn_name == "sandbox_write_file":
+                    yield {"type": "thought", "chunk": f"\n[✍️ Escribiendo módulo `{args.get('path', '')}` en el Sandbox IDE]\n"}
+                elif fn_name == "sandbox_patch_file":
+                    yield {"type": "thought", "chunk": f"\n[🛠️ Aplicando cambios puntuales en `{args.get('path', '')}`]\n"}
+                elif fn_name == "sandbox_delete_file":
+                    yield {"type": "thought", "chunk": f"\n[🗑️ Eliminando archivo `{args.get('path', '')}`]\n"}
+                elif fn_name == "sandbox_rename_file":
+                    yield {"type": "thought", "chunk": f"\n[✏️ Renombrando `{args.get('old_path', '')}` → `{args.get('new_path', '')}`]\n"}
                 elif fn_name == "list_sandbox_templates":
                     yield {"type": "thought", "chunk": "\n[📚 Consultando plantillas cuantitativas del Quant Sandbox]\n"}
                 elif fn_name == "list_sandbox_libraries":
@@ -497,8 +519,13 @@ def nvidia_chat_stream(
                     bt_sym = args.get("symbol") or (indicator_data or {}).get("symbol", "")
                     yield {"type": "thought", "chunk": f"\n[📊 Descargando/preparando historial de backtesting ({bt_days} días · {bt_sym}) en almacén Redis dedicado...]\n"}
                 elif fn_name == "run_sandbox_code":
-                    exec_flag = args.get("execute", True)
-                    msg_txt = "Escribiendo y ejecutando script Python en el Quant Sandbox" if exec_flag else "Escribiendo script Python en el editor del Quant Sandbox"
+                    exec_flag = str(args.get("execute", True)).lower() not in ("false", "0", "no")
+                    ep_name = args.get("entrypoint") or args.get("path") or live_sandbox_state.get("entrypoint_path") or "main.py"
+                    msg_txt = (
+                        f"Ejecutando `{ep_name}` en el Quant Sandbox"
+                        if exec_flag
+                        else f"Escribiendo `{ep_name}` en el editor del Quant Sandbox"
+                    )
                     yield {"type": "thought", "chunk": f"\n[⚡ {msg_txt}...]\n"}
                 elif fn_name == "get_user_setup_parameters":
                     yield {"type": "thought", "chunk": "\n[🎛️ Consultando tu perfil y parámetros activos de setup]\n"}
@@ -510,12 +537,57 @@ def nvidia_chat_stream(
                 if fn_name in ("web_search", "fetch_web_page"):
                     yield {"type": "agent_status", "agent": "web", "status": "running"}
 
-                result, meta = run_tool_call(
-                    fn_name, args,
-                    prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
-                    indicator_data=indicator_data,
-                    sandbox_state=live_sandbox_state,
+                is_live_sandbox_exec = (
+                    fn_name == "run_sandbox_code"
+                    and str(args.get("execute", True)).lower() not in ("false", "0", "no")
                 )
+                if is_live_sandbox_exec:
+                    open_ui_flag = str(args.get("open_ui", True)).lower() not in ("false", "0", "no")
+                    ep_name = args.get("entrypoint") or args.get("path") or live_sandbox_state.get("entrypoint_path") or "main.py"
+                    yield {
+                        "type": "sandbox_exec_start",
+                        "open_sandbox": open_ui_flag,
+                        "tab": args.get("tab") or "terminal",
+                        "entrypoint": ep_name,
+                    }
+                    exec_queue: queue.Queue = queue.Queue()
+
+                    def _exec_worker():
+                        try:
+                            r_out, m_out = run_tool_call(
+                                fn_name, args,
+                                prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
+                                indicator_data=indicator_data,
+                                sandbox_state=live_sandbox_state,
+                                on_output_chunk=lambda s_name, chunk: exec_queue.put(("chunk", s_name, chunk)),
+                            )
+                            exec_queue.put(("done", r_out, m_out))
+                        except Exception as exec_exc:
+                            exec_queue.put(("err", exec_exc, None))
+
+                    t_exec = threading.Thread(target=_exec_worker, daemon=True)
+                    t_exec.start()
+                    result, meta = {}, {}
+                    while True:
+                        try:
+                            kind, p1, p2 = exec_queue.get(timeout=0.5)
+                        except queue.Empty:
+                            continue
+                        if kind == "chunk":
+                            yield {"type": "sandbox_output_delta", "stream": p1, "chunk": p2}
+                        elif kind == "done":
+                            result, meta = p1, p2
+                            break
+                        elif kind == "err":
+                            raise p1
+                    t_exec.join(timeout=1.0)
+                else:
+                    result, meta = run_tool_call(
+                        fn_name, args,
+                        prompt=prompt, owner_id=owner_id, current_session_id=current_session_id,
+                        indicator_data=indicator_data,
+                        sandbox_state=live_sandbox_state,
+                    )
                 if isinstance(meta, dict) and meta.get("sandbox_action"):
                     merge_sandbox_state_from_action(live_sandbox_state, meta["sandbox_action"])
                 updated_setup_profile = meta.pop("profile", None) if isinstance(meta, dict) else None
@@ -595,7 +667,20 @@ def nvidia_chat_stream(
                         "symbol": result.get("symbol"),
                         "available": result.get("available"),
                     }
-                elif fn_name in ("control_sandbox_ui", "get_sandbox_state", "list_sandbox_templates", "list_sandbox_libraries", "prepare_backtest_dataset", "run_sandbox_code"):
+                elif fn_name in (
+                    "control_sandbox_ui",
+                    "get_sandbox_state",
+                    "sandbox_list_files",
+                    "sandbox_read_file",
+                    "sandbox_write_file",
+                    "sandbox_patch_file",
+                    "sandbox_delete_file",
+                    "sandbox_rename_file",
+                    "list_sandbox_templates",
+                    "list_sandbox_libraries",
+                    "prepare_backtest_dataset",
+                    "run_sandbox_code",
+                ):
                     if meta.get("sandbox_action"):
                         yield {
                             "type": "sandbox_action",
@@ -606,6 +691,8 @@ def nvidia_chat_stream(
                         "tool": fn_name,
                         "name": fn_name,
                         "success": result.get("success", True),
+                        "path": meta.get("path"),
+                        "entrypoint": meta.get("entrypoint"),
                         "execution_time_ms": meta.get("execution_time_ms"),
                         "metrics_count": meta.get("metrics_count"),
                         "installed_count": meta.get("installed_count"),

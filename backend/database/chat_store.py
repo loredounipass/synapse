@@ -124,6 +124,35 @@ def _migrate_setup_columns(connection):
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )""",
         "ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS agent_models JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS draft_text TEXT NOT NULL DEFAULT ''",
+        """CREATE TABLE IF NOT EXISTS sandbox_workspaces (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            owner_id UUID NOT NULL UNIQUE,
+            name TEXT NOT NULL DEFAULT 'Quant Workspace',
+            entrypoint_path TEXT NOT NULL DEFAULT 'main.py',
+            active_file_path TEXT NOT NULL DEFAULT 'main.py',
+            open_tabs JSONB NOT NULL DEFAULT '["main.py"]'::jsonb,
+            active_tab TEXT NOT NULL DEFAULT 'terminal' CHECK (active_tab IN ('terminal', 'editor', 'metrics')),
+            is_open BOOLEAN NOT NULL DEFAULT FALSE,
+            backtest_dataset_id TEXT,
+            last_output JSONB,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )""",
+        """CREATE TABLE IF NOT EXISTS sandbox_files (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            workspace_id UUID NOT NULL REFERENCES sandbox_workspaces(id) ON DELETE CASCADE,
+            owner_id UUID NOT NULL,
+            path TEXT NOT NULL,
+            content TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT 'python',
+            last_modified_by TEXT NOT NULL DEFAULT 'user',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (workspace_id, path)
+        )""",
+        "CREATE INDEX IF NOT EXISTS sandbox_files_workspace_path_idx ON sandbox_files (workspace_id, path)",
+        "CREATE INDEX IF NOT EXISTS sandbox_files_owner_idx ON sandbox_files (owner_id)",
     ]
     for stmt in statements:
         try:
@@ -177,7 +206,7 @@ def get_state(owner_id):
         preferences = cursor.fetchone()
         cursor.execute(
             """
-            SELECT id, title, symbol, market, interval, created_at, updated_at
+            SELECT id, title, symbol, market, interval, draft_text, created_at, updated_at
             FROM chat_sessions
             WHERE owner_id = %s
             ORDER BY updated_at DESC, created_at DESC
@@ -272,6 +301,19 @@ def update_session_title(owner_id, session_id, title):
             WHERE id = %s AND owner_id = %s
             """,
             (title, session_id, owner_id),
+        )
+        return cursor.rowcount > 0
+
+
+def update_session_draft(owner_id, session_id, draft_text):
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE chat_sessions
+            SET draft_text = %s
+            WHERE id = %s AND owner_id = %s
+            """,
+            (draft_text, session_id, owner_id),
         )
         return cursor.rowcount > 0
 

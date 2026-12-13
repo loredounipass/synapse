@@ -14,9 +14,11 @@ import SetupParametersDialog from "./chat/SetupParametersDialog"
 import { useCodeSandbox } from "../hooks/useCodeSandbox"
 import { useSetupParameters } from "../hooks/useSetupParameters"
 import { getStockDataProvider } from "@/services/api/tradingApi"
+import { patchSandboxWorkspace } from "@/services/api/sandboxApi"
 
-// Clave de localStorage para recordar si el terminal estaba abierto.
+// Clave de localStorage para recordar si el terminal y el sandbox estaban abiertos.
 const CHAT_OPEN_KEY = "trading_terminal_open"
+const SANDBOX_OPEN_KEY = "trading_sandbox_open"
 
 /**
  * Componente Principal AiChat (Woody Agent Terminal):
@@ -56,18 +58,37 @@ export default function AiChat({
         ? "kraken"
         : provider
 
+  const handleHydrateSandboxOpen = (dbOpen) => {
+    try {
+      const localPref = localStorage.getItem(SANDBOX_OPEN_KEY)
+      if (localPref === null && typeof dbOpen === "boolean") {
+        setIsSandboxOpen(dbOpen)
+      }
+    } catch {
+      if (typeof dbOpen === "boolean") setIsSandboxOpen(dbOpen)
+    }
+  }
+
   const sandbox = useCodeSandbox({
     symbol,
     interval,
     market,
     provider: resolvedSandboxProvider,
     enabled: isOpen || isSandboxOpen,
+    onHydrateOpenState: handleHydrateSandboxOpen,
   })
 
   const sandboxStateRef = useRef(null)
+  const filesContentMap = {}
+  Object.entries(sandbox.files || {}).forEach(([p, f]) => {
+    filesContentMap[p] = f?.content ?? ""
+  })
   sandboxStateRef.current = {
     is_open: isSandboxOpen,
     active_tab: sandbox.activeTab,
+    active_file_path: sandbox.activeFilePath,
+    entrypoint_path: sandbox.entrypointPath,
+    files: filesContentMap,
     code: sandbox.code,
     last_output: sandbox.output,
     backtest_dataset_id: sandbox.backtestDataset?.dataset_id || null,
@@ -82,6 +103,13 @@ export default function AiChat({
     const wasPanelClosed = !isSandboxOpenRef.current
     if (typeof action.open_sandbox === "boolean") {
       setIsSandboxOpen(action.open_sandbox)
+    } else if (
+      action.type === "sandbox_agent_start" ||
+      action.type === "sandbox_focus_file" ||
+      action.type === "sandbox_code_delta" ||
+      action.type === "sandbox_exec_start"
+    ) {
+      setIsSandboxOpen(true)
     }
     sandbox.applyAgentAction(action, { wasPanelClosed })
   }
@@ -89,6 +117,7 @@ export default function AiChat({
   useEffect(() => {
     try {
       if (localStorage.getItem(CHAT_OPEN_KEY) === "true") setIsOpen(true)
+      if (localStorage.getItem(SANDBOX_OPEN_KEY) === "true") setIsSandboxOpen(true)
     } catch {
       // localStorage no disponible
     }
@@ -103,10 +132,21 @@ export default function AiChat({
     if (!chatHydrated) return
     try {
       localStorage.setItem(CHAT_OPEN_KEY, String(isOpen))
+      localStorage.setItem(SANDBOX_OPEN_KEY, String(isSandboxOpen))
     } catch {
       // localStorage no disponible
     }
-  }, [isOpen, chatHydrated])
+  }, [isOpen, isSandboxOpen, chatHydrated])
+
+  const toggleSandboxOpen = (nextVal) => {
+    setIsSandboxOpen((prev) => {
+      const resolved = typeof nextVal === "boolean" ? nextVal : !prev
+      if (sandbox.workspaceLoaded) {
+        patchSandboxWorkspace({ is_open: resolved }).catch(() => {})
+      }
+      return resolved
+    })
+  }
 
   const chat = useChatSession({
     symbol,
@@ -173,7 +213,7 @@ export default function AiChat({
           onMinimize={() => setIsOpen(false)}
           onClose={() => setIsOpen(false)}
           isSandboxOpen={isSandboxOpen}
-          onToggleSandbox={() => setIsSandboxOpen((prev) => !prev)}
+          onToggleSandbox={() => toggleSandboxOpen()}
           onOpenSetupParams={() => setIsSetupParamsOpen(true)}
           setupParamsActiveCount={setupParams.activeCount}
           setupParamsTotalCount={setupParams.totalCount}
@@ -183,7 +223,7 @@ export default function AiChat({
         {/* Layout Dividido (Chat + Code Sandbox estilo v0 / Qoder) */}
         <ChatSplitLayout
           isSandboxOpen={isSandboxOpen}
-          onToggleSandbox={() => setIsSandboxOpen(false)}
+          onToggleSandbox={() => toggleSandboxOpen(false)}
           sandbox={sandbox}
           symbol={symbol}
           interval={interval}
@@ -236,6 +276,8 @@ export default function AiChat({
           {/* 5. Barra de Entrada de Comandos */}
           <ChatCommandBar
             inputRef={chat.inputRef}
+            sessionId={chat.activeSessionId}
+            serverDraft={chat.activeSessionDraft}
             onSend={chat.sendMessage}
             onStop={chat.stopGeneration}
             loading={chat.loading}

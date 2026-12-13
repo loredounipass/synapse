@@ -427,25 +427,54 @@ def _build_user_setup_parameters_block(setup_policy) -> tuple[str, dict]:
     return "\n".join(lines) + "\n\n", resolved
 
 
+def _format_installed_libraries_inline() -> str:
+    try:
+        from services.sandbox.libraries import inspect_sandbox_libraries
+        catalog = inspect_sandbox_libraries()
+        installed = [
+            f"{lib['import_name']} ({lib['version']})"
+            for lib in catalog.get("libraries", [])
+            if lib.get("installed")
+        ]
+        return ", ".join(installed) if installed else "numpy, pandas, math, statistics"
+    except Exception:
+        return "numpy, pandas, scipy, sympy, statsmodels, sklearn, ta, math, statistics"
+
+
 def _build_sandbox_runtime_context_block(sandbox_state) -> str:
-    """Expone en el prompt el log activo de la terminal del Quant Sandbox (especialmente errores)."""
+    """Expone en el prompt los archivos del workspace y el log activo de la terminal del Quant Sandbox."""
     if not isinstance(sandbox_state, dict) or not sandbox_state:
         return ""
     last_out = sandbox_state.get("last_output")
     code = sandbox_state.get("code") or ""
     is_open = bool(sandbox_state.get("is_open"))
     bt_id = sandbox_state.get("backtest_dataset_id")
+    active_file = sandbox_state.get("active_file_path") or "main.py"
+    entrypoint = sandbox_state.get("entrypoint_path") or "main.py"
+    raw_files = sandbox_state.get("files")
+    file_names = []
+    if isinstance(raw_files, dict):
+        file_names = sorted(raw_files.keys())
+    elif isinstance(raw_files, list):
+        file_names = sorted(f.get("path") for f in raw_files if isinstance(f, dict) and f.get("path"))
+
+    files_line = (
+        f"Workspace Files ({len(file_names)}): {', '.join(file_names[:20])} | Entrypoint: `{entrypoint}` | Active Editor File: `{active_file}`\n"
+        if file_names
+        else f"Active Editor File: `{active_file}` | Entrypoint: `{entrypoint}`\n"
+    )
     bt_note = (
         f"Active Historical Backtest Dataset: `{bt_id}` (pass `backtest_dataset_id='{bt_id}'` in `run_sandbox_code` to keep using full history).\n"
         if bt_id
         else ""
     )
     if not isinstance(last_out, dict):
-        if (is_open and code.strip()) or bt_id:
+        if (is_open and code.strip()) or bt_id or file_names:
             return (
                 "=== ACTIVE QUANT SANDBOX STATE ===\n"
-                f"Sandbox Panel Open | Active Tab: {sandbox_state.get('active_tab', 'editor')} | "
-                f"Editor Lines: {len(code.splitlines())} (call `get_sandbox_state` to inspect full script).\n"
+                f"Sandbox Panel Open: {is_open} | Active Tab: {sandbox_state.get('active_tab', 'editor')} | "
+                f"Active File Lines: {len(code.splitlines())}\n"
+                f"{files_line}"
                 f"{bt_note}\n"
             )
         return ""
@@ -459,9 +488,11 @@ def _build_sandbox_runtime_context_block(sandbox_state) -> str:
         lines = [
             "=== ACTIVE QUANT SANDBOX TERMINAL LOG (ERROR DETECTED) ===",
             f"Active Tab: {sandbox_state.get('active_tab', 'terminal')} | "
-            f"Exit Status: {'TIMEOUT' if last_out.get('timeout') else 'FAILED'} | "
-            f"Editor Lines: {len(code.splitlines())}",
+            f"Exit Status: {'TIMEOUT' if last_out.get('timeout') else 'FAILED'}",
+            files_line.strip(),
         ]
+        if bt_note:
+            lines.append(bt_note.strip())
         if stdout:
             lines.append(f"TERMINAL STDOUT (tail):\n{stdout[-1500:]}")
         if stderr:
@@ -470,39 +501,48 @@ def _build_sandbox_runtime_context_block(sandbox_state) -> str:
             lines.append(f"TERMINAL ERROR:\n{err}")
         lines.append(
             "SELF-HEALING REQUIRED: You already have the terminal error log above. "
-            "Call `get_sandbox_state` if you need the full Python script, diagnose and fix the root cause, "
-            "and re-run the fixed script via `run_sandbox_code` until `success: true` BEFORE writing your final response.\n"
+            "Call `sandbox_read_file` only if you need exact file contents, apply targeted fixes via `sandbox_patch_file` "
+            "(or `sandbox_write_file`), and re-run via `run_sandbox_code` until `success: true` BEFORE writing your final response.\n"
         )
         return "\n".join(lines) + "\n"
 
     if is_open and stdout:
         return (
             "=== ACTIVE QUANT SANDBOX TERMINAL LOG (LAST RUN OK) ===\n"
+            f"{files_line}{bt_note}"
             f"Exit Status: EXIT 0 ({last_out.get('execution_time_ms', 0)}ms) | "
             f"STDOUT (tail):\n{stdout[-1000:]}\n\n"
         )
     return ""
 
 
-_QUANT_SANDBOX_MCP_INSTRUCTIONS = (
-    "=== QUANT SANDBOX & CODE EXECUTION CAPABILITY (MCP) ===\n"
-    "You have direct AGI-level control over the split-screen Quant Sandbox via MCP tools: `control_sandbox_ui`, `get_sandbox_state`, `list_sandbox_libraries`, `list_sandbox_templates`, `prepare_backtest_dataset`, and `run_sandbox_code`.\n"
-    "- MANDATORY LIBRARY MENU CHECK BEFORE BACKTESTING / MODELING: Whenever the user asks for a quantitative backtest, statistical hypothesis test, calculus/physics/econophysics model, or predictive simulation, YOU MUST call `list_sandbox_libraries` first so the Sandbox Library Menu opens visibly for the user and you verify which scientific libraries (`numpy`, `pandas`, `scipy`, `sympy`, `statsmodels`, `scikit-learn`, `ta`) have `installed: true` and their exact versions. Use ONLY installed libraries (never import a package marked `installed: false`; fall back cleanly to `numpy`, `scipy`, `math`, or `statistics`).\n"
-    "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), YOU MUST call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE calling `run_sandbox_code`. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Then pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Check `is_partial_coverage` & `order_flow_source` (`exchange_taker_buy` on Binance vs `candle_proxy` on Coinbase/Kraken) and disclose coverage honestly (e.g. Kraken Spot `/OHLC` caps natively at 721 candles in short timeframes, whereas Kraken Futures `-PERP`, Binance, and Coinbase cover full 365 days).\n"
-    "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, YOU MUST use these MCP tools instead of pasting long scripts into chat.\n"
-    "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed with `run_sandbox_code` automatically receives a pandas DataFrame `df` pre-loaded with REAL candle & indicator series (columns when available: `close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Use those existing columns directly instead of inventing synthetic timestamps or recomputing indicators unnecessarily. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
-    "- SAVED SETUP PROFILE IN SANDBOX: `SETUP_PARAMETERS` contains the authenticated user's persisted `preset_name`, `global_rules`, `indicators_config`, and `active_indicator_ids`. Use it as the baseline for every setup backtest and work on a copy for candidate trials; mutating this dict does not persist changes.\n"
-    "- SETUP PARAMETER OPTIMIZATION: When the user asks to improve winrate or optimize the setup, first call `get_user_setup_parameters`, then benchmark that exact baseline. Search only a small bounded set of editable thresholds/weights on the training 80%. Evaluate the selected candidate once on OOS. Persist only the final accepted candidate with `update_user_setup_parameters`; never save each trial. If OOS validation fails or the sample is too small, keep the original profile and report that no improvement was proven.\n"
-    "- OPTIMIZATION OBJECTIVE: Do not maximize winrate alone. Rank training candidates by winrate subject to positive expectancy, acceptable profit factor, bounded drawdown, and a meaningful trade count. Report baseline/candidate train and OOS winrate, expectancy, profit factor, max drawdown, and trades. Unless the user specifies otherwise, accept a candidate only if OOS winrate is at least baseline minus 5 percentage points and OOS expectancy remains positive.\n"
-    "- CLEAN TERMINAL TABLE FORMATTING: Format console outputs cleanly (e.g. `=== SECTION ===`, key/value rows, fixed-width ASCII tables, and `print('[RESULT] Metric Name: value')` KPI lines) so the Linux TTY terminal renders structured diagnostics cleanly.\n"
-    "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (it does NOT have `.values`). Prefer vectorized pandas/numpy operations directly on `df['col']`. On boolean Series, NEVER write `.shift(1).fillna(False)` (which triggers pandas FutureWarning on `stderr`); write `.shift(1, fill_value=False)` instead.\n"
-    "- METRICS PARSING: Always print summary KPIs in Python using `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
-    "- BACKTEST RUNTIME BUDGET (HARD 20s): The 20-second cap includes Python startup and imports. Precompute indicators once, vectorize signals with NumPy/pandas, avoid per-row `iterrows`/`rolling.apply` and nested full-history sweeps, and bound parameter combinations. For expensive optimization use a small coarse-to-fine search on the training partition only; never claim a run succeeded when the tool reports `timeout: true`.\n"
-    "- OUT-OF-SAMPLE VALIDATION: Reserve the most recent 20% of candles as untouched OOS data. Tune/select parameters only on the earlier 80%, then evaluate the selected parameters once on OOS. Report train and OOS metrics separately and never reuse OOS results to choose parameters. A smaller bounded search is preferred to dropping OOS validation, metrics, or the chart.\n"
-    "- BACKTEST CHARTS (MANDATORY FOR STRATEGY BACKTESTS): Build `chart_payload` from the actual selected simulation (never invent values): `timestamps` (Unix seconds), `equity`, optional `benchmark` and `drawdown` (percent), `initial_capital`, and `trades` with `entry_index`, `exit_index`, `entry_price`, `exit_price`, `return_pct`, and `direction`. When OHLCV is available, add `candles` with timestamp/open/high/low/close/volume so the UI draws entries and exits. ALWAYS convert NumPy/pandas scalars (`int64`, `float64`) cleanly and wrap with `compact_chart_payload(chart_payload)` BEFORE serialization so long 90–365 day series are capped at 1200 points and 400 trades while preserving endpoints and trade timestamps. Print exactly one final line with `print('[CHART] ' + json.dumps(compact_chart_payload(chart_payload), allow_nan=False))` and keep KPI `[RESULT]` lines separate.\n"
-    "- FULL TERMINAL ACCESS & ITERATIVE SELF-DEBUGGING: Both `run_sandbox_code` (`stdout`, `stderr`, `terminal_log`, `error`) and `get_sandbox_state` (`code`, `last_output`, `terminal_log`) give you direct access to the exact Python terminal output and tracebacks. Whenever `run_sandbox_code` returns `success: false` OR the user reports an error in their backtest/terminal, YOU MUST read the `stderr`/`terminal_log`, fix the bug in the Python code, and re-run `run_sandbox_code` until `success: true` BEFORE writing your final answer.\n"
-    "- INSPECTING USER CODE & LOGS: Call `get_sandbox_state` whenever the user asks about what is currently in their sandbox editor or terminal output/errors.\n\n"
-)
+def _build_quant_sandbox_instructions() -> str:
+    installed_summary = _format_installed_libraries_inline()
+    return (
+        "=== QUANT SANDBOX IDE & CODE EXECUTION CAPABILITY (MCP) ===\n"
+        "You have direct IDE-level control over the split-screen Quant Sandbox via MCP tools: "
+        "`control_sandbox_ui`, `get_sandbox_state`, `sandbox_list_files`, `sandbox_read_file`, `sandbox_write_file`, "
+        "`sandbox_patch_file`, `sandbox_delete_file`, `sandbox_rename_file`, `list_sandbox_libraries`, `list_sandbox_templates`, "
+        "`prepare_backtest_dataset`, and `run_sandbox_code`.\n"
+        f"- PRE-VERIFIED SCIENTIFIC LIBRARIES: Installed right now -> {installed_summary}. Do NOT waste a round-trip calling `list_sandbox_libraries` before coding unless the user explicitly asks to open/view the libraries menu.\n"
+        "- MODULAR IDE WORKSPACE & PARALLEL FILE CREATION: For non-trivial backtests or quantitative systems, organize code into clean modular files (e.g. `indicators/signals.py`, `strategies/strategy.py`, `backtest/engine.py`, `main.py`). Call `sandbox_write_file` (you may emit multiple `sandbox_write_file` calls in parallel in the same turn) to create/update modules; every file is persisted in PostgreSQL and streamed live to the user's IDE editor. Then call `run_sandbox_code(entrypoint='main.py', ...)` to execute the modular project. For small edits to existing files, prefer `sandbox_patch_file` over rewriting the entire file.\n"
+        "- SHARED CONTEXT ACROSS MODULES (`synapse_ctx`): The entrypoint receives `df`, `MARKET_CONTEXT`, `SETUP_PARAMETERS`, and `compact_chart_payload` as globals, AND any imported module can do `from synapse_ctx import df, MARKET_CONTEXT, SETUP_PARAMETERS, compact_chart_payload`.\n"
+        "- UNLIMITED EXECUTION RUNTIME: There is NO artificial execution timeout limit (`timeout=None` by default) and `stdout`/`stderr` stream live to the user's terminal. Still write clean vectorized NumPy/pandas code and clear progress prints.\n"
+        "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE running the backtest. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Disclose `is_partial_coverage` & `order_flow_source` honestly.\n"
+        "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, use the MCP IDE tools instead of pasting long scripts into chat.\n"
+        "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed receives `df` pre-loaded with REAL candle & indicator series (`close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
+        "- SAVED SETUP PROFILE IN SANDBOX: `SETUP_PARAMETERS` contains the authenticated user's persisted `preset_name`, `global_rules`, `indicators_config`, and `active_indicator_ids`. Note: if `USER-CONFIGURED TRADING SETUP PROFILE` is already present in this prompt, you do NOT need an extra round-trip to `get_user_setup_parameters` unless updating or checking fresh toggles.\n"
+        "- SETUP PARAMETER OPTIMIZATION: When the user asks to improve winrate or optimize the setup, benchmark that exact baseline from `SETUP_PARAMETERS`. Search only a small bounded set of editable thresholds/weights on the training 80%. Evaluate the selected candidate once on OOS. Persist only the final accepted candidate with `update_user_setup_parameters`; never save each trial. If OOS validation fails or the sample is too small, keep the original profile and report that no improvement was proven.\n"
+        "- OPTIMIZATION OBJECTIVE: Do not maximize winrate alone. Rank training candidates by winrate subject to positive expectancy, acceptable profit factor, bounded drawdown, and a meaningful trade count. Report baseline/candidate train and OOS winrate, expectancy, profit factor, max drawdown, and trades. Unless the user specifies otherwise, accept a candidate only if OOS winrate is at least baseline minus 5 percentage points and OOS expectancy remains positive.\n"
+        "- CLEAN TERMINAL TABLE FORMATTING & METRICS PARSING: Format console outputs cleanly and print summary KPIs with `print('[RESULT] Metric Name: value')` so the UI Metrics panel auto-extracts them.\n"
+        "- SAFE NUMPY/PANDAS USAGE: Remember `rolling().apply(..., raw=True)` passes a raw `numpy.ndarray` (no `.values`). Prefer vectorized pandas/numpy operations. On boolean Series write `.shift(1, fill_value=False)` instead of `.shift(1).fillna(False)`.\n"
+        "- OUT-OF-SAMPLE VALIDATION: Reserve the most recent 20% of candles as untouched OOS data. Report train and OOS metrics separately.\n"
+        "- BACKTEST CHARTS (MANDATORY FOR STRATEGY BACKTESTS): Build `chart_payload` from the actual selected simulation: `timestamps` (Unix seconds), `equity`, optional `benchmark` and `drawdown` (percent), `initial_capital`, `trades` (`entry_index`, `exit_index`, `entry_price`, `exit_price`, `return_pct`, `direction`), and `candles` (`timestamp`, `open`, `high`, `low`, `close`, `volume`). Wrap with `compact_chart_payload(chart_payload)` and print one final line: `print('[CHART] ' + json.dumps(compact_chart_payload(chart_payload), allow_nan=False))`.\n"
+        "- FULL TERMINAL ACCESS & ITERATIVE SELF-DEBUGGING: Whenever `run_sandbox_code` returns `success: false` OR the user reports an error, inspect `stderr`/`terminal_log`, fix the bug via `sandbox_patch_file` / `sandbox_write_file` / `run_sandbox_code`, and re-run until `success: true` BEFORE writing your final answer.\n\n"
+    )
+
+
+_QUANT_SANDBOX_MCP_INSTRUCTIONS = _build_quant_sandbox_instructions()
 
 
 def get_trading_system_prompt(
@@ -630,7 +670,7 @@ def get_trading_system_prompt(
         "Do not rename on a greeting or invent a topic. For later turns, use the stored context and rename again only if the conversation meaningfully changes topic.\n\n"
         "=== TRADING SETUPS & ALERTS CAPABILITY (MCP) ===\n"
         "You are equipped with tools to manage official trading setups and user setup parameters: `get_user_setup_parameters`, `update_user_setup_parameters`, `create_trading_setup`, `list_trading_setups`, `update_trading_setup`, and `delete_trading_setup`. "
-        "MANDATORY PARAMETER CHECK & CONTROL: Before performing a market analysis or calling `create_trading_setup`, YOU MUST call `get_user_setup_parameters` to verify the user's saved global rules and which of the 19 indicators are enabled vs disabled! "
+        "MANDATORY PARAMETER CHECK & CONTROL: Before performing a market analysis or calling `create_trading_setup`, verify the user's saved global rules and enabled vs disabled indicators (already injected below under `USER-CONFIGURED TRADING SETUP PROFILE` when available; call `get_user_setup_parameters` only if absent or after updates). "
         "Whenever the user asks you to activate, deactivate, modify thresholds/weights, change global setup rules (min R:R, min confluence, max risk %, strict validation), or reset their setup parameters (e.g. 'desactiva CCI y MFI', 'activa Squeeze Momentum', 'cambia R:R a 2.5', 'pon RSI sobreventa en 25'), YOU MUST CALL `update_user_setup_parameters` directly to persist the changes and sync the UI in real time! "
         "For backtest winrate optimization, read the saved profile first, use the injected `SETUP_PARAMETERS` as the baseline, tune a bounded candidate set on training data only, validate the selected candidate once on OOS, and persist only the accepted final profile. Never tune on OOS or save every trial. "
         "Valid indicator IDs for `update_user_setup_parameters`: `rsi`, `stoch`, `stoch_rsi`, `macd`, `cci`, `mfi`, `adx`, `dmi`, `squeeze_momentum`, `bollinger`, `moving_averages`, `volume_candle`, `liquidity_book`, `order_flow`, `order_blocks`, `fair_value_gaps`, `liquidity_swings`, `vpvr`, `pivot_points`. "

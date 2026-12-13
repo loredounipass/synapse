@@ -634,7 +634,7 @@ def test_mcp_sends_full_charts_to_ui_but_only_summary_to_model(mock_execute):
 
 
 @patch("services.chat.tools_sandbox.execute_python_code")
-def test_mcp_timeout_requests_bounded_search_without_dropping_oos(mock_execute):
+def test_mcp_explicit_timeout_reports_clear_self_debug_instruction(mock_execute):
     from services.chat.tools_sandbox import handle_run_sandbox_code
 
     mock_execute.return_value = {
@@ -650,9 +650,7 @@ def test_mcp_timeout_requests_bounded_search_without_dropping_oos(mock_execute):
     result, meta = handle_run_sandbox_code({"code": "for params in grid: pass", "timeout": 20})
 
     assert meta["success"] is False
-    assert "No repitas el mismo barrido" in result["self_debug_instruction"]
-    assert "train/OOS" in result["self_debug_instruction"]
-    assert "compact_chart_payload" in result["self_debug_instruction"]
+    assert "timeout explícito" in result["self_debug_instruction"].lower()
 
 
 def test_templates_include_scientific_models():
@@ -667,17 +665,25 @@ def test_templates_include_scientific_models():
     } <= ids
 
 
-def test_list_sandbox_libraries_mcp_and_timeout_caps():
+def test_list_sandbox_libraries_mcp_and_unlimited_timeout():
     from services.chat.tools import run_tool_call
     from services.chat.config import CHAT_TOOLS
     from services.chat.tools_sandbox import _parse_timeout
 
     tool_names = {t["function"]["name"] for t in CHAT_TOOLS}
     assert "list_sandbox_libraries" in tool_names
+    assert {
+        "sandbox_list_files",
+        "sandbox_read_file",
+        "sandbox_write_file",
+        "sandbox_patch_file",
+        "sandbox_delete_file",
+        "sandbox_rename_file",
+    } <= tool_names
 
-    assert _parse_timeout(None) == 10.0
-    assert _parse_timeout(999) == 20.0
-    assert _parse_timeout(0.1) == 1.0
+    assert _parse_timeout(None) is None
+    assert _parse_timeout(999) == 999.0
+    assert _parse_timeout(0.1) == 0.1
 
     res, meta = run_tool_call(
         "list_sandbox_libraries",
@@ -891,15 +897,16 @@ def test_parse_metrics_advanced_edge_cases():
     assert m["sharpe_ratio"] == -0.45
 
 
-def test_execute_python_code_stdout_truncation_when_exceeding_limit():
-    code = """
-print("A" * 20000)
+def test_execute_python_code_stdout_preserves_long_logs_and_truncates_over_max():
+    from services.sandbox.executor import MAX_OUTPUT_CHARS
+    code = f"""
+print("A" * ({MAX_OUTPUT_CHARS} + 2000))
 print("[RESULT] Truncated Edge: 3.5")
 """
-    res = execute_python_code(code=code, timeout=5.0)
+    res = execute_python_code(code=code, timeout=10.0)
     assert res["success"] is True
     assert "[Salida truncada]" in res["stdout"]
-    assert len(res["stdout"]) <= 16100
+    assert len(res["stdout"]) <= MAX_OUTPUT_CHARS + 100
 
 
 def test_execute_python_code_empty_and_whitespace_validation():
@@ -1233,6 +1240,255 @@ print("[CHART] " + json.dumps(chart_payload, allow_nan=False))
     assert res["stderr"].strip() == ""
     assert res["charts"] is not None
     assert res["charts"]["trades"][0]["entry_timestamp"] == 1700000000 + int(res["charts"]["trades"][0]["entry_index"]) * 900
+
+
+def test_modular_workspace_execution_with_imports_shared_context_and_generated_files():
+    files = {
+        "indicators/signal.py": (
+            "from synapse_ctx import df, MARKET_CONTEXT\n"
+            "def compute_mean():\n"
+            "    return df['close'].mean(), MARKET_CONTEXT.get('symbol')\n"
+        ),
+        "main.py": (
+            "from indicators.signal import compute_mean\n"
+            "avg, sym = compute_mean()\n"
+            "with open('summary.txt', 'w', encoding='utf-8') as f:\n"
+            "    f.write(f'{sym}:{avg:.2f}')\n"
+            "print(f'[RESULT] Mean Close: {avg:.2f}')\n"
+        ),
+    }
+    context = {
+        "symbol": "SOLUSDT",
+        "history": {"closes": [100.0, 110.0, 120.0]},
+    }
+    res = execute_python_code(
+        files=files,
+        entrypoint="main.py",
+        context_data=context,
+        timeout=None,
+    )
+    assert res["success"] is True, res["stderr"]
+    assert res["metrics"]["mean_close"] == 110.0
+    assert res["entrypoint"] == "main.py"
+    assert res["generated_files"]["summary.txt"] == "SOLUSDT:110.00"
+
+
+def test_streaming_output_chunks_and_manual_stop_sandbox_run():
+    import threading
+    import time
+    from services.sandbox.executor import stop_sandbox_run
+
+    chunks = []
+    run_id = "test_manual_stop_run_1"
+    code = (
+        "import time\n"
+        "print('linea_1', flush=True)\n"
+        "time.sleep(5)\n"
+        "print('linea_final')\n"
+    )
+
+    def _stop_soon():
+        time.sleep(0.45)
+        stop_sandbox_run(run_id)
+
+    t = threading.Thread(target=_stop_soon, daemon=True)
+    t.start()
+    res = execute_python_code(
+        code=code,
+        run_id=run_id,
+        timeout=None,
+        on_output_chunk=lambda stream, line: chunks.append((stream, line)),
+    )
+    t.join(timeout=1.0)
+
+    assert res["success"] is False
+    assert res["cancelled"] is True
+    assert res["error"] == "CancelledByUser"
+    assert any("linea_1" in line for _, line in chunks)
+
+
+def test_mcp_modular_ide_tools_lifecycle_and_run_entrypoint():
+    from services.chat.tools import run_tool_call
+    from services.chat.tools_sandbox import merge_sandbox_state_from_action
+
+    state = {"is_open": True, "active_tab": "editor", "files": {"main.py": "print('old')"}}
+
+    # 1. Write modular helper
+    res_w, meta_w = run_tool_call(
+        "sandbox_write_file",
+        {"path": "strategies/alpha.py", "content": "def get_edge():\n    return 2.75\n"},
+        prompt="crea modulo alpha",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state=state,
+    )
+    assert res_w["success"] is True
+    merge_sandbox_state_from_action(state, meta_w["sandbox_action"])
+    assert "strategies/alpha.py" in state["files"]
+
+    # 2. Patch modular helper
+    res_p, meta_p = run_tool_call(
+        "sandbox_patch_file",
+        {"path": "strategies/alpha.py", "edits": [{"old_text": "return 2.75", "new_text": "return 3.25"}]},
+        prompt="ajusta edge",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state=state,
+    )
+    assert res_p["success"] is True
+    merge_sandbox_state_from_action(state, meta_p["sandbox_action"])
+    assert "3.25" in state["files"]["strategies/alpha.py"]
+
+    # 3. Read & list files
+    res_l, _ = run_tool_call(
+        "sandbox_list_files", {}, prompt="lista", owner_id="u1", current_session_id="s1", sandbox_state=state
+    )
+    assert res_l["count"] == 2
+    res_r, _ = run_tool_call(
+        "sandbox_read_file", {"path": "strategies/alpha.py"}, prompt="lee", owner_id="u1", current_session_id="s1", sandbox_state=state
+    )
+    assert "3.25" in res_r["content"]
+
+    # 4. Write main.py importing strategies/alpha.py and run without inline code
+    _, meta_m = run_tool_call(
+        "sandbox_write_file",
+        {"path": "main.py", "content": "from strategies.alpha import get_edge\nprint(f'[RESULT] Edge: {get_edge()}')\n", "set_entrypoint": True},
+        prompt="escribe main",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state=state,
+    )
+    merge_sandbox_state_from_action(state, meta_m["sandbox_action"])
+
+    res_run, meta_run = run_tool_call(
+        "run_sandbox_code",
+        {"entrypoint": "main.py"},
+        prompt="corre main",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state=state,
+    )
+    assert res_run["success"] is True, res_run.get("stderr")
+    assert res_run["metrics"]["edge"] == 3.25
+    assert meta_run["entrypoint"] == "main.py"
+
+    # 5. Rename & delete
+    res_ren, meta_ren = run_tool_call(
+        "sandbox_rename_file",
+        {"old_path": "strategies/alpha.py", "new_path": "strategies/beta.py"},
+        prompt="renombra",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state=state,
+    )
+    assert res_ren["success"] is True
+    merge_sandbox_state_from_action(state, meta_ren["sandbox_action"])
+    assert "strategies/beta.py" in state["files"]
+
+    res_del, meta_del = run_tool_call(
+        "sandbox_delete_file",
+        {"path": "strategies/beta.py"},
+        prompt="borra",
+        owner_id="u1",
+        current_session_id="s1",
+        sandbox_state=state,
+    )
+    assert res_del["success"] is True
+    merge_sandbox_state_from_action(state, meta_del["sandbox_action"])
+    assert "strategies/beta.py" not in state["files"]
+
+
+def test_stream_emits_live_code_deltas_and_output_deltas():
+    import time
+    from services.chat.stream import nvidia_chat_stream
+
+    r1_chunks = [
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_live","function":{"name":"run_sandbox_code","arguments":"{\\"entrypoint\\": \\"main.py\\", \\"code\\": \\"print(\\\\\\"live_line\\\\\\")\\n"}}]},"finish_reason":null}]}\n',
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"print(\\\\\\"[RESULT] LiveScore: 88.5\\\\\\")\\"}"}}]},"finish_reason":"tool_calls"}]}\n',
+    ]
+    r2_chunks = [
+        b'data: {"choices":[{"delta":{"content":"Ejecutado en vivo."},"finish_reason":"stop"}]}\n',
+    ]
+
+    class _FakeResp:
+        def __init__(self, lines):
+            self._lines = list(lines)
+        def __iter__(self):
+            for l in self._lines:
+                time.sleep(0.05)
+                yield l
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    with patch("services.chat.context.get_api_key", return_value="test-key"), \
+         patch("services.chat.stream.urlopen", side_effect=[_FakeResp(r1_chunks), _FakeResp(r2_chunks)]):
+        events = list(nvidia_chat_stream(
+            prompt="escribe y corre en sandbox",
+            intent="casual",
+            owner_id="u1",
+            current_session_id="s1",
+        ))
+
+    types = [e.get("type") for e in events]
+    assert "sandbox_code_delta" in types
+    assert "sandbox_exec_start" in types
+    assert "sandbox_output_delta" in types
+    assert any(e.get("type") == "sandbox_agent_start" and e.get("action") == "agent_start" for e in events)
+    assert any(e.get("type") == "sandbox_output_delta" and "live_line" in e.get("chunk", "") for e in events)
+
+
+def test_sandbox_store_path_validation():
+    from database.sandbox_store import normalize_sandbox_path
+
+    assert normalize_sandbox_path("strategies\\ema_v2.py") == "strategies/ema_v2.py"
+    assert normalize_sandbox_path("/main.py/") == "main.py"
+    for bad in ("", "../secret.py", "a/../b.py", "synapse_ctx.py", "__pycache__/x.pyc"):
+        with pytest.raises(ValueError):
+            normalize_sandbox_path(bad)
+
+
+class TestSandboxIdeRoutes(TestSandboxRoutes):
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
+    @patch("database.sandbox_store.get_workspace")
+    def test_sandbox_workspace_get(self, mock_ws, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        mock_ws.return_value = {
+            "workspace": {"id": "w1", "entrypoint_path": "main.py", "active_file_path": "main.py", "open_tabs": ["main.py"], "active_tab": "editor", "is_open": True},
+            "files": [{"path": "main.py", "content": "print(1)", "language": "python", "last_modified_by": "user"}],
+        }
+        res = self.client.get("/api/sandbox/workspace", headers=self.auth_headers)
+        assert res.status_code == 200
+        assert res.get_json()["files"][0]["path"] == "main.py"
+
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
+    @patch("database.sandbox_store.upsert_file")
+    def test_sandbox_files_put(self, mock_upsert, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        mock_upsert.return_value = {"path": "mod.py", "content": "x = 1", "language": "python", "last_modified_by": "user"}
+        res = self.client.put("/api/sandbox/files", json={"path": "mod.py", "content": "x = 1"}, headers=self.auth_headers)
+        assert res.status_code == 200
+        assert res.get_json()["file"]["path"] == "mod.py"
+
+    @patch("auth.strategies.jwt_strategy.is_blacklisted", return_value=False)
+    @patch("database.user_store.find_by_id")
+    def test_sandbox_run_stream_endpoint(self, mock_find, mock_bl):
+        mock_find.return_value = self.user
+        res = self.client.post(
+            "/api/sandbox/run/stream",
+            json={"code": "print('hola_stream')\nprint('[RESULT] Ok: 1')"},
+            headers=self.auth_headers,
+        )
+        assert res.status_code == 200
+        body = res.get_data(as_text=True)
+        assert '"type": "start"' in body
+        assert '"type": "output"' in body
+        assert "hola_stream" in body
+        assert '"type": "result"' in body
+
 
 
 

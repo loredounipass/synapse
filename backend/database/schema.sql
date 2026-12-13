@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     symbol TEXT NOT NULL DEFAULT 'BTCUSDT',
     market TEXT NOT NULL DEFAULT 'crypto',
     interval TEXT NOT NULL DEFAULT '15m',
+    draft_text TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -166,4 +167,38 @@ CREATE TABLE IF NOT EXISTS user_setup_parameters (
 
 CREATE INDEX IF NOT EXISTS user_setup_parameters_updated_idx
     ON user_setup_parameters (updated_at DESC);
+
+-- ─── Quant Sandbox IDE Workspaces & Files ─────────────────────────────
+CREATE TABLE IF NOT EXISTS sandbox_workspaces (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id UUID NOT NULL UNIQUE,
+    name TEXT NOT NULL DEFAULT 'Quant Workspace',
+    entrypoint_path TEXT NOT NULL DEFAULT 'main.py',
+    active_file_path TEXT NOT NULL DEFAULT 'main.py',
+    open_tabs JSONB NOT NULL DEFAULT '["main.py"]'::jsonb,
+    active_tab TEXT NOT NULL DEFAULT 'terminal' CHECK (active_tab IN ('terminal', 'editor', 'metrics')),
+    is_open BOOLEAN NOT NULL DEFAULT FALSE,
+    backtest_dataset_id TEXT,
+    last_output JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sandbox_files (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id UUID NOT NULL REFERENCES sandbox_workspaces(id) ON DELETE CASCADE,
+    owner_id UUID NOT NULL,
+    path TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT 'python',
+    last_modified_by TEXT NOT NULL DEFAULT 'user',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (workspace_id, path)
+);
+
+CREATE INDEX IF NOT EXISTS sandbox_files_workspace_path_idx
+    ON sandbox_files (workspace_id, path);
+CREATE INDEX IF NOT EXISTS sandbox_files_owner_idx
+    ON sandbox_files (owner_id);
 

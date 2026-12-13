@@ -188,6 +188,23 @@ def update_chat_welcome(session_id):
     return jsonify({"saved": True})
 
 
+@chat_sessions_bp.patch("/api/chat/sessions/<session_id>/draft")
+def update_chat_draft(session_id):
+    owner_id = _owner_id()
+    if isinstance(owner_id, tuple):
+        return owner_id[1]
+    session_uuid, error_response = _session_id(session_id)
+    if error_response:
+        return error_response
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("draft_text"), str):
+        return jsonify({"error": "draft_text string is required."}), 400
+    draft_text = data["draft_text"][:20000]
+    if not chat_store.update_session_draft(owner_id, session_uuid, draft_text):
+        return jsonify({"error": "Chat session not found."}), 404
+    return jsonify({"saved": True})
+
+
 @chat_sessions_bp.delete("/api/chat/sessions/<session_id>")
 def delete_chat_session(session_id):
     owner_id = _owner_id()

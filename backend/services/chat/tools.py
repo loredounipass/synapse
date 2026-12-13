@@ -28,6 +28,12 @@ from services.chat.tools_sandbox import (
     handle_list_sandbox_templates,
     handle_prepare_backtest_dataset,
     handle_run_sandbox_code,
+    handle_sandbox_delete_file,
+    handle_sandbox_list_files,
+    handle_sandbox_patch_file,
+    handle_sandbox_read_file,
+    handle_sandbox_rename_file,
+    handle_sandbox_write_file,
 )
 from common.cache import get_stock_provider
 from database import chat_store
@@ -97,7 +103,7 @@ def _resolve_feed_snapshot(data):
 
 
 def run_tool_call(
-    fn_name, args, *, prompt, owner_id, current_session_id, indicator_data=None, sandbox_state=None
+    fn_name, args, *, prompt, owner_id, current_session_id, indicator_data=None, sandbox_state=None, on_output_chunk=None
 ):
     """Ejecuta una tool-call del modelo. Devuelve (resultado_para_el_modelo, meta_de_telemetria)."""
     args = args if isinstance(args, dict) else {}
@@ -212,7 +218,19 @@ def run_tool_call(
     elif fn_name == "control_sandbox_ui":
         result, meta = handle_control_sandbox_ui(args)
     elif fn_name == "get_sandbox_state":
-        result, meta = handle_get_sandbox_state(sandbox_state)
+        result, meta = handle_get_sandbox_state(sandbox_state, owner_id=owner_id)
+    elif fn_name == "sandbox_list_files":
+        result, meta = handle_sandbox_list_files(args, owner_id=owner_id, sandbox_state=sandbox_state)
+    elif fn_name == "sandbox_read_file":
+        result, meta = handle_sandbox_read_file(args, owner_id=owner_id, sandbox_state=sandbox_state)
+    elif fn_name == "sandbox_write_file":
+        result, meta = handle_sandbox_write_file(args, owner_id=owner_id, sandbox_state=sandbox_state)
+    elif fn_name == "sandbox_patch_file":
+        result, meta = handle_sandbox_patch_file(args, owner_id=owner_id, sandbox_state=sandbox_state)
+    elif fn_name == "sandbox_delete_file":
+        result, meta = handle_sandbox_delete_file(args, owner_id=owner_id, sandbox_state=sandbox_state)
+    elif fn_name == "sandbox_rename_file":
+        result, meta = handle_sandbox_rename_file(args, owner_id=owner_id, sandbox_state=sandbox_state)
     elif fn_name == "list_sandbox_templates":
         result, meta = handle_list_sandbox_templates(args)
     elif fn_name == "list_sandbox_libraries":
@@ -227,13 +245,16 @@ def run_tool_call(
         resolved_data, _, _ = _resolve_feed_snapshot(data)
         setup_parameters = None
         code = args.get("code")
-        if owner_id and isinstance(code, str) and "SETUP_PARAMETERS" in code:
+        combined_text = (code if isinstance(code, str) else "") + " " + str((sandbox_state or {}).get("files") or "")
+        if owner_id and ("SETUP_PARAMETERS" in combined_text or "synapse_ctx" in combined_text or not isinstance(code, str)):
             setup_parameters = get_sandbox_setup_parameters(owner_id)
         result, meta = handle_run_sandbox_code(
             args,
             context_data=resolved_data,
             sandbox_state=sandbox_state,
             setup_parameters=setup_parameters,
+            owner_id=owner_id,
+            on_output_chunk=on_output_chunk,
         )
     elif fn_name == "web_search":
         query = args.get("query", prompt)

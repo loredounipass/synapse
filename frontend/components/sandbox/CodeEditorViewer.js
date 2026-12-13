@@ -1,8 +1,21 @@
 "use client"
 
 import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from "react"
-import { Play, Copy, Check, Code2, Loader2, Sparkles, BookOpen } from "lucide-react"
+import {
+  Play,
+  Square,
+  Copy,
+  Check,
+  Code2,
+  Loader2,
+  Sparkles,
+  BookOpen,
+  PanelLeft,
+  X,
+  FileCode2,
+} from "lucide-react"
 import SandboxLibrariesMenu from "./SandboxLibrariesMenu"
+import FileExplorerSidebar from "./FileExplorerSidebar"
 
 const PYTHON_KEYWORDS = new Set([
   "import", "from", "as", "def", "class", "return", "if", "elif", "else",
@@ -18,23 +31,23 @@ const PYTHON_BUILTINS = new Set([
   "enumerate", "zip", "sorted", "reversed", "any", "all", "map", "filter",
   "list", "dict", "set", "tuple", "float", "int", "str", "bool",
   "isinstance", "hasattr", "getattr", "open", "type",
-  "pd", "np", "sp", "sm", "scipy", "sympy", "statsmodels", "sklearn", "ta", "df", "MARKET_CONTEXT",
+  "pd", "np", "sp", "sm", "scipy", "sympy", "statsmodels", "sklearn", "ta", "df", "MARKET_CONTEXT", "SETUP_PARAMETERS", "compact_chart_payload",
 ])
 
-// Tokenizador Python de una sola pasada (seguro contra XSS, sin innerHTML)
-const PY_TOKEN_RE =
-  /(#[^\n]*)|([frbuFRBU]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|(@[A-Za-z_][A-Za-z0-9_.]*)|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*(?=\s*\())|(\b[A-Za-z_][A-Za-z0-9_]*\b)|([=+\-*/<>!%&|^~]+)|([()[\]{}.,:;])/g
+// Tokenizador por línea (seguro contra XSS, cacheable por línea para streaming a 60fps)
+const PY_LINE_TOKEN_RE =
+  /(#[^\n]*)|([frbuFRBU]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))|(@[A-Za-z_][A-Za-z0-9_.]*)|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*(?=\s*\())|(\b[A-Za-z_][A-Za-z0-9_]*\b)|([=+\-*/<>!%&|^~]+)|([()[\]{}.,:;])/g
 
-function highlightPythonCode(text) {
-  if (!text) return null
+function highlightPythonLine(lineText) {
+  if (!lineText) return "\u200B"
   const nodes = []
   let lastIndex = 0
   let match
 
-  PY_TOKEN_RE.lastIndex = 0
-  while ((match = PY_TOKEN_RE.exec(text)) !== null) {
+  PY_LINE_TOKEN_RE.lastIndex = 0
+  while ((match = PY_LINE_TOKEN_RE.exec(lineText)) !== null) {
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index))
+      nodes.push(lineText.slice(lastIndex, match.index))
     }
 
     const [
@@ -95,19 +108,25 @@ function highlightPythonCode(text) {
       nodes.push(full)
     }
 
-    lastIndex = PY_TOKEN_RE.lastIndex
+    lastIndex = PY_LINE_TOKEN_RE.lastIndex
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex))
+  if (lastIndex < lineText.length) {
+    nodes.push(lineText.slice(lastIndex))
   }
   return nodes
 }
+
+const HighlightedLine = React.memo(function HighlightedLine({ line }) {
+  const rendered = useMemo(() => highlightPythonLine(line), [line])
+  return <div className="min-h-[1.625rem] leading-[1.625rem]">{rendered}</div>
+})
 
 export default function CodeEditorViewer({
   code,
   setCode,
   onRun,
+  onStop,
   isRunning,
   isAgentWriting = false,
   templates = [],
@@ -116,6 +135,20 @@ export default function CodeEditorViewer({
   librariesSummary = null,
   isLibrariesMenuOpen = false,
   setIsLibrariesMenuOpen = null,
+  // IDE props
+  fileList = [],
+  openTabs = [],
+  activeFilePath = "main.py",
+  entrypointPath = "main.py",
+  writingFilePath = null,
+  isExplorerOpen = true,
+  setIsExplorerOpen = null,
+  onSelectFile = null,
+  onCloseTab = null,
+  onCreateFile = null,
+  onRenameFile = null,
+  onDeleteFile = null,
+  onSetEntrypoint = null,
 }) {
   const [copied, setCopied] = useState(false)
   const scrollContainerRef = useRef(null)
@@ -136,25 +169,21 @@ export default function CodeEditorViewer({
     [librariesSummary, libraries]
   )
 
-  const lineCount = code ? code.split("\n").length : 1
+  const codeLines = useMemo(() => (code ? code.split("\n") : [""]), [code])
+  const lineCount = codeLines.length
   const lineNumbers = useMemo(
     () => Array.from({ length: lineCount }, (_, i) => i + 1),
     [lineCount]
   )
 
-  const highlightedCode = useMemo(() => highlightPythonCode(code), [code])
-
-  // Reiniciar pausa de scroll cuando empieza una nueva escritura del agente
   useEffect(() => {
     if (isAgentWriting) {
       userPausedScrollRef.current = false
       const el = scrollContainerRef.current
       lastScrollTopRef.current = el ? el.scrollTop : 0
     }
-  }, [isAgentWriting])
+  }, [isAgentWriting, activeFilePath])
 
-  // Auto-scroll síncrono post-commit (useLayoutEffect) sin cancelaciones rAF:
-  // sigue cada línea que Woody escribe hasta el final sin detenerse, salvo que el usuario suba manualmente.
   useLayoutEffect(() => {
     const el = scrollContainerRef.current
     if (!el || !isAgentWriting || userPausedScrollRef.current) return
@@ -196,8 +225,6 @@ export default function CodeEditorViewer({
     const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight
 
     if (isAutoScrollingRef.current) {
-      // Ignorar el evento scroll disparado por nuestro propio scrollTop = scrollHeight,
-      // pero respetar si el usuario arrastró la barra hacia arriba explícitamente.
       if (currentTop < lastScrollTopRef.current - 4 && distanceFromBottom > 24) {
         userPausedScrollRef.current = true
       }
@@ -292,8 +319,24 @@ export default function CodeEditorViewer({
       {/* Editor Control Bar */}
       <div className="flex items-center justify-between px-3 py-2 bg-[#09151c] border-b border-emerald-500/20 text-slate-300 gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-shrink-0">
+          {setIsExplorerOpen && (
+            <button
+              type="button"
+              onClick={() => setIsExplorerOpen((prev) => !prev)}
+              className={`p-1 rounded border transition-colors ${
+                isExplorerOpen
+                  ? "bg-emerald-500/15 text-[#00f5c4] border-emerald-500/40"
+                  : "text-slate-400 hover:text-emerald-300 border-transparent hover:border-emerald-500/25"
+              }`}
+              title={isExplorerOpen ? "Ocultar explorador de archivos" : "Mostrar explorador de archivos"}
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+            </button>
+          )}
           <Code2 className="w-3.5 h-3.5 text-[#00f5c4]" />
-          <span className="text-[#00f5c4] font-semibold tracking-wide whitespace-nowrap">PYTHON SCRIPT</span>
+          <span className="text-[#00f5c4] font-semibold tracking-wide whitespace-nowrap truncate max-w-[180px]">
+            {activeFilePath || "main.py"}
+          </span>
 
           {isAgentWriting && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-[#00f5c4] border border-[#00f5c4]/40 animate-pulse">
@@ -311,7 +354,7 @@ export default function CodeEditorViewer({
               }}
               defaultValue=""
               title="Cargar plantilla cuantitativa"
-              className="w-[124px] sm:w-[136px] truncate bg-[#0e1c24] border border-emerald-500/25 hover:border-emerald-500/45 text-emerald-300 text-[11px] font-mono rounded px-2 py-1 outline-none transition-colors cursor-pointer"
+              className="w-[118px] sm:w-[132px] truncate bg-[#0e1c24] border border-emerald-500/25 hover:border-emerald-500/45 text-emerald-300 text-[11px] font-mono rounded px-2 py-1 outline-none transition-colors cursor-pointer"
             >
               <option value="" disabled>
                 Plantillas...
@@ -351,26 +394,86 @@ export default function CodeEditorViewer({
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
 
-          <button
-            onClick={() => onRun()}
-            disabled={isRunning || isAgentWriting}
-            className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-[#00f5c4] border border-emerald-500/50 rounded font-semibold text-[11px] font-mono shadow-[0_0_10px_rgba(0,245,196,0.15)] transition-all disabled:opacity-50"
-            title="Ejecutar script (Ctrl+Enter)"
-          >
-            {isRunning ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>Ejecutando...</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3 h-3 fill-[#00f5c4]" />
-                <span>Ejecutar</span>
-              </>
-            )}
-          </button>
+          {isRunning && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-500/25 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 rounded font-semibold text-[11px] font-mono transition-all"
+              title="Detener ejecución"
+            >
+              <Square className="w-3 h-3 fill-rose-300" />
+              <span>Detener</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => onRun()}
+              disabled={isRunning || isAgentWriting}
+              className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-[#00f5c4] border border-emerald-500/50 rounded font-semibold text-[11px] font-mono shadow-[0_0_10px_rgba(0,245,196,0.15)] transition-all disabled:opacity-50"
+              title={`Ejecutar ${entrypointPath} (Ctrl+Enter)`}
+            >
+              {isRunning ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Ejecutando...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3 h-3 fill-[#00f5c4]" />
+                  <span>Ejecutar</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Pestañas de archivos abiertos en el IDE */}
+      {openTabs.length > 0 && (
+        <div className="flex items-center gap-0.5 px-2 py-1 bg-[#071117] border-b border-emerald-500/15 overflow-x-auto scrollbar-hidden flex-shrink-0">
+          {openTabs.map((tabPath) => {
+            const isActive = tabPath === activeFilePath
+            const isEntry = tabPath === entrypointPath
+            const isWriting = tabPath === writingFilePath
+            const shortName = tabPath.split("/").pop()
+            return (
+              <div
+                key={tabPath}
+                onClick={() => onSelectFile?.(tabPath)}
+                title={tabPath}
+                className={`group flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] cursor-pointer whitespace-nowrap border transition-colors ${
+                  isActive
+                    ? "bg-[#0c1d27] text-[#00f5c4] border-emerald-500/40 font-semibold"
+                    : "bg-transparent text-slate-400 hover:text-slate-200 border-transparent hover:bg-emerald-500/5"
+                }`}
+              >
+                <FileCode2 className="w-3 h-3 flex-shrink-0 opacity-80" />
+                <span>{shortName}</span>
+                {isEntry && (
+                  <span className="px-1 rounded bg-emerald-500/15 text-emerald-300 text-[9px]">
+                    MAIN
+                  </span>
+                )}
+                {isWriting && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#00f5c4] animate-ping" />
+                )}
+                {openTabs.length > 1 && onCloseTab && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onCloseTab(tabPath)
+                    }}
+                    className="opacity-60 group-hover:opacity-100 hover:text-rose-300 ml-0.5"
+                    title="Cerrar pestaña"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
 
       {/* Menú colapsable de Librerías Científicas & Backtesting */}
       <SandboxLibrariesMenu
@@ -381,48 +484,67 @@ export default function CodeEditorViewer({
         onInsertSnippet={handleInsertLibrarySnippet}
       />
 
-      {/* Viewport unificado con scroll funcional pero scrollbar oculto */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleEditorScroll}
-        onWheel={handleEditorWheel}
-        className="flex-1 overflow-auto scrollbar-hidden relative"
-      >
-        <div className="flex min-h-full min-w-full w-max">
-          {/* Numeración de líneas alineada con el scroll del código */}
-          <div className="w-10 py-3 bg-[#070e13] border-r border-emerald-500/10 text-slate-600 select-none text-right pr-2.5 font-mono text-[11px] leading-[1.625rem] sticky left-0 z-10 flex-shrink-0">
-            {lineNumbers.map((num) => (
-              <div key={num}>{num}</div>
-            ))}
-          </div>
+      {/* Cuerpo IDE: Explorador lateral + Editor */}
+      <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
+        {isExplorerOpen && (
+          <FileExplorerSidebar
+            fileList={fileList}
+            activeFilePath={activeFilePath}
+            entrypointPath={entrypointPath}
+            writingFilePath={writingFilePath}
+            onSelectFile={onSelectFile}
+            onCreateFile={onCreateFile}
+            onRenameFile={onRenameFile}
+            onDeleteFile={onDeleteFile}
+            onSetEntrypoint={onSetEntrypoint}
+          />
+        )}
 
-          {/* Capas superpuestas: Syntax Highlighter (<pre>) + Textarea interactivo */}
-          <div className="relative flex-1 min-w-[320px] min-h-full">
-            <pre
-              aria-hidden="true"
-              className="m-0 p-3 font-mono text-xs leading-[1.625rem] whitespace-pre text-[#D4D4D4] pointer-events-none select-none min-h-full"
-            >
-              {highlightedCode || (
-                <span className="text-slate-600"># Escribe aquí el código de Python...</span>
-              )}
-              {isAgentWriting && (
-                <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-[#00f5c4] align-middle animate-pulse shadow-[0_0_8px_#00f5c4]" />
-              )}
-            </pre>
+        {/* Viewport unificado con scroll funcional pero scrollbar oculto */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleEditorScroll}
+          onWheel={handleEditorWheel}
+          className="flex-1 overflow-auto scrollbar-hidden relative min-w-0"
+        >
+          <div className="flex min-h-full min-w-full w-max">
+            {/* Numeración de líneas alineada con el scroll del código */}
+            <div className="w-10 py-3 bg-[#070e13] border-r border-emerald-500/10 text-slate-600 select-none text-right pr-2.5 font-mono text-[11px] leading-[1.625rem] sticky left-0 z-10 flex-shrink-0">
+              {lineNumbers.map((num) => (
+                <div key={num}>{num}</div>
+              ))}
+            </div>
 
-            <textarea
-              ref={textareaRef}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={handleKeyDown}
-              spellCheck={false}
-              wrap="off"
-              autoCapitalize="off"
-              autoComplete="off"
-              autoCorrect="off"
-              className="absolute inset-0 w-full h-full m-0 p-3 bg-transparent text-transparent caret-[#00f5c4] font-mono text-xs leading-[1.625rem] whitespace-pre resize-none outline-none overflow-hidden selection:bg-emerald-500/30"
-              aria-label="Editor de código Python"
-            />
+            {/* Capas superpuestas: Syntax Highlighter por línea memoizada + Textarea interactivo */}
+            <div className="relative flex-1 min-w-[320px] min-h-full">
+              <pre
+                aria-hidden="true"
+                className="m-0 p-3 font-mono text-xs leading-[1.625rem] whitespace-pre text-[#D4D4D4] pointer-events-none select-none min-h-full"
+              >
+                {code ? (
+                  codeLines.map((line, i) => <HighlightedLine key={i} line={line} />)
+                ) : (
+                  <span className="text-slate-600"># Escribe aquí el código de Python...</span>
+                )}
+                {isAgentWriting && (
+                  <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-[#00f5c4] align-middle animate-pulse shadow-[0_0_8px_#00f5c4]" />
+                )}
+              </pre>
+
+              <textarea
+                ref={textareaRef}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={handleKeyDown}
+                spellCheck={false}
+                wrap="off"
+                autoCapitalize="off"
+                autoComplete="off"
+                autoCorrect="off"
+                className="absolute inset-0 w-full h-full m-0 p-3 bg-transparent text-transparent caret-[#00f5c4] font-mono text-xs leading-[1.625rem] whitespace-pre resize-none outline-none overflow-hidden selection:bg-emerald-500/30"
+                aria-label="Editor de código Python"
+              />
+            </div>
           </div>
         </div>
       </div>

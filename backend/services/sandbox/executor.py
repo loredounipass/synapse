@@ -1,31 +1,46 @@
-"""Motor de Ejecución Segura de Código Cuantitativo en Sandbox.
+"""Motor de Ejecución de Código Cuantitativo en Sandbox (Modular y Sin Límites).
 
-Ejecuta scripts de Python (backtesting, simuladores Monte Carlo, cálculo de Kelly)
-en un subproceso aislado con control estricto de timeout, captura de stdout/stderr,
-medición de latencia e inyección transparente del dataset OHLCV del activo analizado.
+Ejecuta scripts y proyectos modulares de Python (backtesting, simuladores Monte Carlo,
+cálculo de Kelly, pipelines multi-archivo) en un workspace aislado con:
+- Sin límite artificial de tiempo por defecto (timeout=None), con cancelación manual vía run_id.
+- Streaming en tiempo real de stdout/stderr línea por línea.
+- Soporte completo de workspace multi-archivo (imports locales + synapse_ctx compartido).
+- Inyección transparente de `df`, `MARKET_CONTEXT`, `SETUP_PARAMETERS` y `compact_chart_payload`.
 """
 
 import ast
+import hashlib
 import json
 import logging
 import math
 import os
 import pickle
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TIMEOUT_SECONDS = 10.0
-MAX_TIMEOUT_SECONDS = 20.0
-MAX_OUTPUT_CHARS = 16000
+DEFAULT_TIMEOUT_SECONDS: Optional[float] = None
+MAX_TIMEOUT_SECONDS: Optional[float] = None
+MAX_OUTPUT_CHARS = 250_000
 MAX_CHART_POINTS = 1200
 MAX_CHART_TRADES = 400
+MAX_GENERATED_FILE_BYTES = 512 * 1024
+
+_ACTIVE_RUNS_LOCK = threading.Lock()
+_ACTIVE_RUNS: Dict[str, Dict[str, Any]] = {}
+
+_CONTEXT_PICKLE_LOCK = threading.Lock()
+_CONTEXT_PICKLE_CACHE: Dict[str, bytes] = {}
+MAX_CONTEXT_CACHE_ENTRIES = 12
 
 
 _CHART_COMPACTION_HELPER = r'''
@@ -245,7 +260,18 @@ def _code_needs_dataframe(code: str) -> bool:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return True
-    return any(isinstance(node, ast.Name) and node.id == "df" for node in ast.walk(tree))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "df":
+            return True
+        if isinstance(node, ast.ImportFrom) and node.module == "synapse_ctx":
+            return True
+        if isinstance(node, ast.Import) and any(alias.name == "synapse_ctx" for alias in node.names):
+            return True
+    return False
+
+
+def _workspace_needs_dataframe(files_map: Dict[str, str]) -> bool:
+    return any(_code_needs_dataframe(content) for path, content in files_map.items() if path.endswith(".py"))
 
 
 def _finite_float(value: Any) -> Optional[float]:
@@ -269,7 +295,6 @@ def _numeric_series(values: Any, expected_len: Optional[int] = None) -> list:
 def _sample_indices(length: int, limit: int = MAX_CHART_POINTS) -> list:
     if length <= limit:
         return list(range(length))
-    # Muestreo determinista conservando siempre el primer y último punto.
     return sorted({round(i * (length - 1) / (limit - 1)) for i in range(limit)})
 
 
@@ -445,7 +470,6 @@ def _parse_metrics_from_output(stdout: str) -> Dict[str, Any]:
                 key, val = content.split(":", 1)
                 k = key.strip().lower().replace(" ", "_").replace("(", "").replace(")", "").replace("%", "pct")
                 v = val.strip()
-                # Intentar parsear numérico limpio (soporta '$1,250.50', '+12.4%', '1.85x', '68.5% (12/18)')
                 v_clean = v.replace(",", "").replace("$", "")
                 m = re.match(r"^([+-]?\d+(?:\.\d+)?)\s*(?:%|x|ms|bps)?(?:\s*\(.*\))?$", v_clean, re.IGNORECASE)
                 if m:
@@ -456,27 +480,158 @@ def _parse_metrics_from_output(stdout: str) -> Dict[str, Any]:
     return metrics
 
 
+def stop_sandbox_run(run_id: str) -> bool:
+    """Detiene inmediatamente una ejecución activa identificada por `run_id`."""
+    if not run_id:
+        return False
+    with _ACTIVE_RUNS_LOCK:
+        entry = _ACTIVE_RUNS.get(str(run_id))
+        if not entry:
+            return False
+        entry["cancelled"] = True
+        proc = entry.get("proc")
+    if proc is not None:
+        try:
+            proc.kill()
+            return True
+        except Exception:
+            return False
+    return True
+
+
+def _build_synapse_ctx_source(context_path: str, needs_dataframe: bool) -> str:
+    return """import json
+import pickle
+
+%s
+with open(%r, "rb") as _context_file:
+    _context = pickle.load(_context_file)
+_hist = _context["history"]
+MARKET_CONTEXT = _context["market"]
+SETUP_PARAMETERS = _context.get("setup_parameters") or {}
+if not _hist.get("close"):
+    _closes = [round(100.0 + i * 0.15 + ((i %% 5) - 2) * 0.4, 4) for i in range(50)]
+    _hist = {
+        "open": [round(c - 0.25, 4) for c in _closes],
+        "high": [round(c + 0.6, 4) for c in _closes],
+        "low": [round(c - 0.6, 4) for c in _closes],
+        "close": _closes,
+        "volume": [1000.0 + (i %% 7) * 150.0 for i in range(50)],
+        "timestamp": [1732400000 + i * 900 for i in range(50)],
+    }
+
+df = None
+if %r:
+    try:
+        import warnings as _warnings
+        _warnings.filterwarnings(
+            "ignore",
+            message=r".*Downcasting object dtype arrays on [.]fillna, [.]ffill, [.]bfill.*",
+            category=FutureWarning,
+        )
+        import pandas as pd
+        df = pd.DataFrame(_hist)
+    except ImportError:
+        class _IlocIndexer:
+            def __init__(self, parent):
+                self._p = parent
+            def __getitem__(self, idx):
+                if isinstance(idx, int):
+                    return {k: self._p[k][idx] for k in getattr(self._p, "columns", [])}
+                return self._p
+        class _Series(list):
+            def mean(self):
+                valid = [x for x in self if x is not None]
+                return sum(valid) / len(valid) if valid else 0.0
+            @property
+            def values(self):
+                return self
+            @property
+            def iloc(self):
+                return self
+        class _SimpleDataFrame(dict):
+            def __init__(self, data):
+                self._len = 0
+                super().__init__(data or {})
+                vals = list(self.values())
+                self._len = len(vals[0]) if vals else 0
+                self.empty = (self._len == 0)
+                self.columns = list(self.keys())
+            def __len__(self):
+                return getattr(self, "_len", 0)
+            def __getitem__(self, key):
+                return _Series(super().get(key, []))
+            @property
+            def iloc(self):
+                return _IlocIndexer(self)
+        df = _SimpleDataFrame(_hist)
+    except Exception:
+        df = None
+""" % (_CHART_COMPACTION_HELPER, context_path, needs_dataframe)
+
+
+def _normalize_rel_path(raw_path: str) -> str:
+    cleaned = str(raw_path or "").strip().replace("\\", "/").strip("/")
+    parts = [p for p in cleaned.split("/") if p and p not in (".", "..")]
+    return "/".join(parts) or "main.py"
+
+
+def _scan_generated_files(workspace_dir: str, initial_files: Dict[str, str]) -> Dict[str, str]:
+    """Detecta archivos nuevos o modificados escritos por el script dentro del workspace."""
+    ignored_names = {"_synapse_entry.py", "synapse_ctx.py", "_synapse_context.pkl"}
+    allowed_exts = {".py", ".json", ".csv", ".md", ".txt", ".yaml", ".yml"}
+    generated: Dict[str, str] = {}
+    root = Path(workspace_dir)
+    for file_path in root.rglob("*"):
+        if not file_path.is_file():
+            continue
+        rel = file_path.relative_to(root).as_posix()
+        if any(part == "__pycache__" for part in file_path.relative_to(root).parts):
+            continue
+        if rel in ignored_names or rel.endswith(".pyc"):
+            continue
+        if file_path.suffix.lower() not in allowed_exts:
+            continue
+        try:
+            if file_path.stat().st_size > MAX_GENERATED_FILE_BYTES:
+                continue
+            text = file_path.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        if initial_files.get(rel) != text:
+            generated[rel] = text
+    return generated
+
+
 def execute_python_code(
-    code: str,
+    code: str = "",
     context_data: Optional[Dict[str, Any]] = None,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    timeout: Optional[float] = DEFAULT_TIMEOUT_SECONDS,
     backtest_dataset: Optional[Dict[str, Any]] = None,
     backtest_dataset_id: Optional[str] = None,
     setup_parameters: Optional[Dict[str, Any]] = None,
+    files: Optional[Dict[str, str]] = None,
+    entrypoint: str = "main.py",
+    run_id: Optional[str] = None,
+    on_output_chunk: Optional[Callable[[str, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Ejecuta código Python en un subproceso aislado e inyecta el contexto de mercado.
+    """Ejecuta código o un workspace modular Python en un subproceso aislado.
 
-    Retorna un diccionario con:
-    - success: bool
-    - stdout: str
-    - stderr: str
-    - execution_time_ms: float
-    - metrics: dict
-    - charts: Optional[dict] con equity, drawdown, velas y trades
-    - error: Optional[str]
-    - timeout: bool
+    `timeout=None` (por defecto) ejecuta sin límite de tiempo.
     """
-    if not code or not isinstance(code, str) or not code.strip():
+    clean_code = textwrap.dedent(code).strip() if isinstance(code, str) else ""
+    norm_entry = _normalize_rel_path(entrypoint or "main.py")
+
+    workspace_files: Dict[str, str] = {}
+    if isinstance(files, dict) and files:
+        for raw_p, raw_c in files.items():
+            if isinstance(raw_c, str):
+                workspace_files[_normalize_rel_path(raw_p)] = raw_c
+    if clean_code:
+        workspace_files[norm_entry] = clean_code
+
+    entry_code = workspace_files.get(norm_entry, "")
+    if not entry_code or not entry_code.strip():
         return {
             "success": False,
             "stdout": "",
@@ -486,6 +641,8 @@ def execute_python_code(
             "charts": None,
             "error": "Código no suministrado.",
             "timeout": False,
+            "entrypoint": norm_entry,
+            "generated_files": {},
         }
 
     request_started_at = time.perf_counter()
@@ -497,10 +654,8 @@ def execute_python_code(
         except Exception as bt_err:
             logger.warning(f"[Sandbox] No se pudo cargar dataset de backtest '{backtest_dataset_id}': {bt_err}")
 
-    # Preparar datos del DataFrame para inyección (OHLCV + TODOS los indicadores alineados)
-    history_data = {}
-    market_meta = {}
-    context_path = None
+    history_data: Dict[str, Any] = {}
+    market_meta: Dict[str, Any] = {}
     if context_data and isinstance(context_data, dict):
         for k in (
             "symbol", "timeframe", "interval", "market", "provider",
@@ -580,191 +735,234 @@ def execute_python_code(
             market_meta["precio"] = bt_meta["last_price"]
         history_data = bt_series
 
-    # Clamp de timeout seguro
+    # Timeout opcional: None = sin límite.
+    effective_timeout: Optional[float] = None
+    if timeout is not None:
+        try:
+            parsed_t = float(timeout)
+            if math.isfinite(parsed_t) and parsed_t > 0:
+                effective_timeout = parsed_t
+        except (TypeError, ValueError):
+            effective_timeout = None
+
+    needs_dataframe = _workspace_needs_dataframe(workspace_files)
+    setup_dict = setup_parameters if isinstance(setup_parameters, dict) else {}
+
+    # Cachear el pickle del dataset grande para acelerar ejecuciones iterativas.
+    cache_key = None
+    context_bytes = None
+    if backtest_dataset_id and resolved_bt is not None and not context_data:
+        setup_sig = hashlib.sha256(json.dumps(setup_dict, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+        cache_key = f"{backtest_dataset_id}:{setup_sig}"
+        with _CONTEXT_PICKLE_LOCK:
+            context_bytes = _CONTEXT_PICKLE_CACHE.get(cache_key)
+
+    if context_bytes is None:
+        context_payload = {
+            "history": history_data,
+            "market": market_meta,
+            "setup_parameters": setup_dict,
+        }
+        context_bytes = pickle.dumps(context_payload, protocol=pickle.HIGHEST_PROTOCOL)
+        if cache_key:
+            with _CONTEXT_PICKLE_LOCK:
+                _CONTEXT_PICKLE_CACHE.pop(cache_key, None)
+                _CONTEXT_PICKLE_CACHE[cache_key] = context_bytes
+                while len(_CONTEXT_PICKLE_CACHE) > MAX_CONTEXT_CACHE_ENTRIES:
+                    oldest = next(iter(_CONTEXT_PICKLE_CACHE))
+                    _CONTEXT_PICKLE_CACHE.pop(oldest, None)
+
+    workspace_dir = tempfile.mkdtemp(prefix="synapse_sb_")
+    context_path = os.path.join(workspace_dir, "_synapse_context.pkl")
+    ctx_module_path = os.path.join(workspace_dir, "synapse_ctx.py")
+    entry_runner_path = os.path.join(workspace_dir, "_synapse_entry.py")
+
     try:
-        timeout = min(MAX_TIMEOUT_SECONDS, max(1.0, float(timeout)))
-    except (TypeError, ValueError):
-        timeout = DEFAULT_TIMEOUT_SECONDS
+        with open(context_path, "wb") as cf:
+            cf.write(context_bytes)
 
-    clean_code = textwrap.dedent(code).strip()
-    needs_dataframe = _code_needs_dataframe(clean_code)
-    context_payload = {
-        "history": history_data,
-        "market": market_meta,
-        "setup_parameters": setup_parameters if isinstance(setup_parameters, dict) else {},
-    }
-    with tempfile.NamedTemporaryFile("wb", suffix=".pkl", delete=False) as context_file:
-        context_path = context_file.name
-        pickle.dump(context_payload, context_file, protocol=pickle.HIGHEST_PROTOCOL)
+        for rel_path, file_content in workspace_files.items():
+            dest_path = Path(workspace_dir) / rel_path
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_path.write_text(file_content, encoding="utf-8")
 
-    # El wrapper mantiene pequeños los imports: pandas solo se carga si el script usa df.
-    wrapper_header = """
-import json
-import pickle
+        with open(ctx_module_path, "w", encoding="utf-8") as mf:
+            mf.write(_build_synapse_ctx_source(context_path, needs_dataframe))
 
-%s
-with open(%r, "rb") as _context_file:
-    _context = pickle.load(_context_file)
-_hist = _context["history"]
-MARKET_CONTEXT = _context["market"]
-SETUP_PARAMETERS = _context.get("setup_parameters") or {}
-if not _hist.get("close"):
-    _closes = [round(100.0 + i * 0.15 + ((i %% 5) - 2) * 0.4, 4) for i in range(50)]
-    _hist = {
-        "open": [round(c - 0.25, 4) for c in _closes],
-        "high": [round(c + 0.6, 4) for c in _closes],
-        "low": [round(c - 0.6, 4) for c in _closes],
-        "close": _closes,
-        "volume": [1000.0 + (i %% 7) * 150.0 for i in range(50)],
-        "timestamp": [1732400000 + i * 900 for i in range(50)],
-    }
-
-df = None
-if %r:
-    try:
-        import warnings as _warnings
-        _warnings.filterwarnings(
-            "ignore",
-            message=r".*Downcasting object dtype arrays on [.]fillna, [.]ffill, [.]bfill.*",
-            category=FutureWarning,
+        target_script_abs = str((Path(workspace_dir) / norm_entry).resolve())
+        entry_runner_src = (
+            "import os\n"
+            "import sys\n"
+            f"sys.path.insert(0, {workspace_dir!r})\n"
+            "from synapse_ctx import df, MARKET_CONTEXT, SETUP_PARAMETERS, compact_chart_payload\n"
+            f"_target = {target_script_abs!r}\n"
+            "_ns = {\n"
+            "    '__name__': '__main__',\n"
+            "    '__file__': _target,\n"
+            "    '__package__': None,\n"
+            "    'df': df,\n"
+            "    'MARKET_CONTEXT': MARKET_CONTEXT,\n"
+            "    'SETUP_PARAMETERS': SETUP_PARAMETERS,\n"
+            "    'compact_chart_payload': compact_chart_payload,\n"
+            "}\n"
+            "with open(_target, 'r', encoding='utf-8') as _f:\n"
+            "    _src = _f.read()\n"
+            "exec(compile(_src, _target, 'exec'), _ns)\n"
         )
-        import pandas as pd
-        df = pd.DataFrame(_hist)
-    except ImportError:
-        class _IlocIndexer:
-            def __init__(self, parent):
-                self._p = parent
-            def __getitem__(self, idx):
-                if isinstance(idx, int):
-                    return {k: self._p[k][idx] for k in getattr(self._p, "columns", [])}
-                return self._p
-        class _Series(list):
-            def mean(self):
-                valid = [x for x in self if x is not None]
-                return sum(valid) / len(valid) if valid else 0.0
-            @property
-            def values(self):
-                return self
-            @property
-            def iloc(self):
-                return self
-        class _SimpleDataFrame(dict):
-            def __init__(self, data):
-                self._len = 0
-                super().__init__(data or {})
-                vals = list(self.values())
-                self._len = len(vals[0]) if vals else 0
-                self.empty = (self._len == 0)
-                self.columns = list(self.keys())
-            def __len__(self):
-                return getattr(self, "_len", 0)
-            def __getitem__(self, key):
-                return _Series(super().get(key, []))
-            @property
-            def iloc(self):
-                return _IlocIndexer(self)
-        df = _SimpleDataFrame(_hist)
-    except Exception:
-        df = None
+        with open(entry_runner_path, "w", encoding="utf-8") as ef:
+            ef.write(entry_runner_src)
 
-# Código del usuario
-""" % (_CHART_COMPACTION_HELPER, context_path, needs_dataframe)
-    full_script = wrapper_header + "\n" + clean_code
+        sub_env = os.environ.copy()
+        sub_env["PYTHONIOENCODING"] = "utf-8"
+        sub_env["PYTHONUTF8"] = "1"
+        sub_env["PYTHONUNBUFFERED"] = "1"
+        sub_env["MPLBACKEND"] = "Agg"
+        existing_pypath = sub_env.get("PYTHONPATH", "")
+        sub_env["PYTHONPATH"] = workspace_dir + (os.pathsep + existing_pypath if existing_pypath else "")
+        sub_env.pop("PYTHONDONTWRITEBYTECODE", None)
 
-    # Guardar en archivo temporal para ejecución en subproceso limpio
-    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
-        temp_path = f.name
-        f.write(full_script)
+        preparation_ms = round((time.perf_counter() - request_started_at) * 1000.0, 2)
+        start_time = time.perf_counter()
 
-    sub_env = os.environ.copy()
-    sub_env["PYTHONIOENCODING"] = "utf-8"
-    sub_env["PYTHONUTF8"] = "1"
-    sub_env["PYTHONUNBUFFERED"] = "1"
-    sub_env["MPLBACKEND"] = "Agg"
-    sub_env.pop("PYTHONDONTWRITEBYTECODE", None)
-    preparation_ms = round((time.perf_counter() - request_started_at) * 1000.0, 2)
-
-    start_time = time.perf_counter()
-    proc = None
-    try:
         proc = subprocess.Popen(
-            [sys.executable, temp_path],
+            [sys.executable, "-u", entry_runner_path],
+            cwd=workspace_dir,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
+            bufsize=1,
             env=sub_env,
         )
-        stdout, stderr = proc.communicate(timeout=timeout)
-        execution_finished_at = time.perf_counter()
-        duration_ms = round((execution_finished_at - start_time) * 1000.0, 2)
-        success = (proc.returncode == 0)
 
-        # Extraer las series antes de truncar stdout: una curva larga no debe impedir
-        # que las métricas y los gráficos lleguen completos a la UI.
-        charts = _parse_charts_from_output(stdout)
-        stdout = _without_chart_lines(stdout)
+        if run_id:
+            with _ACTIVE_RUNS_LOCK:
+                _ACTIVE_RUNS[str(run_id)] = {"proc": proc, "cancelled": False}
 
-        # Truncar salida si fuera excesivamente extensa
-        if len(stdout) > MAX_OUTPUT_CHARS:
-            stdout = stdout[:MAX_OUTPUT_CHARS] + "\n... [Salida truncada]"
-        if len(stderr) > MAX_OUTPUT_CHARS:
-            stderr = stderr[:MAX_OUTPUT_CHARS] + "\n... [Errores truncados]"
+        stdout_chunks: List[str] = []
+        stderr_chunks: List[str] = []
 
-        metrics = _parse_metrics_from_output(stdout)
-        processing_ms = round((time.perf_counter() - execution_finished_at) * 1000.0, 2)
+        def _pump_pipe(pipe, bucket: List[str], stream_name: str):
+            try:
+                for line in iter(pipe.readline, ""):
+                    bucket.append(line)
+                    if on_output_chunk is not None:
+                        if stream_name == "stdout" and line.lstrip().startswith("[CHART]"):
+                            continue
+                        try:
+                            on_output_chunk(stream_name, line)
+                        except Exception:
+                            pass
+            finally:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
 
-        return {
-            "success": success,
-            "stdout": stdout,
-            "stderr": stderr,
-            "execution_time_ms": duration_ms,
-            "metrics": metrics,
-            "charts": charts,
-            "error": stderr if not success else None,
-            "timeout": False,
-            "timing": {
-                "preparation_ms": preparation_ms,
-                "execution_ms": duration_ms,
-                "output_processing_ms": processing_ms,
-                "total_ms": round((time.perf_counter() - request_started_at) * 1000.0, 2),
-            },
-        }
+        t_out = threading.Thread(target=_pump_pipe, args=(proc.stdout, stdout_chunks, "stdout"), daemon=True)
+        t_err = threading.Thread(target=_pump_pipe, args=(proc.stderr, stderr_chunks, "stderr"), daemon=True)
+        t_out.start()
+        t_err.start()
 
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.output or ""
-        stderr = exc.stderr or ""
-        if proc:
+        timed_out = False
+        try:
+            proc.wait(timeout=effective_timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
             proc.kill()
             try:
-                stdout, stderr = proc.communicate(timeout=1.0)
+                proc.wait(timeout=1.5)
             except Exception:
                 pass
-        if isinstance(stdout, bytes):
-            stdout = stdout.decode("utf-8", errors="replace")
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
+
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+
+        cancelled = False
+        if run_id:
+            with _ACTIVE_RUNS_LOCK:
+                entry = _ACTIVE_RUNS.pop(str(run_id), None)
+                cancelled = bool(entry and entry.get("cancelled"))
+
         execution_finished_at = time.perf_counter()
         duration_ms = round((execution_finished_at - start_time) * 1000.0, 2)
-        charts = _parse_charts_from_output(stdout or "")
-        stdout = _without_chart_lines(stdout or "")
-        if len(stdout) > MAX_OUTPUT_CHARS:
-            stdout = stdout[:MAX_OUTPUT_CHARS] + "\n... [Salida truncada]"
-        metrics = _parse_metrics_from_output(stdout)
-        timeout_message = f"Ejecución abortada: tiempo límite de {timeout}s excedido."
-        if stderr.strip():
-            timeout_message += "\n" + stderr[:MAX_OUTPUT_CHARS]
+
+        raw_stdout = "".join(stdout_chunks)
+        raw_stderr = "".join(stderr_chunks)
+
+        charts = _parse_charts_from_output(raw_stdout)
+        clean_stdout = _without_chart_lines(raw_stdout)
+
+        if len(clean_stdout) > MAX_OUTPUT_CHARS:
+            clean_stdout = clean_stdout[:MAX_OUTPUT_CHARS] + "\n... [Salida truncada]"
+        if len(raw_stderr) > MAX_OUTPUT_CHARS:
+            raw_stderr = raw_stderr[:MAX_OUTPUT_CHARS] + "\n... [Errores truncados]"
+
+        metrics = _parse_metrics_from_output(clean_stdout)
+        generated_files = _scan_generated_files(workspace_dir, workspace_files)
         processing_ms = round((time.perf_counter() - execution_finished_at) * 1000.0, 2)
+
+        if timed_out:
+            timeout_message = f"Ejecución abortada: tiempo límite de {effective_timeout}s excedido."
+            if raw_stderr.strip():
+                timeout_message += "\n" + raw_stderr
+            return {
+                "success": False,
+                "stdout": clean_stdout,
+                "stderr": timeout_message,
+                "execution_time_ms": duration_ms,
+                "metrics": metrics,
+                "charts": charts,
+                "error": "TimeoutExpired",
+                "timeout": True,
+                "cancelled": False,
+                "entrypoint": norm_entry,
+                "generated_files": generated_files,
+                "timing": {
+                    "preparation_ms": preparation_ms,
+                    "execution_ms": duration_ms,
+                    "output_processing_ms": processing_ms,
+                    "total_ms": round((time.perf_counter() - request_started_at) * 1000.0, 2),
+                },
+            }
+
+        if cancelled:
+            cancel_msg = "Ejecución detenida manualmente por el usuario."
+            full_err = f"{raw_stderr}\n{cancel_msg}".strip() if raw_stderr.strip() else cancel_msg
+            return {
+                "success": False,
+                "stdout": clean_stdout,
+                "stderr": full_err,
+                "execution_time_ms": duration_ms,
+                "metrics": metrics,
+                "charts": charts,
+                "error": "CancelledByUser",
+                "timeout": False,
+                "cancelled": True,
+                "entrypoint": norm_entry,
+                "generated_files": generated_files,
+                "timing": {
+                    "preparation_ms": preparation_ms,
+                    "execution_ms": duration_ms,
+                    "output_processing_ms": processing_ms,
+                    "total_ms": round((time.perf_counter() - request_started_at) * 1000.0, 2),
+                },
+            }
+
+        success = (proc.returncode == 0)
         return {
-            "success": False,
-            "stdout": stdout,
-            "stderr": timeout_message,
+            "success": success,
+            "stdout": clean_stdout,
+            "stderr": raw_stderr,
             "execution_time_ms": duration_ms,
             "metrics": metrics,
             "charts": charts,
-            "error": "TimeoutExpired",
-            "timeout": True,
+            "error": raw_stderr if not success else None,
+            "timeout": False,
+            "cancelled": False,
+            "entrypoint": norm_entry,
+            "generated_files": generated_files,
             "timing": {
                 "preparation_ms": preparation_ms,
                 "execution_ms": duration_ms,
@@ -773,7 +971,7 @@ if %r:
             },
         }
     except Exception as e:
-        duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+        duration_ms = round((time.perf_counter() - request_started_at) * 1000.0, 2)
         return {
             "success": False,
             "stdout": "",
@@ -783,18 +981,18 @@ if %r:
             "charts": None,
             "error": str(e),
             "timeout": False,
+            "cancelled": False,
+            "entrypoint": norm_entry,
+            "generated_files": {},
             "timing": {
-                "preparation_ms": preparation_ms,
+                "preparation_ms": 0.0,
                 "execution_ms": duration_ms,
                 "output_processing_ms": 0.0,
-                "total_ms": round((time.perf_counter() - request_started_at) * 1000.0, 2),
+                "total_ms": duration_ms,
             },
         }
     finally:
-        # Limpieza de archivos temporales
-        for p in (temp_path, context_path):
-            try:
-                if p and os.path.exists(p):
-                    os.remove(p)
-            except Exception:
-                pass
+        if run_id:
+            with _ACTIVE_RUNS_LOCK:
+                _ACTIVE_RUNS.pop(str(run_id), None)
+        shutil.rmtree(workspace_dir, ignore_errors=True)

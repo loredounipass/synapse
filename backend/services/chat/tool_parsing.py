@@ -8,6 +8,7 @@ hacia el chat del usuario y recuperando argumentos JSON truncados.
 
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -27,7 +28,10 @@ _XML_STRAY_TAG_RE = re.compile(
     r"</?(?:tool_call|function(?:=[^>]*)?|parameter(?:=[^>]*)?)\s*>",
     re.IGNORECASE,
 )
-_CODE_FIELD_START_RE = re.compile(r'"code"\s*:\s*"')
+_CODE_FIELD_START_RE = re.compile(r'"(?:code|content)"\s*:\s*"')
+_PATH_FIELD_RE = re.compile(r'"(?:path|file_path|entrypoint)"\s*:\s*"((?:\\.|[^"\\])*)"')
+_TAB_FIELD_RE = re.compile(r'"tab"\s*:\s*"((?:\\.|[^"\\])*)"')
+_ACTION_FIELD_RE = re.compile(r'"action"\s*:\s*"((?:\\.|[^"\\])*)"')
 
 _OPEN_BLOCK_PREFIXES = (
     "<tool_call",
@@ -139,25 +143,32 @@ def parse_tool_arguments(fn_name: str, raw_args: Any) -> Tuple[Dict[str, Any], O
     except Exception:
         pass
 
-    if fn_name == "run_sandbox_code":
+    if fn_name in ("run_sandbox_code", "sandbox_write_file"):
         m = _CODE_FIELD_START_RE.search(raw_str)
         if m:
             salvaged_code = _decode_json_string_prefix(raw_str[m.end():])
             if salvaged_code.strip():
+                path_match = _PATH_FIELD_RE.search(raw_str)
+                salvaged_path = _decode_json_string_prefix(path_match.group(1)) if path_match else None
                 try:
-                    compile(salvaged_code, "<sandbox>", "exec")
-                    return {"code": salvaged_code}, None
+                    if not salvaged_path or salvaged_path.endswith(".py"):
+                        compile(salvaged_code, "<sandbox>", "exec")
+                    if fn_name == "sandbox_write_file" and salvaged_path:
+                        return {"path": salvaged_path, "content": salvaged_code}, None
+                    if fn_name == "run_sandbox_code":
+                        res_dict = {"code": salvaged_code}
+                        if salvaged_path:
+                            res_dict["entrypoint"] = salvaged_path
+                        return res_dict, None
                 except SyntaxError:
                     return (
                         {},
-                        "Argumentos JSON truncados por límite de tokens en `run_sandbox_code` "
-                        "(el script quedó incompleto). Vuelve a llamar a `run_sandbox_code` "
-                        "con un JSON válido completo y un script más conciso.",
+                        f"Argumentos JSON truncados por límite de tokens en `{fn_name}` "
+                        "(el script quedó incompleto). Vuelve a llamar con un JSON válido completo.",
                     )
         return (
             {},
-            "Argumentos JSON inválidos para `run_sandbox_code`. Llama de nuevo a "
-            "`run_sandbox_code` con JSON válido indicando `code`.",
+            f"Argumentos JSON inválidos para `{fn_name}`. Llama de nuevo con JSON válido.",
         )
 
     if fn_name == "search_chat_history":
@@ -334,3 +345,101 @@ class StreamingXmlTagFilter:
     @property
     def raw_text(self) -> str:
         return "".join(self.raw_text_parts)
+
+
+SANDBOX_STREAMABLE_TOOLS = {
+    "control_sandbox_ui",
+    "list_sandbox_libraries",
+    "list_sandbox_templates",
+    "run_sandbox_code",
+    "sandbox_write_file",
+    "sandbox_patch_file",
+}
+
+
+class StreamingSandboxToolTracker:
+    """Extrae en tiempo real path/tab/código desde deltas JSON de tool_calls.
+
+    Permite abrir el panel Sandbox, cambiar de pestaña/archivo y mostrar el
+    código escribiéndose en el editor sin esperar a que termine la respuesta del LLM.
+    """
+
+    def __init__(self, throttle_seconds: float = 0.04) -> None:
+        self._throttle_seconds = throttle_seconds
+        self._started_indices: set[int] = set()
+        self._last_path: Dict[int, str] = {}
+        self._last_code_len: Dict[int, int] = {}
+        self._last_emit_ts: Dict[int, float] = {}
+
+    def process_delta(self, idx: int, fn_name: str, accumulated_args: str) -> List[Dict[str, Any]]:
+        if fn_name not in SANDBOX_STREAMABLE_TOOLS:
+            return []
+
+        events: List[Dict[str, Any]] = []
+        raw_args = accumulated_args or ""
+
+        path_match = _PATH_FIELD_RE.search(raw_args)
+        current_path = None
+        if path_match:
+            try:
+                current_path = json.loads(f'"{path_match.group(1)}"')
+            except Exception:
+                current_path = _decode_json_string_prefix(path_match.group(1))
+
+        tab_match = _TAB_FIELD_RE.search(raw_args)
+        current_tab = tab_match.group(1) if tab_match else None
+
+        action_match = _ACTION_FIELD_RE.search(raw_args)
+        current_action = action_match.group(1) if action_match else None
+
+        if idx not in self._started_indices:
+            self._started_indices.add(idx)
+            target_tab = current_tab or ("editor" if fn_name in (
+                "run_sandbox_code", "sandbox_write_file", "sandbox_patch_file",
+                "list_sandbox_libraries", "list_sandbox_templates",
+            ) else "terminal")
+            if fn_name == "control_sandbox_ui" and current_action == "close":
+                pass
+            else:
+                start_ev: Dict[str, Any] = {
+                    "type": "sandbox_agent_start",
+                    "action": "agent_start",
+                    "open_sandbox": True,
+                    "tab": target_tab,
+                    "is_agent_writing": fn_name in ("run_sandbox_code", "sandbox_write_file", "sandbox_patch_file"),
+                    "tool": fn_name,
+                }
+                if current_path:
+                    start_ev["path"] = current_path
+                    self._last_path[idx] = current_path
+                events.append(start_ev)
+
+        if current_path and self._last_path.get(idx) != current_path:
+            self._last_path[idx] = current_path
+            events.append({
+                "type": "sandbox_focus_file",
+                "action": "focus_file",
+                "open_sandbox": True,
+                "tab": "editor",
+                "path": current_path,
+                "is_agent_writing": fn_name in ("run_sandbox_code", "sandbox_write_file", "sandbox_patch_file"),
+            })
+
+        if fn_name in ("run_sandbox_code", "sandbox_write_file"):
+            code_match = _CODE_FIELD_START_RE.search(raw_args)
+            if code_match:
+                partial_code = _decode_json_string_prefix(raw_args[code_match.end():])
+                prev_len = self._last_code_len.get(idx, 0)
+                now = time.monotonic()
+                if len(partial_code) > prev_len and (now - self._last_emit_ts.get(idx, 0.0) >= self._throttle_seconds):
+                    self._last_code_len[idx] = len(partial_code)
+                    self._last_emit_ts[idx] = now
+                    events.append({
+                        "type": "sandbox_code_delta",
+                        "path": current_path or self._last_path.get(idx),
+                        "code": partial_code,
+                        "is_agent_writing": True,
+                    })
+
+        return events
+

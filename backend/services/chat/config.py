@@ -464,6 +464,10 @@ CHAT_TOOLS = [
                         "type": "string",
                         "enum": ["terminal", "editor", "metrics"],
                         "description": "Pestaña a mostrar: 'terminal', 'editor' o 'metrics'."
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Opcional. Archivo del workspace a enfocar en el editor."
                     }
                 },
                 "required": ["action"]
@@ -474,11 +478,144 @@ CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "get_sandbox_state",
-            "description": "Lee el estado actual del Quant Sandbox del usuario: si está abierto, pestaña activa, código Python actual en el editor y último resultado (stdout, stderr, métricas).",
+            "description": "Lee el estado actual del Quant Sandbox del usuario: si está abierto, pestaña activa, archivos del workspace, código activo en el editor y último resultado (stdout, stderr, métricas).",
             "parameters": {
                 "type": "object",
                 "properties": {},
                 "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_list_files",
+            "description": "Lista los archivos y módulos del workspace IDE del Quant Sandbox (rutas, líneas, entrypoint activo y archivo abierto).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "directory": {
+                        "type": "string",
+                        "description": "Opcional. Subcarpeta a filtrar (ej: 'strategies' o 'indicators')."
+                    }
+                },
+                "additionalProperties": False
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_read_file",
+            "description": "Lee el contenido de un archivo específico del workspace IDE del Quant Sandbox (opcionalmente por rango de líneas).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Ruta relativa del archivo (ej: 'main.py', 'strategies/squeeze.py')."
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "Opcional. Línea inicial (base 1)."
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Opcional. Línea final (base 1)."
+                    }
+                },
+                "required": ["path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_write_file",
+            "description": "Crea o actualiza un archivo/módulo en el workspace IDE del Quant Sandbox (persistido en PostgreSQL y visible en tiempo real en el editor UI). Puedes llamar múltiples `sandbox_write_file` en paralelo en un mismo turno para crear proyectos modulares (`indicators/...`, `strategies/...`, `main.py`).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Ruta relativa del archivo (ej: 'indicators/regime.py', 'strategies/ema_rsi.py', 'main.py')."
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Contenido completo del archivo."
+                    },
+                    "open_in_editor": {
+                        "type": "boolean",
+                        "description": "Por defecto true: abre el archivo en el editor de la UI."
+                    },
+                    "set_entrypoint": {
+                        "type": "boolean",
+                        "description": "Opcional. Si es true, marca este archivo como punto de entrada principal al ejecutar."
+                    }
+                },
+                "required": ["path", "content"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_patch_file",
+            "description": "Edita fragmentos específicos de un archivo existente en el Sandbox sin reescribir todo el archivo (mucho más rápido y con menor latencia que `sandbox_write_file`).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Ruta relativa del archivo a editar."
+                    },
+                    "edits": {
+                        "type": "array",
+                        "description": "Lista de reemplazos exactos a aplicar secuencialmente.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old_text": {"type": "string"},
+                                "new_text": {"type": "string"},
+                                "replace_all": {"type": "boolean"}
+                            },
+                            "required": ["old_text", "new_text"]
+                        }
+                    }
+                },
+                "required": ["path", "edits"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_delete_file",
+            "description": "Elimina un archivo del workspace IDE del Quant Sandbox.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Ruta relativa del archivo a eliminar."
+                    }
+                },
+                "required": ["path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_rename_file",
+            "description": "Renombra o mueve un archivo dentro del workspace IDE del Quant Sandbox.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "old_path": {"type": "string"},
+                    "new_path": {"type": "string"}
+                },
+                "required": ["old_path", "new_path"]
             }
         }
     },
@@ -565,13 +702,17 @@ CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_sandbox_code",
-            "description": "Escribe y ejecuta código Python directamente en el Quant Sandbox del usuario (inyectando `df` con el historial OHLCV e indicadores reales, `MARKET_CONTEXT` y `SETUP_PARAMETERS` con el perfil de setup guardado), abriendo automáticamente el panel y mostrando la salida Linux TTY y métricas `[RESULT] Clave: Valor` en vivo. Si hay un error de sintaxis o ejecución en `stderr`, corrígelo y vuelve a ejecutarlo.",
+            "description": "Escribe (opcional) y ejecuta un script o proyecto modular Python en el Quant Sandbox del usuario (inyectando `df`, `MARKET_CONTEXT`, `SETUP_PARAMETERS` y `synapse_ctx`), sin límite artificial de tiempo de ejecución y con salida en tiempo real. Si ya escribiste los módulos con `sandbox_write_file`, puedes omitir `code` y pasar solo `entrypoint` (ej: 'main.py').",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "code": {
                         "type": "string",
-                        "description": "Código Python completo a escribir/ejecutar en el Sandbox. Imprime métricas clave con `print('[RESULT] Nombre: valor')` para poblar el visualizador de Métricas."
+                        "description": "Opcional si el archivo `entrypoint` ya existe en el workspace. Código Python a escribir/ejecutar en `entrypoint`."
+                    },
+                    "entrypoint": {
+                        "type": "string",
+                        "description": "Opcional. Archivo principal a ejecutar dentro del workspace IDE (por defecto 'main.py' o el entrypoint activo)."
                     },
                     "backtest_dataset_id": {
                         "type": "string",
@@ -592,10 +733,9 @@ CHAT_TOOLS = [
                     },
                     "timeout": {
                         "type": "number",
-                        "description": "Tiempo máximo de ejecución en segundos (1.0 a 20.0, por defecto 10.0)."
+                        "description": "Opcional. Tiempo máximo de ejecución en segundos. Omitir para ejecución sin límite de tiempo."
                     }
-                },
-                "required": ["code"]
+                }
             }
         }
     }

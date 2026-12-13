@@ -33,6 +33,7 @@ export const ENDPOINTS = {
   chatSessions: () => `/chat/sessions`,
   chatSessionMessages: (sessionId) => `/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
   chatSessionWelcome: (sessionId) => `/chat/sessions/${encodeURIComponent(sessionId)}/welcome`,
+  chatSessionDraft: (sessionId) => `/chat/sessions/${encodeURIComponent(sessionId)}/draft`,
   chatSession: (sessionId) => `/chat/sessions/${encodeURIComponent(sessionId)}`,
 
   // POST /api/tts  -> síntesis de voz (ruta usada por el frontend)
@@ -40,6 +41,11 @@ export const ENDPOINTS = {
 
   // ── Quant Sandbox endpoints ──
   sandboxRun: () => `/sandbox/run`,
+  sandboxRunStream: () => `/sandbox/run/stream`,
+  sandboxStop: () => `/sandbox/stop`,
+  sandboxWorkspace: () => `/sandbox/workspace`,
+  sandboxFiles: () => `/sandbox/files`,
+  sandboxFilesRename: () => `/sandbox/files/rename`,
   sandboxTemplates: () => `/sandbox/templates`,
   sandboxTemplate: (templateId) => `/sandbox/templates/${encodeURIComponent(templateId)}`,
   sandboxLibraries: () => `/sandbox/libraries`,

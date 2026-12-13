@@ -65,6 +65,13 @@ export function updateChatWelcomeMessage(sessionId, message) {
   })
 }
 
+export function saveChatDraft(sessionId, draftText) {
+  return chatRequest(ENDPOINTS.chatSessionDraft(sessionId), {
+    method: "PATCH",
+    body: { draft_text: draftText },
+  })
+}
+
 export function updateChatPreferences(preferences) {
   return chatRequest(ENDPOINTS.chatPreferences(), {
     method: "PATCH",
