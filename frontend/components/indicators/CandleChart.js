@@ -26,6 +26,7 @@ export default function CandleChart({
   height = 380,
   initialFocus = "latest",
   focusRequest = null,
+  selectedTradeIndex = null,
 }) {
   const hasData = data.length > 0
 
@@ -265,37 +266,48 @@ export default function CandleChart({
   const TradeMarkerShape = ({ cx, cy, marker }) => {
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return <g />
     // B/S sigue la ACCIÓN real del trade, no su posición en el calendario:
-    //  - LONG:  entrada = COMPRA (B ▲ verde) · salida = VENTA (S ▼ rojo)
-    //  - SHORT: entrada = VENTA (S ▼ rojo, abrir corto) · salida = COMPRA (B ▲ verde, cerrar)
+    //  - LONG:  entrada = COMPRA (verde) · salida = VENTA (rojo)
+    //  - SHORT: entrada = VENTA (abrir corto) · salida = COMPRA (cerrar)
     const isShort = String(marker.direction || "").toUpperCase() === "SHORT"
     const isBuy = isShort ? marker.kind === "exit" : marker.kind === "entry"
     const color = isBuy ? "#00f5c4" : "#ff3b69"
     const label = isBuy ? "B" : "S"
+    const isSelected =
+      selectedTradeIndex !== null && marker.tradeIndex === selectedTradeIndex
     const returnLabel = marker.returnPct !== null && marker.kind === "exit"
       ? ` | ${marker.returnPct >= 0 ? "+" : ""}${marker.returnPct.toFixed(2)}%`
       : ""
+    const tooltip = `${isBuy ? "Compra" : "Venta"} · ${marker.kind === "entry" ? "entrada" : "salida"} ${marker.direction || "LONG"} @ ${fmt(marker.price)}${returnLabel}`
+
+    // Trades NO seleccionados: punto limpio estilo TradingView. La decoración
+    // completa (flecha + chip B/S + halo) queda reservada para el trade
+    // seleccionado; con cientos de trades, adornar todos convertía el gráfico
+    // en un montón de puntos rojos/verdes que tapaba las velas.
+    if (!isSelected) {
+      return (
+        <g transform={`translate(${cx} ${cy})`} pointerEvents="none" data-testid={`trade-marker-${marker.key}`}>
+          <title>{tooltip}</title>
+          <circle cx={0} cy={0} r={2.7} fill={color} stroke="#050b0f" strokeWidth={1} />
+        </g>
+      )
+    }
+
     return (
       <g transform={`translate(${cx} ${cy})`} pointerEvents="none" data-testid={`trade-marker-${marker.key}`}>
-        <title>{`${isBuy ? "Compra" : "Venta"} · ${marker.kind === "entry" ? "entrada" : "salida"} ${marker.direction || "LONG"} @ ${fmt(marker.price)}${returnLabel}`}</title>
-        {/* Punto exacto sobre el precio real de compra/venta */}
-        <circle
-          cx={0}
-          cy={0}
-          r={3.8}
-          fill={color}
-          stroke="#050b0f"
-          strokeWidth={1.5}
-        />
+        <title>{tooltip}</title>
+        {/* Punto exacto sobre el precio real de compra/venta + halo de selección */}
+        <circle cx={0} cy={0} r={7.5} fill="none" stroke={color} strokeOpacity={0.45} strokeWidth={1.2} />
+        <circle cx={0} cy={0} r={4.4} fill={color} stroke="#050b0f" strokeWidth={1.5} />
         {/* Flecha direccional: Compra (B) apunta arriba desde abajo; Venta (S) apunta abajo desde arriba */}
         <path
-          d={isBuy ? "M 0 5 L 5 13 L -5 13 Z" : "M 0 -5 L 5 -13 L -5 -13 Z"}
+          d={isBuy ? "M 0 6 L 5 14 L -5 14 Z" : "M 0 -6 L 5 -14 L -5 -14 Z"}
           fill={color}
           stroke="#050b0f"
           strokeWidth={1}
         />
         <rect
           x={-8}
-          y={isBuy ? 14 : -26}
+          y={isBuy ? 15 : -27}
           width={16}
           height={12}
           rx={3}
@@ -306,7 +318,7 @@ export default function CandleChart({
         />
         <text
           x={0}
-          y={isBuy ? 23 : -17}
+          y={isBuy ? 24 : -18}
           fill={color}
           fontSize={8.5}
           fontWeight={700}

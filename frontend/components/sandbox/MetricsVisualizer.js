@@ -328,11 +328,18 @@ function BacktestResults({ series, activeChart, setActiveChart }) {
             height={280}
             initialFocus="trades"
             focusRequest={focusRequest}
+            selectedTradeIndex={tradesList[selectedTradePos]?.index ?? null}
           />
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 pt-2 border-t border-[#142335] text-[10px] font-mono text-slate-400 min-w-0">
-            <span className="whitespace-nowrap"><span className="text-[#00f5c4] font-bold">▲ B</span> Compra</span>
-            <span className="whitespace-nowrap"><span className="text-[#ff3b69] font-bold">▼ S</span> Venta</span>
-            <span className="whitespace-nowrap text-slate-500">SHORT invierte B/S</span>
+            <span className="whitespace-nowrap flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-[#00f5c4] inline-block flex-shrink-0" />
+              Compra
+            </span>
+            <span className="whitespace-nowrap flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-[#ff3b69] inline-block flex-shrink-0" />
+              Venta
+            </span>
+            <span className="whitespace-nowrap text-slate-500">El trade seleccionado muestra B/S · SHORT invierte</span>
             {totalTrades > 0 && (
               <div className="flex flex-wrap items-center gap-1 ml-auto">
                 <button
