@@ -394,12 +394,12 @@ def test_swarm_uses_user_agent_models_invokes_llm_and_verifies_handoff():
     from services.chat.stream import nvidia_chat_stream
 
     custom_models = {
-        "1d": "nvidia-nemotron-bolt",
+        "1d": "nvidia-nemotron",
         "4h": "nvidia-nemotron",
         "1h": "nvidia-nemotron",
         "15m": "nvidia-nemotron-super-vl",
-        "1m": "nvidia-nemotron-bolt",
-        "web": "minimax-m3-1-flash",
+        "1m": "nvidia-nemotron",
+        "web": "nvidia-nemotron-super-vl",
         "prime": "nvidia-nemotron-super-vl",
     }
 
@@ -447,12 +447,12 @@ def test_swarm_uses_user_agent_models_invokes_llm_and_verifies_handoff():
         )
 
     assert syn.orchestrator_model == "nvidia-nemotron-super-vl"
-    assert syn.timeframe_reports["1d"].model_used == "nvidia-nemotron-bolt"
+    assert syn.timeframe_reports["1d"].model_used == "nvidia-nemotron"
     assert syn.timeframe_reports["1d"].execution_mode == "llm"
-    assert "Análisis real ejecutado por nvidia-nemotron-bolt" in syn.timeframe_reports["1d"].llm_analysis
-    assert syn.web_report.model_used == "minimax-m3-1-flash"
+    assert "Análisis real ejecutado por nvidia-nemotron" in syn.timeframe_reports["1d"].llm_analysis
+    assert syn.web_report.model_used == "nvidia-nemotron-super-vl"
     assert syn.web_report.execution_mode == "llm"
-    assert "minimax-m3-1-flash" in called_models
+    assert "nvidia-nemotron-super-vl" in called_models
     assert syn.handoff_manifest["web_completed"] is True
     assert syn.handoff_manifest["models_used"]["prime"] == "nvidia-nemotron-super-vl"
     assert set(syn.handoff_manifest["specialists_completed"]) == {"1d", "4h", "1h", "15m", "1m"}
@@ -471,7 +471,7 @@ def test_swarm_uses_user_agent_models_invokes_llm_and_verifies_handoff():
         specialist_output = syn.timeframe_reports[tf].llm_analysis
         assert specialist_output
         assert f"Specialist Analysis ({tf.upper()}): {specialist_output}" in prompt_text
-    assert "Web Agent Synthesis: Análisis real ejecutado por minimax-m3-1-flash" in prompt_text
+    assert "Web Agent Synthesis: Análisis real ejecutado por nvidia-nemotron-super-vl" in prompt_text
 
     r1 = [b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_selected_market_data","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n']
     r2 = [b'data: {"choices":[{"delta":{"content":"Listo."},"finish_reason":"stop"}]}\n']
@@ -536,7 +536,7 @@ def test_backend_swarm_decline_and_confirmation_gate_and_agent_models_prefs():
     state = {
         "selected_model": "nvidia-nemotron",
         "web_search_enabled": False,
-        "agent_models": {"1d": "nvidia-nemotron-ultra", "prime": "nvidia-nemotron-ultra"},
+        "agent_models": {"1d": "nvidia-nemotron-super-vl", "prime": "nvidia-nemotron-super-vl"},
         "sessions": [{"id": sid, "title": "BTC Analysis", "symbol": "BTCUSDT", "messages": []}],
     }
     headers = {"Authorization": f"Bearer {token}"}
@@ -594,13 +594,13 @@ def test_backend_swarm_decline_and_confirmation_gate_and_agent_models_prefs():
         ok_res = client.patch(
             "/api/chat/preferences",
             headers=headers,
-            json={"agent_models": {"1d": "nvidia-nemotron-bolt", "prime": "minimax-m3-1-flash"}},
+            json={"agent_models": {"1d": "nvidia-nemotron", "prime": "nvidia-nemotron-super-vl"}},
         )
         assert ok_res.status_code == 200
         mock_upd.assert_called_once()
         _, upd_kwargs = mock_upd.call_args
-        assert upd_kwargs["agent_models"]["1d"] == "nvidia-nemotron-bolt"
-        assert upd_kwargs["agent_models"]["prime"] == "minimax-m3-1-flash"
+        assert upd_kwargs["agent_models"]["1d"] == "nvidia-nemotron"
+        assert upd_kwargs["agent_models"]["prime"] == "nvidia-nemotron-super-vl"
 
 
 def test_swarm_default_timeout_is_none_and_waits_for_all_specialists_before_web():
@@ -713,7 +713,7 @@ def test_routes_chat_sse_full_swarm_pipeline_specialists_then_web_then_prime():
     state = {
         "selected_model": "nvidia-nemotron",
         "web_search_enabled": True,
-        "agent_models": {"1d": "nvidia-nemotron-bolt", "web": "minimax-m3-1-flash", "prime": "nvidia-nemotron-super-vl"},
+        "agent_models": {"1d": "nvidia-nemotron", "web": "nvidia-nemotron-super-vl", "prime": "nvidia-nemotron-super-vl"},
         "sessions": [{"id": sid, "title": "ETH Analysis", "symbol": "ETHUSDT", "messages": []}],
     }
     headers = {"Authorization": f"Bearer {token}"}

@@ -63,7 +63,7 @@ class WebIntelReport:
     findings: List[Dict[str, Any]] = field(default_factory=list)
     macro_catalysts: List[str] = field(default_factory=list)
     sentiment_bias: str = "NEUTRAL"  # "POSITIVE" | "NEGATIVE" | "NEUTRAL"
-    model_used: str = "nvidia-nemotron-ultra"
+    model_used: str = "nvidia-nemotron-super-vl"
     summary: str = ""
     llm_synthesis: str = ""
     execution_mode: str = "heuristic"

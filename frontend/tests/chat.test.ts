@@ -316,15 +316,15 @@ describe("AI Chat Agent Services & Telemetry", () => {
       text: async () =>
         JSON.stringify({
           selected_model: "nvidia-nemotron",
-          agent_models: { "1d": "nvidia-nemotron-bolt", prime: "nvidia-nemotron-super-vl" },
+          agent_models: { "1d": "nvidia-nemotron", prime: "nvidia-nemotron-super-vl" },
         }),
     })
     globalThis.fetch = fetchMock
 
     const res = await updateChatPreferences({
-      agent_models: { "1d": "nvidia-nemotron-bolt", prime: "nvidia-nemotron-super-vl" },
+      agent_models: { "1d": "nvidia-nemotron", prime: "nvidia-nemotron-super-vl" },
     })
-    expect(res.agent_models["1d"]).toBe("nvidia-nemotron-bolt")
+    expect(res.agent_models["1d"]).toBe("nvidia-nemotron")
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toContain("/chat/preferences")
     expect(init.method).toBe("PATCH")

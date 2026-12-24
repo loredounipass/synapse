@@ -38,13 +38,13 @@ export const DEFAULT_AGENT_STATUSES = {
 }
 
 export const DEFAULT_AGENT_MODELS = {
-  "1d": "nvidia-nemotron-ultra",
+  "1d": "nvidia-nemotron-super-vl",
   "4h": "nvidia-nemotron-super-vl",
   "1h": "nvidia-nemotron-super-vl",
   "15m": "nvidia-nemotron",
-  "1m": "nvidia-nemotron-bolt",
-  web: "nvidia-nemotron-ultra",
-  prime: "nvidia-nemotron-ultra",
+  "1m": "nvidia-nemotron",
+  web: "nvidia-nemotron-super-vl",
+  prime: "nvidia-nemotron-super-vl",
 }
 
 const DEFINITIONAL_QUESTION_RE =
@@ -292,11 +292,7 @@ export function useChatSession({
         setModels([
           { key: "nvidia-nemotron", name: "Nemotron 3 Nano Omni", provider: "NVIDIA", free: true, reasoning: true },
           { key: "nvidia-nemotron-super-vl", name: "Nemotron 3.5 Super VL 120B A12B", provider: "NVIDIA", free: true, reasoning: true },
-          { key: "nvidia-nemotron-bolt", name: "Nemotron 3.5 Bolt E4B", provider: "NVIDIA", free: true, reasoning: false },
-          { key: "nvidia-nemotron-ultra", name: "Nemotron 3 Ultra 550B", provider: "NVIDIA", free: true, reasoning: true },
-          { key: "minimax-m3-1-flash", name: "MiniMax M3.1 Flash", provider: "MiniMax", free: false, reasoning: true },
-          { key: "moonshotai-kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Moonshot AI", free: false, reasoning: true },
-          { key: "mistralai-mistral-large-4", name: "Mistral Large 4", provider: "Mistral AI", free: false, reasoning: true },
+          { key: "qwen4-35b-a3b", name: "Qwen4 35B A3B", provider: "Qwen", free: true, reasoning: false },
         ])
       }
     }

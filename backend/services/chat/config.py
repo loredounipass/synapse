@@ -20,23 +20,19 @@ REQUEST_TIMEOUT = 180
 # Catalogo de modelos con SUS parametros de inferencia correctos por modelo
 # (verificado contra la API real de integrate.api.nvidia.com y las model cards
 # de build.nvidia.com / docs.nvidia.com).
-#   - temperature/top_p: Los modelos Nemotron-3 / 3.5 y MiniMax M3.1 Flash recomiendan
+#   - temperature/top_p: Los modelos Nemotron-3 / 3.5 recomiendan
 #     temperature=1.0 y top_p=0.95 (estan RL-trained esperando temp alta; usar
 #     0.3 los degrada).
 #   - max_tokens: techo de salida por modelo. Verificado contra la API real:
-#     Nano/Bolt/Super VL tienen tope de max_tokens de 1.048.576; Ultra no lo valida
-#     (>=1M). El peor caso de
+#     Nano/Super VL tienen tope de max_tokens de 1.048.576. El peor caso de
 #     entrada (system prompt con TODOS los indicadores + MTF de 6 marcos + price
 #     action + series + web_search) son ~6.8k tokens y cabe holgadamente en la
 #     ventana, asi que analizar todo NUNCA se limita por entrada. El techo de
 #     SALIDA si importa: en los razonadores el `thinking` comparte presupuesto
-#     con el informe, por eso van a 49152 (~5% del tope); los no-razonadores
-#     emiten solo contenido y van a 32768 (4-5x el informe mas largo posible).
+#     con el informe, por eso van a 49152 (~5% del tope).
 #     finish_reason='length' se recupera ademas con auto-continuacion en
 #     nvidia_chat_stream.
-#   - timeout: los grandes (Ultra 550B, Super VL 120B) son mas lentos -> timeout mayor.
-#   - Kimi K3.1 Pro expone temperature, pero deja top_p fijo y no admite
-#     tool_choice en el endpoint NVIDIA; su configuracion omite ambos.
+#   - timeout: los grandes (Super VL 120B) son mas lentos -> timeout mayor.
 AVAILABLE_MODELS = {
     "nvidia-nemotron": {
         "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
@@ -66,72 +62,19 @@ AVAILABLE_MODELS = {
             "chat_template_kwargs": {"enable_thinking": True},
         },
     },
-    "nvidia-nemotron-bolt": {
-        "id": "nvidia/nemotron-3.5-bolt-e4b",
-        "name": "Nemotron 3.5 Bolt E4B",
-        "provider": "NVIDIA",
+    "qwen4-35b-a3b": {
+        "id": "qwen/qwen4-35b-a3b",
+        "name": "Qwen4 35B A3B",
+        "provider": "Qwen",
         "free": True,
         "reasoning": False,
-        "temperature": 1.0,
-        "top_p": 0.95,
+        "temperature": 0.7,
+        "top_p": 0.9,
         "max_tokens": 32768,
         "stream": True,
         "timeout": 180,
     },
-    "nvidia-nemotron-ultra": {
-        "id": "nvidia/nemotron-3-ultra-550b-a55b",
-        "name": "Nemotron 3 Ultra 550B",
-        "provider": "NVIDIA",
-        "free": True,
-        "reasoning": True,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "max_tokens": 49152,
-        "stream": True,
-        "timeout": 240,
-    },
-    "minimax-m3-1-flash": {
-        "id": "minimaxai/minimax-m3.1-flash",
-        "name": "MiniMax M3.1 Flash",
-        "provider": "MiniMax",
-        "free": False,
-        "reasoning": True,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "max_tokens": 262144,
-        "casual_max_tokens": 262144,
-        "stream": True,
-        "timeout": 180,
-        "request_options": {"seed": 0},
-    },
-    "moonshotai-kimi-k3.1-pro": {
-        "id": "moonshotai/kimi-k3.1-pro",
-        "name": "Kimi K3.1 Pro",
-        "provider": "Moonshot AI",
-        "free": False,
-        "reasoning": True,
-        "temperature": 1.0,
-        "max_tokens": 16384,
-        "casual_max_tokens": 16384,
-        "stream": True,
-        "timeout": 240,
-        "supports_tool_choice": False,
-        "request_options": {"seed": 0, "reasoning_effort": "low"},
-    },
-    "mistralai-mistral-large-4": {
-        "id": "mistralai/mistral-large-4-1t-a52b",
-        "name": "Mistral Large 4",
-        "provider": "Mistral AI",
-        "free": False,
-        "reasoning": True,
-        "temperature": 1.0,
-        "top_p": 0.95,
-        "max_tokens": 16384,
-        "casual_max_tokens": 16384,
-        "stream": True,
-        "timeout": 240,
-        "request_options": {"seed": 0, "reasoning_effort": "high"},
-    },
+
 }
 
 
@@ -141,13 +84,13 @@ AVAILABLE_MODELS = {
 SWARM_AGENT_KEYS = ("1d", "4h", "1h", "15m", "1m", "web", "prime")
 
 DEFAULT_AGENT_MODELS = {
-    "1d": "nvidia-nemotron-ultra",
+    "1d": "nvidia-nemotron-super-vl",
     "4h": "nvidia-nemotron-super-vl",
     "1h": "nvidia-nemotron-super-vl",
     "15m": "nvidia-nemotron",
-    "1m": "nvidia-nemotron-bolt",
-    "web": "nvidia-nemotron-ultra",
-    "prime": "nvidia-nemotron-ultra",
+    "1m": "nvidia-nemotron",
+    "web": "nvidia-nemotron-super-vl",
+    "prime": "nvidia-nemotron-super-vl",
 }
 
 

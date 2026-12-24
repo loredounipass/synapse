@@ -15,13 +15,13 @@ const SWARM_AGENTS_META = [
 ]
 
 const ASYMMETRIC_PRESET = {
-  "1d": "nvidia-nemotron-ultra",
+  "1d": "nvidia-nemotron-super-vl",
   "4h": "nvidia-nemotron-super-vl",
   "1h": "nvidia-nemotron-super-vl",
   "15m": "nvidia-nemotron",
-  "1m": "nvidia-nemotron-bolt",
-  web: "nvidia-nemotron-ultra",
-  prime: "nvidia-nemotron-ultra",
+  "1m": "nvidia-nemotron",
+  web: "nvidia-nemotron-super-vl",
+  prime: "nvidia-nemotron-super-vl",
 }
 
 /**
@@ -179,13 +179,13 @@ export default function ModelSelectorModal({
                 type="button"
                 onClick={() =>
                   applyPreset({
-                    "1d": "nvidia-nemotron-ultra",
-                    "4h": "nvidia-nemotron-ultra",
+                    "1d": "nvidia-nemotron-super-vl",
+                    "4h": "nvidia-nemotron-super-vl",
                     "1h": "nvidia-nemotron-super-vl",
                     "15m": "nvidia-nemotron-super-vl",
                     "1m": "nvidia-nemotron",
-                    web: "nvidia-nemotron-ultra",
-                    prime: "nvidia-nemotron-ultra",
+                    web: "nvidia-nemotron-super-vl",
+                    prime: "nvidia-nemotron-super-vl",
                   })
                 }
                 className="px-2 py-1 rounded-md text-[10px] font-mono border border-cyan-500/35 text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 transition-colors"
@@ -198,9 +198,9 @@ export default function ModelSelectorModal({
                   applyPreset({
                     "1d": "nvidia-nemotron",
                     "4h": "nvidia-nemotron",
-                    "1h": "nvidia-nemotron-bolt",
-                    "15m": "nvidia-nemotron-bolt",
-                    "1m": "nvidia-nemotron-bolt",
+                    "1h": "nvidia-nemotron",
+                    "15m": "nvidia-nemotron",
+                    "1m": "nvidia-nemotron",
                     web: "nvidia-nemotron",
                     prime: "nvidia-nemotron-super-vl",
                   })
