@@ -330,8 +330,9 @@ function BacktestResults({ series, activeChart, setActiveChart }) {
             focusRequest={focusRequest}
           />
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 pt-2 border-t border-[#142335] text-[10px] font-mono text-slate-400 min-w-0">
-            <span className="whitespace-nowrap"><span className="text-[#00f5c4] font-bold">▲ B</span> Entrada</span>
-            <span className="whitespace-nowrap"><span className="text-[#ff3b69] font-bold">▼ S</span> Salida</span>
+            <span className="whitespace-nowrap"><span className="text-[#00f5c4] font-bold">▲ B</span> Compra</span>
+            <span className="whitespace-nowrap"><span className="text-[#ff3b69] font-bold">▼ S</span> Venta</span>
+            <span className="whitespace-nowrap text-slate-500">SHORT invierte B/S</span>
             {totalTrades > 0 && (
               <div className="flex flex-wrap items-center gap-1 ml-auto">
                 <button
@@ -373,6 +374,14 @@ function BacktestResults({ series, activeChart, setActiveChart }) {
               {tradesList.map((trade, idx) => {
                 const isPos = (trade.returnPct ?? 0) >= 0
                 const isSelected = idx === selectedTradePos
+                // En un SHORT la entrada es una VENTA (abrir corto) y la salida
+                // es una COMPRA (cerrar): los rótulos B/S y sus colores siguen
+                // la acción real, no la posición entrada/salida.
+                const isShort = String(trade.direction || "").toUpperCase() === "SHORT"
+                const entryLabel = isShort ? "S" : "B"
+                const exitLabel = isShort ? "B" : "S"
+                const entryCls = isShort ? "text-[#ff3b69]" : "text-[#00f5c4]"
+                const exitCls = isShort ? "text-[#00f5c4]" : "text-[#ff3b69]"
                 return (
                   <button
                     key={`trade-row-${trade.index}`}
@@ -386,13 +395,21 @@ function BacktestResults({ series, activeChart, setActiveChart }) {
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span className="text-slate-500">#{idx + 1}</span>
-                      <span className="text-cyan-300 font-semibold">{trade.direction}</span>
-                      <span className="text-[#00f5c4] truncate">
-                        B {trade.entryTime || ""} @ ${Number(trade.entryPrice ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                      <span
+                        className={`font-semibold px-1 rounded border text-[9px] ${
+                          isShort
+                            ? "text-[#ff3b69] bg-[#ff3b69]/10 border-[#ff3b69]/30"
+                            : "text-[#00f5c4] bg-[#00f5c4]/10 border-[#00f5c4]/30"
+                        }`}
+                      >
+                        {trade.direction || "LONG"}
+                      </span>
+                      <span className={`${entryCls} truncate`}>
+                        {entryLabel} {trade.entryTime || ""} @ ${Number(trade.entryPrice ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
                       </span>
                       <span className="text-slate-500">→</span>
-                      <span className="text-[#ff3b69] truncate">
-                        S {trade.exitTime || ""} @ ${Number(trade.exitPrice ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                      <span className={`${exitCls} truncate`}>
+                        {exitLabel} {trade.exitTime || ""} @ ${Number(trade.exitPrice ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
                       </span>
                     </span>
                     {trade.returnPct !== null && (

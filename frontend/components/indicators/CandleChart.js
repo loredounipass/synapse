@@ -264,15 +264,19 @@ export default function CandleChart({
 
   const TradeMarkerShape = ({ cx, cy, marker }) => {
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return <g />
-    const isEntry = marker.kind === "entry"
-    const color = isEntry ? "#00f5c4" : "#ff3b69"
-    const label = isEntry ? "B" : "S"
-    const returnLabel = marker.returnPct !== null && !isEntry
+    // B/S sigue la ACCIÓN real del trade, no su posición en el calendario:
+    //  - LONG:  entrada = COMPRA (B ▲ verde) · salida = VENTA (S ▼ rojo)
+    //  - SHORT: entrada = VENTA (S ▼ rojo, abrir corto) · salida = COMPRA (B ▲ verde, cerrar)
+    const isShort = String(marker.direction || "").toUpperCase() === "SHORT"
+    const isBuy = isShort ? marker.kind === "exit" : marker.kind === "entry"
+    const color = isBuy ? "#00f5c4" : "#ff3b69"
+    const label = isBuy ? "B" : "S"
+    const returnLabel = marker.returnPct !== null && marker.kind === "exit"
       ? ` | ${marker.returnPct >= 0 ? "+" : ""}${marker.returnPct.toFixed(2)}%`
       : ""
     return (
       <g transform={`translate(${cx} ${cy})`} pointerEvents="none" data-testid={`trade-marker-${marker.key}`}>
-        <title>{`${label === "B" ? "Entry" : "Exit"} ${marker.direction}: ${fmt(marker.price)}${returnLabel}`}</title>
+        <title>{`${isBuy ? "Compra" : "Venta"} · ${marker.kind === "entry" ? "entrada" : "salida"} ${marker.direction || "LONG"} @ ${fmt(marker.price)}${returnLabel}`}</title>
         {/* Punto exacto sobre el precio real de compra/venta */}
         <circle
           cx={0}
@@ -282,16 +286,16 @@ export default function CandleChart({
           stroke="#050b0f"
           strokeWidth={1.5}
         />
-        {/* Flecha direccional: Entrada (B) apunta arriba desde abajo; Salida (S) apunta abajo desde arriba */}
+        {/* Flecha direccional: Compra (B) apunta arriba desde abajo; Venta (S) apunta abajo desde arriba */}
         <path
-          d={isEntry ? "M 0 5 L 5 13 L -5 13 Z" : "M 0 -5 L 5 -13 L -5 -13 Z"}
+          d={isBuy ? "M 0 5 L 5 13 L -5 13 Z" : "M 0 -5 L 5 -13 L -5 -13 Z"}
           fill={color}
           stroke="#050b0f"
           strokeWidth={1}
         />
         <rect
           x={-8}
-          y={isEntry ? 14 : -26}
+          y={isBuy ? 14 : -26}
           width={16}
           height={12}
           rx={3}
@@ -302,7 +306,7 @@ export default function CandleChart({
         />
         <text
           x={0}
-          y={isEntry ? 23 : -17}
+          y={isBuy ? 23 : -17}
           fill={color}
           fontSize={8.5}
           fontWeight={700}

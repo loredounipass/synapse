@@ -163,6 +163,8 @@ export default function CodeSandboxPanel({
             entrypointPath={entrypointPath}
             symbol={symbol}
             interval={interval}
+            fileList={fileList}
+            onRunEntrypoint={(entrypoint) => runCode(undefined, { entrypoint: entrypoint || null })}
           />
         </div>
 
