@@ -69,6 +69,12 @@ def _prepare_run_inputs(data: dict, owner_id):
 
     use_workspace = bool(data.get("use_workspace", False))
 
+    # Validate code is not empty BEFORE attempting to load workspace
+    # If code is explicitly provided (even if whitespace), check it first
+    if code is not None and data.get("code") is not None:
+        if not code.strip():
+            return None, (jsonify({"error": "El campo 'code' es obligatorio."}), 400)
+
     if files is None and (use_workspace or not code.strip()) and owner_id and sandbox_store.is_valid_uuid(owner_id):
         try:
             ws_files, ws_entry = sandbox_store.get_workspace_files_map(owner_id)
