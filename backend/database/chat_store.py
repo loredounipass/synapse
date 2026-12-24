@@ -124,6 +124,7 @@ def _migrate_setup_columns(connection):
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )""",
         "ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS agent_models JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE chat_preferences ADD COLUMN IF NOT EXISTS swarm_enabled BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS draft_text TEXT NOT NULL DEFAULT ''",
         """CREATE TABLE IF NOT EXISTS sandbox_workspaces (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -197,7 +198,7 @@ def get_state(owner_id):
         _ensure_preferences(cursor, owner_id)
         cursor.execute(
             """
-            SELECT selected_model, web_search_enabled, agent_models
+            SELECT selected_model, web_search_enabled, swarm_enabled, agent_models
             FROM chat_preferences
             WHERE owner_id = %s
             """,
@@ -251,6 +252,7 @@ def get_state(owner_id):
         return {
             "selected_model": preferences["selected_model"],
             "web_search_enabled": preferences["web_search_enabled"],
+            "swarm_enabled": bool(preferences.get("swarm_enabled", False)),
             "agent_models": raw_agent_models if isinstance(raw_agent_models, dict) else {},
             "sessions": sessions,
         }
@@ -318,7 +320,7 @@ def update_session_draft(owner_id, session_id, draft_text):
         return cursor.rowcount > 0
 
 
-def update_preferences(owner_id, selected_model=None, web_search_enabled=None, agent_models=None):
+def update_preferences(owner_id, selected_model=None, web_search_enabled=None, swarm_enabled=None, agent_models=None):
     with get_connection() as connection, connection.cursor() as cursor:
         _ensure_preferences(cursor, owner_id)
         if selected_model is not None:
@@ -338,6 +340,15 @@ def update_preferences(owner_id, selected_model=None, web_search_enabled=None, a
                 WHERE owner_id = %s
                 """,
                 (web_search_enabled, owner_id),
+            )
+        if swarm_enabled is not None:
+            cursor.execute(
+                """
+                UPDATE chat_preferences
+                SET swarm_enabled = %s, updated_at = NOW()
+                WHERE owner_id = %s
+                """,
+                (swarm_enabled, owner_id),
             )
         if isinstance(agent_models, dict):
             cursor.execute(

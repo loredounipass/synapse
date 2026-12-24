@@ -167,7 +167,7 @@ def nvidia_chat_stream(
                 else:
                     comp_list = [
                         tf for tf, rep in tf_reps.items()
-                        if isinstance(rep, dict) and rep.get("execution_mode") not in ("error", "timeout")
+                        if isinstance(rep, dict) and rep.get("execution_mode") not in ("error", "timeout", "no_data")
                     ]
                 fail_list = manifest.get("specialists_failed") or []
                 expected_count = manifest.get("specialists_expected", 5)

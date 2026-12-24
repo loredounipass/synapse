@@ -66,6 +66,7 @@ def run_web_intelligence(
     queries = formulate_targeted_queries(hypothesis)
 
     executed_queries = []
+    failed_queries = 0
     all_findings = []
     macro_catalysts = []
     positive_signals = 0
@@ -76,8 +77,14 @@ def run_web_intelligence(
             executed_queries.append(q)
             res = search_executor(query=q, max_results=max_results_per_query, search_type="news")
             if not isinstance(res, dict):
+                failed_queries += 1
                 continue
-            
+            if res.get("error"):
+                # El proveedor de búsqueda reportó fallo explícito para esta query
+                failed_queries += 1
+                logger.warning(f"[WebIntelligenceAgent] Query '{q}' devolvió error: {res.get('error')}")
+                continue
+
             results = res.get("results") or []
             for item in results:
                 title = item.get("title", "")
@@ -108,6 +115,7 @@ def run_web_intelligence(
                     macro_catalysts.append(title[:80])
 
         except Exception as e:
+            failed_queries += 1
             logger.warning(f"[WebIntelligenceAgent] Error ejecutando query '{q}': {e}")
 
     # Determinar sesgo de sentimiento general de la web
@@ -118,18 +126,28 @@ def run_web_intelligence(
     else:
         sentiment_bias = "NEUTRAL"
 
-    summary_parts = [
+    # Si TODAS las búsquedas dirigidas fallaron, el agente web no cumplió su
+    # misión: se marca execution_mode='error' para que el orquestador emita el
+    # estado FALLO (rojo) en la barra ENJAMBRE de la UI.
+    web_failed = bool(queries) and failed_queries >= len(queries)
+
+    summary_parts = []
+    if web_failed:
+        summary_parts.append(
+            f"Fallo del agente web: las {failed_queries} búsquedas dirigidas no pudieron ejecutarse."
+        )
+    summary_parts.extend([
         f"Se ejecutaron {len(executed_queries)} búsquedas dirigidas.",
         f"Sentimiento web detectado: {sentiment_bias}.",
-    ]
+    ])
     if macro_catalysts:
         summary_parts.append(f"Catalizadores identificados: {'; '.join(macro_catalysts[:2])}.")
     else:
         summary_parts.append("No se observan noticias atípicas de impacto inmediato.")
 
     llm_synthesis = ""
-    execution_mode = "heuristic"
-    if use_llm and all_findings:
+    execution_mode = "error" if web_failed else "heuristic"
+    if not web_failed and use_llm and all_findings:
         web_ctx = {
             "symbol": hypothesis.symbol,
             "technical_bias": hypothesis.dominant_bias,

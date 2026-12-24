@@ -348,6 +348,11 @@ def chat_endpoint():
 
                     t = threading.Thread(target=_run_swarm, daemon=True)
                     t.start()
+                    # Última vista de cada agente: si el enjambre crashea, los agentes
+                    # que no llegaron a un estado terminal (done/error) se marcan como
+                    # FALLO para que la UI los muestre en rojo en vez de dejar puntos
+                    # verdes colgados.
+                    last_agent_status = {}
                     while True:
                         try:
                             ev = evt_queue.get(timeout=_SSE_KEEPALIVE_SECONDS)
@@ -358,6 +363,8 @@ def chat_endpoint():
                             continue
                         if ev is None:
                             break
+                        if ev.get('type') == 'agent_status' and ev.get('agent'):
+                            last_agent_status[ev['agent']] = ev.get('status')
                         yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
                     t.join(timeout=2.0)
                     if 'syn' in swarm_box:
@@ -365,6 +372,9 @@ def chat_endpoint():
                     elif 'err' in swarm_box:
                         logger.warning(f"[Chat] Error en enjambre asimétrico SSE: {swarm_box['err']}")
                         indicator_data['swarm_error'] = str(swarm_box['err'])
+                        for agent_key in ('1d', '4h', '1h', '15m', '1m', 'web'):
+                            if last_agent_status.get(agent_key) not in ('done', 'error'):
+                                yield f"data: {json.dumps({'type': 'agent_status', 'agent': agent_key, 'status': 'error', 'detail': str(swarm_box['err'])}, ensure_ascii=False)}\n\n"
 
                 stream_queue = queue.Queue()
                 stop_event = threading.Event()

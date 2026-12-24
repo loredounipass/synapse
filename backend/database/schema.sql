@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS chat_preferences (
     owner_id UUID PRIMARY KEY,
     selected_model TEXT NOT NULL DEFAULT 'nvidia-nemotron',
     web_search_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    swarm_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     legacy_imported BOOLEAN NOT NULL DEFAULT FALSE,
     agent_models JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

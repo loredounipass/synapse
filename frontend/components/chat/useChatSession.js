@@ -117,12 +117,21 @@ export function useChatSession({
   // Habilidad de busqueda web (DuckDuckGo). Persistente entre sesiones; solo
   // afecta el payload y el estado del boton (no la estructura renderizada).
   const [webSearchEnabled, setWebSearchEnabledState] = useState(false)
+  // Enjambre multiagente (5 especialistas MTF + WEB). Persistente entre
+  // sesiones: cuando está ACTIVO, los prompts de análisis profundo ejecutan el
+  // enjambre automáticamente (swarm_decision=confirmed) sin tarjeta de
+  // confirmación; cuando está INACTIVO se envían como declinados y el enjambre
+  // nunca se lanza.
+  const [swarmEnabled, setSwarmEnabledState] = useState(false)
   const [typingText, setTypingText] = useState("")
   const [isTyping, setIsTyping] = useState(false)
   const [streamingThought, setStreamingThought] = useState("")
   const [subagentsRunning, setSubagentsRunning] = useState(false)
   const [isThinking, setIsThinking] = useState(false)
   const [agentStatuses, setAgentStatuses] = useState(DEFAULT_AGENT_STATUSES)
+  // Último detalle de error por agente (ej. "Sin datos disponibles", "timeout"):
+  // se muestra en el tooltip de la barra ENJAMBRE para explicar el fallo.
+  const [agentDetails, setAgentDetails] = useState({})
 
   const transitionRunningAgents = (nextStatus, { forcePrime = false } = {}) => {
     setAgentStatuses((prev) => {
@@ -400,6 +409,7 @@ export function useChatSession({
         setSelectedModelState(state.selected_model || "nvidia-nemotron")
         setAgentModelsState({ ...DEFAULT_AGENT_MODELS, ...(state.agent_models || {}) })
         setWebSearchEnabledState(Boolean(state.web_search_enabled))
+        setSwarmEnabledState(Boolean(state.swarm_enabled))
         setSessions(state.sessions)
         let savedSessionId = null
         try {
@@ -723,6 +733,7 @@ export function useChatSession({
       web: "idle",
       prime: confirmedSwarm ? "idle" : "running",
     })
+    setAgentDetails({})
 
     try {
       // Armamos el watchdog ANTES del fetch: sin esto, un backend colgado que
@@ -876,8 +887,41 @@ export function useChatSession({
                 ...prev,
                 [key]: parsed.status,
               }))
+              // Conserva el motivo del fallo (si viene) para el tooltip; si el
+              // agente vuelve a un estado sano, limpia el detalle obsoleto.
+              if (parsed.detail) {
+                setAgentDetails((prev) => ({ ...prev, [key]: String(parsed.detail) }))
+              } else {
+                setAgentDetails((prev) => {
+                  if (!(key in prev)) return prev
+                  const next = { ...prev }
+                  delete next[key]
+                  return next
+                })
+              }
             } else if (parsed.type === "swarm_handoff") {
               memoryMeta.push({ ...parsed, tool: "swarm_handoff", name: "swarm_handoff" })
+              // Backstop: garantiza que los agentes que fallaron queden en ROJO
+              // aunque algún evento agent_status individual se haya perdido.
+              setAgentStatuses((prev) => {
+                const next = { ...prev }
+                ;(parsed.specialists_failed || []).forEach((tf) => {
+                  const k = String(tf).toLowerCase()
+                  if (k in next) next[k] = "error"
+                })
+                ;(parsed.specialists_completed || []).forEach((tf) => {
+                  const k = String(tf).toLowerCase()
+                  if (k in next && next[k] !== "error") next[k] = "done"
+                })
+                if (parsed.web_enabled) {
+                  if (parsed.web_error) next.web = "error"
+                  else if (parsed.web_completed) next.web = "done"
+                }
+                return next
+              })
+              if (parsed.web_error) {
+                setAgentDetails((prev) => ({ ...prev, web: String(parsed.web_error) }))
+              }
             } else if (parsed.type === "swarm_confirmation_required") {
               streamFinished = true
               setPendingSwarmPrompt(trimmed)
@@ -895,6 +939,7 @@ export function useChatSession({
               setIsThinking(false)
               setSubagentsRunning(false)
               setAgentStatuses(DEFAULT_AGENT_STATUSES)
+              setAgentDetails({})
               return
             } else if (parsed.type === "tool") {
               memoryMeta.push(parsed)
@@ -1004,6 +1049,10 @@ export function useChatSession({
             console.error("Could not save chat timeout message.", saveError)
           })
           setMessages((prev) => [...prev, errorMessage])
+          // El watchdog abortó el stream: los agentes que quedaron corriendo
+          // nunca completaron, así que se marcan en ROJO en vez de dejarlos
+          // en verde colgado.
+          transitionRunningAgents("error", { forcePrime: true })
         }
         return
       }
@@ -1067,30 +1116,15 @@ export function useChatSession({
     }
 
     if (isDeepAnalysisPrompt(trimmed, meta)) {
-      const userMsg = {
-        role: "user",
-        content: trimmed,
-        timestamp: Date.now(),
-        meta: typeof meta === "object" && meta ? meta : null,
-      }
-      const confirmMsg = {
-        role: "assistant",
-        type: "swarm_confirmation",
-        content: "",
-        timestamp: Date.now(),
-      }
-      setMessages((prev) => [
-        ...prev.filter((m) => m.type !== "swarm_confirmation"),
-        userMsg,
-        confirmMsg,
-      ])
-      setPendingSwarmPrompt(trimmed)
-      setPendingSwarmMeta(userMsg.meta)
-      pendingSwarmSaveRef.current = saveChatMessage(activeSessionId, userMsg).catch((err) => {
-        console.error("Could not save user prompt before confirmation.", err)
+      // El toggle ENJAMBRE (Quick Actions) es el control de activación:
+      //  - ACTIVO: el enjambre se auto-confirma y se ejecuta al instante
+      //    (swarm_decision=confirmed) sin tarjeta de confirmación.
+      //  - INACTIVO: el mensaje se envía como declinado (swarm_decision=declined)
+      //    para que el backend no pida confirmación ni lance especialistas.
+      await executeChatStream(trimmed, meta, {
+        confirmedSwarm: swarmEnabled,
+        skipUserAppend: false,
       })
-      isAutoScrollPausedRef.current = false
-      setTimeout(() => scrollChatToBottom(), 50)
       return
     }
 
@@ -1165,6 +1199,22 @@ export function useChatSession({
     })
   }
 
+  // Activa/desactiva el Enjambre Multiagente desde la barra de Quick Actions.
+  // Persistente entre sesiones (mismo patrón optimista + rollback que Web Search).
+  const toggleSwarm = () => {
+    const nextValue = !swarmEnabled
+    setSwarmEnabledState(nextValue)
+    updateChatPreferences({ swarm_enabled: nextValue }).catch((error) => {
+      setSwarmEnabledState(!nextValue)
+      setMessages((prev) => [...prev, {
+        role: "assistant",
+        content: `! ERROR: No se pudo guardar la preferencia del enjambre. ${error.message}`,
+        timestamp: Date.now(),
+        isError: true,
+      }])
+    })
+  }
+
   return {
     sessions,
     activeSessionId,
@@ -1186,6 +1236,7 @@ export function useChatSession({
     isThinking,
     subagentsRunning,
     agentStatuses,
+    agentDetails,
     marketTelemetry,
     inputRef,
     chatContainerRef,
@@ -1193,6 +1244,8 @@ export function useChatSession({
     toggleTTS,
     webSearchEnabled,
     toggleWebSearch,
+    swarmEnabled,
+    toggleSwarm,
     createNewSession,
     switchSession,
     deleteSession,

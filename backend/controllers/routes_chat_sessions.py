@@ -70,6 +70,7 @@ def update_chat_preferences():
         return jsonify({"error": "JSON object body required."}), 400
     selected_model = data.get("selected_model")
     web_search_enabled = data.get("web_search_enabled")
+    swarm_enabled = data.get("swarm_enabled")
     raw_agent_models = data.get("agent_models")
     if selected_model is not None and (
         not isinstance(selected_model, str) or selected_model not in MODEL_KEYS
@@ -77,6 +78,8 @@ def update_chat_preferences():
         return jsonify({"error": "Unknown chat model."}), 400
     if web_search_enabled is not None and not isinstance(web_search_enabled, bool):
         return jsonify({"error": "web_search_enabled must be a boolean."}), 400
+    if swarm_enabled is not None and not isinstance(swarm_enabled, bool):
+        return jsonify({"error": "swarm_enabled must be a boolean."}), 400
     validated_agent_models = None
     if raw_agent_models is not None:
         if not isinstance(raw_agent_models, dict):
@@ -91,12 +94,18 @@ def update_chat_preferences():
         validated_agent_models = normalize_agent_models(
             raw_agent_models, base_models=current_state.get("agent_models")
         )
-    if selected_model is None and web_search_enabled is None and validated_agent_models is None:
+    if (
+        selected_model is None
+        and web_search_enabled is None
+        and swarm_enabled is None
+        and validated_agent_models is None
+    ):
         return jsonify({"error": "At least one preference is required."}), 400
     chat_store.update_preferences(
         owner_id,
         selected_model=selected_model,
         web_search_enabled=web_search_enabled,
+        swarm_enabled=swarm_enabled,
         agent_models=validated_agent_models,
     )
     return jsonify(_get_chat_state(owner_id))

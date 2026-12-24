@@ -219,6 +219,7 @@ export default function AiChat({
           {/* Barra compacta de estado en tiempo real de los agentes */}
           <AgentSwarmStatusBar
             agentStatuses={chat.agentStatuses}
+            agentDetails={chat.agentDetails}
             agentModels={chat.agentModels}
             models={chat.models}
           />
@@ -257,6 +258,8 @@ export default function AiChat({
             agentModels={chat.agentModels}
             setAgentModels={chat.setAgentModels}
             currentModelName={chat.currentModelName}
+            swarmEnabled={chat.swarmEnabled}
+            onToggleSwarm={chat.toggleSwarm}
             webSearchEnabled={chat.webSearchEnabled}
             onToggleWebSearch={chat.toggleWebSearch}
           />

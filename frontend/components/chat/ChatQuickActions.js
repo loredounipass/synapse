@@ -30,6 +30,8 @@ export default function ChatQuickActions({
   agentModels,
   setAgentModels,
   currentModelName = "Nemotron 3 Nano Omni",
+  swarmEnabled = false,
+  onToggleSwarm,
   webSearchEnabled = false,
   onToggleWebSearch,
 }) {
@@ -101,6 +103,8 @@ export default function ChatQuickActions({
           setIsModelOpen(false)
           setIsOpen(true)
         }}
+        swarmEnabled={swarmEnabled}
+        onToggleSwarm={onToggleSwarm}
         webSearchEnabled={webSearchEnabled}
         onToggleWebSearch={onToggleWebSearch}
         currentModelName={currentModelName}

@@ -1,17 +1,20 @@
 "use client"
 
 import React from "react"
-import { Layers, Globe, Cpu, ChevronDown } from "lucide-react"
+import { Layers, Globe, Cpu, ChevronDown, Bug } from "lucide-react"
 
 /**
  * Barra inferior del compositor de acciones: botón que abre la ventana de
- * acciones rápidas, toggle de búsqueda web (DuckDuckGo) y botón que abre el
- * selector de modelo. Presentación pura — recibe el estado y despacha
- * intenciones (onOpenActions / onToggleWebSearch / onOpenModels).
+ * acciones rápidas, toggle del Enjambre Multiagente (ON/OFF), toggle de
+ * búsqueda web (DuckDuckGo) y botón que abre el selector de modelo.
+ * Presentación pura — recibe el estado y despacha intenciones
+ * (onOpenActions / onToggleSwarm / onToggleWebSearch / onOpenModels).
  */
 export default function QuickActionsToolbar({
   actionCount,
   onOpenActions,
+  swarmEnabled = false,
+  onToggleSwarm,
   webSearchEnabled = false,
   onToggleWebSearch,
   currentModelName = "Nemotron 3 Nano Omni",
@@ -30,6 +33,32 @@ export default function QuickActionsToolbar({
         <span className="hidden sm:inline">Estrategias y Análisis</span>
         <span className="text-[8px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 px-1 py-px rounded-full font-bold">
           {actionCount}
+        </span>
+      </button>
+
+      {/* Enjambre Multiagente (5 especialistas MTF + WEB) — toggle ON/OFF */}
+      <button
+        type="button"
+        onClick={onToggleSwarm}
+        aria-pressed={swarmEnabled}
+        title="Enjambre Multiagente Woody Prime. ACTÍVALO para que los análisis profundos ejecuten automáticamente a los 5 especialistas (1D/4H/1H/15M/1M) + WEB, o DESACTÍVALO para responder sin enjambre"
+        className={`flex-shrink-0 text-[10px] sm:text-[11px] font-mono px-2 sm:px-2.5 py-1 rounded-full transition-all cursor-pointer whitespace-nowrap shadow-sm flex items-center gap-1.5 active:scale-95 border ${
+          swarmEnabled
+            ? "bg-amber-500/20 border-amber-400/60 text-amber-200"
+            : "bg-[#09151d] border-slate-700/60 text-slate-400 hover:border-slate-500/60 hover:text-slate-200"
+        }`}
+      >
+        <Bug className={`w-3 h-3 ${swarmEnabled ? "text-amber-300" : "text-slate-500"}`} />
+        <span className="hidden sm:inline">Enjambre</span>
+        <span className="sm:hidden">Enj</span>
+        <span
+          className={`text-[8px] font-bold px-1 py-px rounded-full border ${
+            swarmEnabled
+              ? "text-amber-200 bg-amber-500/20 border-amber-400/50"
+              : "text-slate-500 bg-slate-800/40 border-slate-700"
+          }`}
+        >
+          {swarmEnabled ? "ON" : "OFF"}
         </span>
       </button>
 

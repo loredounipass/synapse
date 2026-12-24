@@ -145,8 +145,16 @@ def run_asymmetric_swarm(
                 try:
                     rep = fut.result()
                     timeframe_reports[rep.timeframe] = rep
-                    specialists_completed.append(rep.timeframe)
-                    _emit(rep.timeframe, "done")
+                    # Un especialista que no pudo completar su auditoría (sin datos
+                    # del proveedor, error interno o timeout) se reporta como FALLO
+                    # para que la UI lo marque en rojo, aunque el worker no haya
+                    # lanzado una excepción.
+                    if rep.execution_mode in ("error", "timeout", "no_data"):
+                        specialists_failed.append(tf)
+                        _emit(tf, "error", rep.notes or f"execution_mode={rep.execution_mode}")
+                    else:
+                        specialists_completed.append(rep.timeframe)
+                        _emit(rep.timeframe, "done")
                 except Exception as e:
                     logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
                     specialists_failed.append(tf)
@@ -267,7 +275,12 @@ def run_asymmetric_swarm(
                 model_name=resolved_models.get("web"),
                 use_llm=use_llm,
             )
-            _emit("web", "done")
+            if web_report.execution_mode == "error":
+                # Todas las búsquedas del agente web fallaron: reportar FALLO (rojo)
+                web_error = web_report.summary or "El agente web no pudo ejecutar ninguna búsqueda"
+                _emit("web", "error", web_error)
+            else:
+                _emit("web", "done")
             logger.info(
                 f"[WoodySwarm] Etapa 3 Web completada para {symbol}: "
                 f"sentiment={web_report.sentiment_bias} findings={len(web_report.findings)} mode={web_report.execution_mode}"

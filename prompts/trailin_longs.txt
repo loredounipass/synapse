@@ -1,0 +1,240 @@
+# ============================================================
+# BACKTEST LONG-ONLY 365 DÍAS - TRAILING ATR (ESPEJO EXACTO DEL SHORT)
+# ============================================================
+import pandas as pd
+import numpy as np
+import json
+
+INITIAL_CAPITAL = 200.0
+LEVERAGE = 3.0
+RISK_PCT = 0.03
+SL_PCT_PRICE = 0.01
+
+EMA_SEPARATION_PCT = 0.005
+RSI_THRESHOLD = 60.0         # LONG: RSI >= 60 (espejo del <= 40)
+ADX_THRESHOLD = 24.0
+VOL_MULT = 1.2
+OF_DELTA_PCT = 10.0          # LONG: delta > +10% (espejo del < -10%)
+
+OB_MAX_PROXIMITY = 0.01
+OB_MIN_IMPULSE_ATR = 2.0
+OB_MAX_RETESTS = 2
+
+MIN_CONFIRMATIONS = 6
+COOLDOWN_BARS_POST_SL = 4
+MIN_BARS_BETWEEN_TRADES = 48
+
+TRAIL_ACTIVATION_PCT = 0.01
+TRAIL_ATR_MULT = 1.5
+TRAIL_MIN_PCT = 0.004
+TRAIL_MAX_PCT = 0.012
+
+FEE_RATE = 0.0
+SLIPPAGE_RATE = 0.0
+
+
+def run_long_backtest(df_in):
+    df = df_in.copy()
+    df['timestamp'] = pd.to_datetime(df['timestamp'], unit='s', utc=True)
+    df = df.sort_values('timestamp').reset_index(drop=True)
+
+    # --- Pivots Diarios (Sin Look-Ahead Bias) ---
+    df['date'] = df['timestamp'].dt.date
+    daily = df.groupby('date').agg(
+        high=('high', 'max'), low=('low', 'min'), close=('close', 'last')
+    ).reset_index()
+    daily['pivot'] = ((daily['high'] + daily['low'] + daily['close']) / 3).shift(1)
+    daily['s1'] = 2 * daily['pivot'] - daily['high'].shift(1)
+    daily['s2'] = daily['pivot'] - (daily['high'].shift(1) - daily['low'].shift(1))
+    df = df.merge(daily[['date', 'pivot', 's1', 's2']], on='date', how='left')
+
+    # --- ATR y Order Blocks ALCISTAS (espejo) ---
+    df['atr14'] = (df['high'] - df['low']).rolling(14).mean()
+    df['candle_body'] = abs(df['close'] - df['open'])
+    df['candle_range'] = df['high'] - df['low']
+    df['body_ratio'] = df['candle_body'] / df['candle_range'].replace(0, np.nan)
+
+    df['impulse_atr'] = (df['close'] - df['open']) / df['atr14'].shift(1)
+    df['is_strong_bull'] = (df['close'] > df['open']) & (df['body_ratio'] > 0.6) & (df['impulse_atr'] > OB_MIN_IMPULSE_ATR)
+
+    ob_top = np.full(len(df), np.nan)
+    ob_bottom = np.full(len(df), np.nan)
+    strong_indices = df.index[df['is_strong_bull']].tolist()
+
+    for i in range(100, len(df)):
+        recent = [idx for idx in strong_indices if i - 100 <= idx < i]
+        if not recent:
+            continue
+        ob_idx = recent[-1]
+        top = df.loc[ob_idx, 'high']
+        bot = df.loc[ob_idx, 'low']
+        after = df.loc[ob_idx+1:i]
+        if (after['close'] < bot).any():
+            continue
+        retests = ((after['high'] >= bot) & (after['low'] <= top)).sum()
+        if retests <= OB_MAX_RETESTS:
+            ob_top[i] = top
+            ob_bottom[i] = bot
+
+    df['ob_top'] = ob_top
+    df['ob_bottom'] = ob_bottom
+    df['near_ob'] = (
+        ((df['ob_top'] - df['close']).abs() / df['close'] <= OB_MAX_PROXIMITY) |
+        ((df['close'] - df['ob_bottom']).abs() / df['close'] <= OB_MAX_PROXIMITY)
+    )
+
+    # --- Las 8 Condiciones LONG (espejo exacto) ---
+    df['c1_trend'] = (
+        (df['close'] > df['ema200']) &
+        (df['ema50'] > df['ema100']) &
+        (df['ema100'] > df['ema200']) &
+        ((df['ema50'] - df['ema200']) / df['ema200'] >= EMA_SEPARATION_PCT)
+    )
+    df['c2_rsi'] = df['rsi'] >= RSI_THRESHOLD
+    df['c3_macd'] = (df['macd'] > 0) & (df['macd_signal'] > 0)
+    df['c4_adx'] = df['adx'] > ADX_THRESHOLD
+    df['c5_ob'] = (~df['ob_top'].isna()) & df['near_ob']
+    df['c6_squeeze'] = (df['squeeze_momentum'] > 0) & (df['squeeze_momentum'] > df['squeeze_momentum'].shift(1))
+    df['c7_vol'] = df['volume'] > (df['volume_ma20'] * VOL_MULT)
+
+    total_of_vol = df['order_flow_buy_vol'] + df['order_flow_sell_vol']
+    df['of_delta_pct'] = np.where(
+        total_of_vol > 0,
+        (df['order_flow_buy_vol'] - df['order_flow_sell_vol']) / total_of_vol * 100,
+        0
+    )
+    df['c8_of'] = df['of_delta_pct'] > OF_DELTA_PCT
+
+    cond_cols = ['c1_trend', 'c2_rsi', 'c3_macd', 'c4_adx', 'c5_ob', 'c6_squeeze', 'c7_vol', 'c8_of']
+    df['confirmations'] = df[cond_cols].fillna(False).sum(axis=1)
+
+    # --- Gatillos (S1/S2 y EMAs por debajo) ---
+    touch_thresh = 0.0015
+    df['touch_s1'] = (df['high'] >= df['s1']) & (df['low'] <= df['s1'])
+    df['touch_s2'] = (df['high'] >= df['s2']) & (df['low'] <= df['s2'])
+    df['touch_ema50'] = (df['high'] >= df['ema50'] * (1 - touch_thresh)) & (df['low'] <= df['ema50'] * (1 + touch_thresh))
+    df['touch_ema100'] = (df['high'] >= df['ema100'] * (1 - touch_thresh)) & (df['low'] <= df['ema100'] * (1 + touch_thresh))
+    df['touch_ema200'] = (df['high'] >= df['ema200'] * (1 - touch_thresh)) & (df['low'] <= df['ema200'] * (1 + touch_thresh))
+
+    df['has_trigger'] = df['touch_s1'] | df['touch_s2'] | df['touch_ema50'] | df['touch_ema100'] | df['touch_ema200']
+    df['valid_entry'] = df['c1_trend'] & df['has_trigger'] & (df['confirmations'] >= MIN_CONFIRMATIONS)
+
+    print("=== ESTADÍSTICAS DEL SETUP LONG (ESPEJO) ===")
+    for c in cond_cols:
+        print(f"  {c}: {df[c].mean() * 100:.1f}%")
+    print(f"  Señales válidas totales: {int(df['valid_entry'].sum())}")
+
+    # --- Motor de Backtest con Trailing ATR (LONG) ---
+    equity = INITIAL_CAPITAL
+    position_qty = 0.0
+    entry_price = 0.0
+    entry_idx = -1
+    entry_time = None
+
+    best_high = np.nan
+    active_stop = np.nan
+    trailing_active = False
+
+    trades = []
+    last_trade_idx = -MIN_BARS_BETWEEN_TRADES
+    cooldown_until = 0
+
+    def apply_entry_cost(price):
+        return price * (1.0 + SLIPPAGE_RATE)
+
+    def apply_exit_cost(price):
+        return price * (1.0 - SLIPPAGE_RATE)
+
+    for i in range(len(df)):
+        row = df.iloc[i]
+        high, low = float(row['high']), float(row['low'])
+        atr = row['atr14']
+
+        if position_qty > 0:
+            # Stop ANTES de actualizar best_high (evita look-ahead)
+            hit_stop = low <= active_stop
+            if hit_stop:
+                raw_exit = max(active_stop, float(row['open']))  # Gap down protection
+                exit_price = apply_exit_cost(raw_exit)
+                gross_pnl = (exit_price - entry_price) * position_qty
+                exit_fee = exit_price * position_qty * FEE_RATE
+                pnl_usd = gross_pnl - exit_fee
+                equity += gross_pnl - exit_fee
+                exit_reason = 'TRAILING_STOP' if trailing_active else 'SL'
+                max_profit_pct = (best_high - entry_price) / entry_price * 100
+                trades.append({
+                    'side': 'LONG',
+                    'entry_idx': int(entry_idx),
+                    'exit_idx': int(i),
+                    'entry_time': str(entry_time),
+                    'exit_time': str(row['timestamp']),
+                    'entry_price': float(entry_price),
+                    'exit_price': float(exit_price),
+                    'position_qty': float(position_qty),
+                    'pnl_usd': float(pnl_usd),
+                    'equity_after': float(equity),
+                    'exit_reason': exit_reason,
+                    'confirmations': int(df.iloc[entry_idx]['confirmations']),
+                    'best_high': float(best_high),
+                    'max_profit_pct': float(max_profit_pct)
+                })
+                position_qty = 0.0
+                last_trade_idx = i
+                if exit_reason == 'SL':
+                    cooldown_until = i + COOLDOWN_BARS_POST_SL
+                continue
+
+            best_high = max(best_high, high)
+            favorable_move = (best_high - entry_price) / entry_price
+
+            if favorable_move >= TRAIL_ACTIVATION_PCT:
+                trailing_active = True
+                if pd.notna(atr) and atr > 0:
+                    trail_distance = TRAIL_ATR_MULT * float(atr) / entry_price
+                    trail_distance = float(np.clip(trail_distance, TRAIL_MIN_PCT, TRAIL_MAX_PCT))
+                else:
+                    trail_distance = TRAIL_MIN_PCT
+                candidate_stop = best_high * (1.0 - trail_distance)
+                # Trailing LONG nunca puede bajar (solo subir)
+                active_stop = max(active_stop, candidate_stop)
+
+        elif equity > 5.0 and i >= cooldown_until and (i - last_trade_idx) >= MIN_BARS_BETWEEN_TRADES:
+            if bool(df['valid_entry'].iloc[i]) and (i + 1 < len(df)):
+                entry_idx = i + 1
+                raw_entry = float(df.iloc[entry_idx]['open'])
+                entry_price = apply_entry_cost(raw_entry)
+                entry_time = df.iloc[entry_idx]['timestamp']
+                position_qty = (equity * LEVERAGE) / entry_price
+                entry_fee = entry_price * position_qty * FEE_RATE
+                equity -= entry_fee
+                best_high = entry_price
+                active_stop = entry_price * (1.0 - SL_PCT_PRICE)
+                trailing_active = False
+
+    # Cierre final
+    if position_qty > 0:
+        raw_exit = float(df.iloc[-1]['close'])
+        exit_price = apply_exit_cost(raw_exit)
+        gross_pnl = (exit_price - entry_price) * position_qty
+        exit_fee = exit_price * position_qty * FEE_RATE
+        pnl_usd = gross_pnl - exit_fee
+        equity += gross_pnl - exit_fee
+        max_profit_pct = (best_high - entry_price) / entry_price * 100
+        trades.append({
+            'side': 'LONG',
+            'entry_idx': int(entry_idx),
+            'exit_idx': int(len(df) - 1),
+            'entry_time': str(entry_time),
+            'exit_time': str(df.iloc[-1]['timestamp']),
+            'entry_price': float(entry_price),
+            'exit_price': float(exit_price),
+            'position_qty': float(position_qty),
+            'pnl_usd': float(pnl_usd),
+            'equity_after': float(equity),
+            'exit_reason': 'CLOSE',
+            'confirmations': int(df.iloc[entry_idx]['confirmations']),
+            'best_high': float(best_high),
+            'max_profit_pct': float(max_profit_pct)
+        })
+
+    return trades, equity, df

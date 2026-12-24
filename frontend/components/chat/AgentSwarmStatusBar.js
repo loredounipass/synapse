@@ -19,9 +19,9 @@ const STATUS_META = {
     label: "Corriendo",
   },
   error: {
-    dot: "bg-rose-500 shadow-[0_0_8px_#f43f5e]",
-    text: "text-rose-400",
-    label: "Detenido / Error",
+    dot: "bg-rose-500 shadow-[0_0_8px_#f43f5e] animate-pulse",
+    text: "text-rose-400 font-bold",
+    label: "Error / Fallo",
   },
   stopped: {
     dot: "bg-rose-500 shadow-[0_0_8px_#f43f5e]",
@@ -43,10 +43,12 @@ const STATUS_META = {
 /**
  * Barra minimalista (sin cajitas) ubicada arriba del chat con puntos de estado:
  * - Verde pulsando: agente corriendo
- * - Rojo: agente detenido o con fallo
+ * - Rojo pulsando: agente con FALLO (error, sin datos o timeout)
+ * - Rojo: agente detenido manualmente
  * - Gris: agente terminado / en espera
+ * El motivo exacto del fallo (si el backend lo reportó) se muestra en el tooltip.
  */
-export default function AgentSwarmStatusBar({ agentStatuses = {}, agentModels = {}, models = [] }) {
+export default function AgentSwarmStatusBar({ agentStatuses = {}, agentDetails = {}, agentModels = {}, models = [] }) {
   const modelNameByKey = React.useMemo(() => {
     const map = {}
     ;(models || []).forEach((m) => {
@@ -56,7 +58,8 @@ export default function AgentSwarmStatusBar({ agentStatuses = {}, agentModels = 
   }, [models])
   const values = AGENT_NODES.map((n) => agentStatuses[n.key] || "idle")
   const runningCount = values.filter((s) => s === "running").length
-  const errorCount = values.filter((s) => s === "error" || s === "stopped").length
+  const errorCount = values.filter((s) => s === "error").length
+  const stoppedCount = values.filter((s) => s === "stopped").length
   const doneCount = values.filter((s) => s === "done").length
 
   let summaryText = "EN ESPERA"
@@ -65,7 +68,10 @@ export default function AgentSwarmStatusBar({ agentStatuses = {}, agentModels = 
     summaryText = `${runningCount} ACTIVO${runningCount > 1 ? "S" : ""}`
     summaryClass = "text-emerald-400"
   } else if (errorCount > 0) {
-    summaryText = `${errorCount} DETENIDO${errorCount > 1 ? "S" : ""}`
+    summaryText = `${errorCount} EN FALLO${errorCount > 1 ? "S" : ""}`
+    summaryClass = "text-rose-400 font-bold animate-pulse"
+  } else if (stoppedCount > 0) {
+    summaryText = `${stoppedCount} DETENIDO${stoppedCount > 1 ? "S" : ""}`
     summaryClass = "text-rose-400"
   } else if (doneCount > 0) {
     summaryText = "COMPLETADO"
@@ -88,10 +94,14 @@ export default function AgentSwarmStatusBar({ agentStatuses = {}, agentModels = 
             const meta = STATUS_META[st] || STATUS_META.idle
             const assignedModelKey = agentModels?.[node.key]
             const assignedModelLabel = assignedModelKey ? (modelNameByKey[assignedModelKey] || assignedModelKey) : null
+            const detail = agentDetails?.[node.key]
+            const detailText = detail
+              ? ` — ${String(detail).length > 140 ? `${String(detail).slice(0, 140)}…` : String(detail)}`
+              : ""
             return (
               <span
                 key={node.key}
-                title={`${node.role}${assignedModelLabel ? ` (${assignedModelLabel})` : ""}: ${meta.label}`}
+                title={`${node.role}${assignedModelLabel ? ` (${assignedModelLabel})` : ""}: ${meta.label}${(st === "error" || st === "stopped") ? detailText : ""}`}
                 className="inline-flex items-center gap-1.5 flex-shrink-0 transition-colors duration-200"
               >
                 <span className={`w-2 h-2 rounded-full transition-all duration-200 ${meta.dot}`} />
