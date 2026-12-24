@@ -18,7 +18,8 @@ import { useState, useEffect, useRef } from "react"
 import useTradingSocket from "@/hooks/useTradingSocket"
 import useGeoContext from "@/hooks/useGeoContext"
 
-export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }) {
+export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, view = "dashboard" }) {
+  const isChatView = view === "chat"
   const [datos, setDatos] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -282,7 +283,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
   }
 
   return (
-    <div className="min-h-screen relative overflow-x-clip font-mono bg-[#070c14] text-slate-100 selection:bg-[#00f5c4]/20 selection:text-[#00f5c4] flex">
+    <div className={`${isChatView ? "h-[100dvh] overflow-hidden" : "min-h-screen overflow-x-clip"} relative font-mono bg-[#070c14] text-slate-100 selection:bg-[#00f5c4]/20 selection:text-[#00f5c4] flex`}>
       {/* Precision Grid Background */}
       <div
         className="fixed inset-0 pointer-events-none opacity-[0.025]"
@@ -334,7 +335,22 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
           isSidebarCollapsed={sidebarCollapsed}
         />
 
-        {/* Main Dashboard Layout */}
+        {isChatView ? (
+          /* Vista /chat: el terminal Woody Agent (chat + sandbox) reemplaza al
+             dashboard como vista completa, manteniendo sidebar y header. */
+          <main className="flex-1 min-h-0 w-full px-2 sm:px-4 pb-2 sm:pb-3 relative z-10 flex flex-col">
+            <AiChat
+              symbol={moneda.symbol}
+              datos={datos}
+              interval={timeframe}
+              market={market}
+              provider={provider}
+              onAnalysisChange={setWoodyScanning}
+              geoContext={geoContext}
+            />
+          </main>
+        ) : (
+        /* Main Dashboard Layout */
         <main
           className={`max-w-[1600px] mx-auto w-full px-3 sm:px-6 pb-8 relative z-10 transition-all duration-700 ${
             mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
@@ -376,10 +392,12 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
             />
           </div>
         </main>
+        )}
       </div>
 
-      {/* Woody scanning animation */}
-      {woodyScanning && (
+      {/* Woody scanning animation (solo vista dashboard; en /chat el propio
+          terminal muestra su telemetría de agentes en vivo) */}
+      {!isChatView && woodyScanning && (
         <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-[#070c14]/40 backdrop-blur-[2px]">
           <div className="flex flex-col items-center gap-2 p-4 rounded-xl bg-[#0c1420]/90 border border-[#00f5c4]/30 shadow-[0_0_30px_rgba(0,245,196,0.2)]">
             <div className="flex items-center gap-2">
@@ -395,17 +413,6 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda }
           </div>
         </div>
       )}
-
-      {/* AI Woody Chat Component */}
-      <AiChat
-        symbol={moneda.symbol}
-        datos={datos}
-        interval={timeframe}
-        market={market}
-        provider={provider}
-        onAnalysisChange={setWoodyScanning}
-        geoContext={geoContext}
-      />
     </div>
   )
 }

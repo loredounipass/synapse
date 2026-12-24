@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState, useMemo } from "react"
+import { useRouter } from "next/navigation"
 import { useAuth } from "@/hooks/useAuth"
 import { toast } from "sonner"
 
@@ -40,6 +41,7 @@ export default function DashboardSidebar({
   setIsCollapsed,
   datos = null,
 }) {
+  const router = useRouter()
   const { user, isAuthenticated, openLoginDialog, logout } = useAuth()
 
   // Control de modales
@@ -67,10 +69,11 @@ export default function DashboardSidebar({
     }
   }
 
-  // Despliegue de Woody AI Terminal
+  // Despliegue de Woody AI Terminal: navega a la vista /chat (chat + sandbox
+  // como vista completa, manteniendo sidebar y header)
   const triggerWoodyChat = () => {
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("open-woody-chat"))
+      router.push("/chat")
       toast.success("Woody Agent activado", {
         description: "Terminal de inteligencia artificial desplegado.",
       })

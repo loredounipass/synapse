@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { useRouter } from "next/navigation"
 import { useChatSession } from "./chat/useChatSession"
 import ChatHeader from "./chat/ChatHeader"
 import AgentSwarmStatusBar from "./chat/AgentSwarmStatusBar"
@@ -8,7 +9,6 @@ import ChatMessageList from "./chat/ChatMessageList"
 import ChatQuickActions from "./chat/ChatQuickActions"
 import ChatCommandBar from "./chat/ChatCommandBar"
 import ChatSessionsDrawer from "./chat/ChatSessionsDrawer"
-import ChatLauncherButton from "./chat/ChatLauncherButton"
 import ChatSplitLayout from "./chat/ChatSplitLayout"
 import SetupParametersDialog from "./chat/SetupParametersDialog"
 import { useCodeSandbox } from "../hooks/useCodeSandbox"
@@ -16,20 +16,20 @@ import { useSetupParameters } from "../hooks/useSetupParameters"
 import { getStockDataProvider } from "@/services/api/tradingApi"
 import { patchSandboxWorkspace } from "@/services/api/sandboxApi"
 
-// Clave de localStorage para recordar si el terminal y el sandbox estaban abiertos.
-const CHAT_OPEN_KEY = "trading_terminal_open"
+// Clave de localStorage para recordar si el sandbox estaba abierto.
 const SANDBOX_OPEN_KEY = "trading_sandbox_open"
 
 /**
  * Componente Principal AiChat (Woody Agent Terminal):
- * Actúa como orquestador componiendo los submódulos especializados:
+ * Vista completa (ruta /chat) que reemplaza al dashboard manteniendo el
+ * sidebar. Actúa como orquestador componiendo los submódulos especializados:
  * - useChatSession: Estado, API, sesiones y telemetría
  * - ChatHeader: Encabezado superior y controles
  * - ChatMessageList: Mensajes, diagnósticos y streaming
  * - ChatQuickActions: Barra de píldoras de acción rápida
  * - ChatCommandBar: Entrada de comandos, voz y pie de página
  * - ChatSessionsDrawer: Historial deslizable de sesiones
- * - ChatLauncherButton: Botón de reapertura cuando está minimizado
+ * - ChatSplitLayout: División Chat + Code Sandbox
  */
 export default function AiChat({
   symbol,
@@ -40,14 +40,15 @@ export default function AiChat({
   onAnalysisChange,
   geoContext,
 }) {
-  // Estado de apertura persistido: el chat debe seguir abierto tras un refresh
-  // y cerrarse SOLO cuando el usuario lo cierra desde la X. Se restaura en
-  // cliente (no en el render inicial de SSR) para evitar un mismatch de
-  // hidratación, ya que el subárbol cambia (lanzador flotante vs ventana).
-  const [isOpen, setIsOpen] = useState(false)
+  const router = useRouter()
   const [chatHydrated, setChatHydrated] = useState(false)
   const [isSandboxOpen, setIsSandboxOpen] = useState(false)
   const [isSetupParamsOpen, setIsSetupParamsOpen] = useState(false)
+
+  // El terminal ya no es un diálogo: mientras la vista /chat esté montada,
+  // el chat siempre está "abierto". Cerrar/minimizar navega de vuelta al
+  // dashboard.
+  const isOpen = true
 
   const setupParams = useSetupParameters({ enabled: isOpen || isSetupParamsOpen })
 
@@ -116,27 +117,21 @@ export default function AiChat({
 
   useEffect(() => {
     try {
-      if (localStorage.getItem(CHAT_OPEN_KEY) === "true") setIsOpen(true)
       if (localStorage.getItem(SANDBOX_OPEN_KEY) === "true") setIsSandboxOpen(true)
     } catch {
       // localStorage no disponible
     }
     setChatHydrated(true)
-
-    const handleOpenChat = () => setIsOpen(true)
-    window.addEventListener("open-woody-chat", handleOpenChat)
-    return () => window.removeEventListener("open-woody-chat", handleOpenChat)
   }, [])
 
   useEffect(() => {
     if (!chatHydrated) return
     try {
-      localStorage.setItem(CHAT_OPEN_KEY, String(isOpen))
       localStorage.setItem(SANDBOX_OPEN_KEY, String(isSandboxOpen))
     } catch {
       // localStorage no disponible
     }
-  }, [isOpen, isSandboxOpen, chatHydrated])
+  }, [isSandboxOpen, chatHydrated])
 
   const toggleSandboxOpen = (nextVal) => {
     setIsSandboxOpen((prev) => {
@@ -162,23 +157,15 @@ export default function AiChat({
     onSetupParamsUpdated: setupParams.applyProfile,
   })
 
-  // Si el terminal está minimizado, mostrar solo el botón lanzador flotante
-  if (!isOpen) {
-    return (
-      <ChatLauncherButton
-        onOpen={() => setIsOpen(true)}
-        symbol={symbol}
-        interval={interval}
-      />
-    )
-  }
+  // Cerrar/minimizar la vista regresa al dashboard
+  const handleBackToDashboard = () => router.push("/dashboard")
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-3 md:p-4 bg-black/35 backdrop-blur-[2px] animate-in fade-in duration-200">
-      {/* Contenedor Principal de la Ventana del Chat (Translúcido / Glassmorphism) */}
+    <>
+      {/* Contenedor Principal del Terminal Woody (Translúcido / Glassmorphism).
+          En modo vista llena todo el área disponible junto al sidebar. */}
       <div
-        className={`relative flex flex-col w-full min-w-0 min-h-0 ${isSandboxOpen ? "max-w-[1560px]" : "max-w-[1080px]"
-          } h-[95dvh] sm:h-[92dvh] max-h-[960px] rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl transition-[max-width] duration-300`}
+        className="relative flex flex-col w-full min-w-0 flex-1 min-h-0 rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl animate-in fade-in duration-200"
         style={{
           background: "linear-gradient(180deg, rgba(8, 18, 25, 0.52) 0%, rgba(5, 12, 17, 0.58) 100%)",
         }}
@@ -210,8 +197,8 @@ export default function AiChat({
           onOpenSidebar={() => chat.setIsSidebarOpen(true)}
           onNewChat={chat.createNewSession}
           onClearChat={chat.clearChat}
-          onMinimize={() => setIsOpen(false)}
-          onClose={() => setIsOpen(false)}
+          onMinimize={handleBackToDashboard}
+          onClose={handleBackToDashboard}
           isSandboxOpen={isSandboxOpen}
           onToggleSandbox={() => toggleSandboxOpen()}
           onOpenSetupParams={() => setIsSetupParamsOpen(true)}
@@ -289,12 +276,13 @@ export default function AiChat({
         </ChatSplitLayout>
       </div>
 
-      {/* Diálogo modular de parámetros configurables de setup (fuera de backdrop-blur-xl para ocupar el viewport completo) */}
+      {/* Diálogo modular de parámetros configurables de setup (fixed sobre el
+          viewport completo, fuera del contenedor con backdrop-blur-xl) */}
       <SetupParametersDialog
         isOpen={isSetupParamsOpen}
         onClose={() => setIsSetupParamsOpen(false)}
         setupParams={setupParams}
       />
-    </div>
+    </>
   )
 }

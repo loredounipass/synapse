@@ -978,7 +978,10 @@ def test_live_swarm_all_llm_agents_and_prime_receive_complete_handoff():
     if not os.getenv("NVIDIA_API_KEY"):
         pytest.skip("NVIDIA_API_KEY no configurada")
 
-    selected_model = "nvidia-nemotron-bolt"
+    # bolt/ultra/kimi/minimax no responden en esta cuenta NVIDIA (timeout o 404
+    # "Not found for account"): la sonda usa por defecto un modelo verificado
+    # como funcional y admite override puntual via LIVE_SWARM_MODEL.
+    selected_model = os.getenv("LIVE_SWARM_MODEL", "nvidia-nemotron")
     agent_models = {
         key: selected_model
         for key in (*SWARM_TIMEFRAMES, "web", "prime")
