@@ -150,6 +150,9 @@ def evaluate_timeframe_indicators(
     # 19. Smart Money: Liquidity Swings
     liquidity_swings = data.get("liquiditySwings") or []
 
+    # 18b. VPVR (Volume Profile Visible Range)
+    vpvr = data.get("vpvr") if isinstance(data.get("vpvr"), dict) else {}
+
     # ── Contextuales ──
     # Pivot Points
     pivot = _safe_float(data.get("pivot"))
@@ -470,6 +473,11 @@ def evaluate_timeframe_indicators(
             "fvgs_count": active_fvgs,
             "liquidity_swings_count": active_swings,
         },
+        "vpvr": {
+            "poc": vpvr.get("poc"),
+            "vah": vpvr.get("vah"),
+            "val": vpvr.get("val"),
+        },
         "pivot_points": {
             "pivot": pivot,
             "s1": s1,
@@ -577,6 +585,8 @@ def analyze_timeframe(
     llm_analysis = ""
     execution_mode = "quant"
     if use_llm:
+        matrix = eval_result["indicator_matrix"]
+        hist = data_eval.get("history") if isinstance(data_eval.get("history"), dict) else {}
         compact_payload = {
             "symbol": symbol,
             "timeframe": timeframe,
@@ -587,21 +597,44 @@ def analyze_timeframe(
             "quant_score": eval_result["score"],
             "key_levels": eval_result["key_levels"],
             "momentum": eval_result["momentum"],
-            "smart_money": eval_result["indicator_matrix"].get("smart_money"),
-            "order_flow_delta": eval_result["indicator_matrix"].get("order_flow", {}).get("netDelta"),
+            "vpvr": matrix.get("vpvr"),
+            "volume_pressure": matrix.get("volume_pressure"),
+            "smart_money": matrix.get("smart_money"),
+            "order_flow_delta": matrix.get("order_flow", {}).get("netDelta"),
+            "swing_levels": (data_eval.get("liquiditySwings") or [])[:8],
+            "order_blocks": (data_eval.get("orderBlocks") or [])[:6],
+            "fair_value_gaps": (data_eval.get("fairValueGaps") or [])[:6],
+            "recent_closes": (hist.get("closes") or [])[-12:],
             "quant_notes": eval_result["notes"],
         }
         llm_res = run_agent_llm_step(
             model_key=model_name,
             system_prompt=(
-                f"You are the {timeframe.upper()} Timeframe Specialist Agent inside SYNAPSE. "
-                "Produce a concise 2-3 bullet technical micro-briefing in Spanish ONLY from the JSON telemetry supplied. "
-                "Highlight structure/EMAs, momentum/squeeze, key S/R or liquidity levels, and invalidation risk. "
-                "Never invent prices or indicators not in the JSON."
+                f"You are the {timeframe.upper()} Timeframe Specialist Agent inside SYNAPSE: a professional QUANT TRADER "
+                "with deep expertise in market microstructure, Wyckoff, smart money concepts, and multi-timeframe analysis. "
+                "You are NOT a novice and you do not chase candles: you read STRUCTURE first and indicators second.\n"
+                "Analyze the supplied JSON telemetry and produce a concise professional micro-briefing in Spanish ONLY "
+                "(4-6 bullets). You MUST:\n"
+                "1. CLASSIFY MARKET STATE: trend (alcista/bajista), range (lateral), or compression (squeeze/coiled), "
+                "based on structure, ADX/+DI/-DI, squeeze state, and Bollinger position.\n"
+                "2. READ MARKET STRUCTURE from swing_levels: label the sequence of HH/HL (bullish) or LL/LH (bearish), "
+                "note broken/swept levels (BOS/CHoCH), and state whether structure is intact.\n"
+                "3. MAP IMMEDIATE S/R: order book walls (volume_pressure), pivots (s1-r3), VPVR POC/VAH/VAL, EMAs, "
+                "Bollinger bands, and active order blocks/FVGs. State the nearest support below and resistance above price.\n"
+                "4. DETECT RETESTS & BOUNCES: price reacting at a broken level (retest), bouncing from a wall/POC/order block, "
+                "or sweeping liquidity.\n"
+                "5. APPLY THE ADAPTIVE PLAYBOOK: if price is extended far above value (upper BB / above VAH / overbought), "
+                "evaluate pullback toward POC/EMA versus continuation; if extended below (lower BB / below VAL / oversold), "
+                "evaluate bounce versus breakdown. Choose the reading the data supports.\n"
+                "6. INTEGRATE ALL ACTIVE INDICATORS in the telemetry (momentum, volume, order flow, smart money): mention each "
+                "relevant reading; never invent prices or indicators not present in the JSON.\n"
+                "STABILITY RULE: a pullback inside intact structure does NOT invalidate your bias. Only declare a bias change on "
+                "structural invalidation (close beyond a key level, swept swing against the trend, order flow reversal with volume). "
+                "State ONE clear bias with its explicit invalidation level — never flip-flop."
             ),
             user_prompt=f"Telemetría real {symbol} ({timeframe}, {provider}):\n{json.dumps(compact_payload, ensure_ascii=False)}",
             timeout=llm_timeout,
-            max_tokens=500,
+            max_tokens=1200,
         )
         if llm_res.get("ok") and llm_res.get("text"):
             llm_analysis = llm_res["text"]
