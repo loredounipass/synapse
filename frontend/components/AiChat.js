@@ -162,10 +162,11 @@ export default function AiChat({
 
   return (
     <>
-      {/* Contenedor Principal del Terminal Woody (Translúcido / Glassmorphism).
-          En modo vista llena todo el área disponible junto al sidebar. */}
+      {/* Contenedor Principal del Terminal Woody: ocupa todo el área disponible
+          entre el navbar y el sidebar, sin apariencia de "cajita" (sin bordes
+          redondeados ni sombras). */}
       <div
-        className="relative flex flex-col w-full min-w-0 flex-1 min-h-0 rounded-2xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.85),0_0_35px_rgba(0,255,178,0.12)] border border-emerald-500/30 font-sans backdrop-blur-xl animate-in fade-in duration-200"
+        className="relative flex flex-col w-full min-w-0 flex-1 min-h-0 overflow-hidden font-sans animate-in fade-in duration-200"
         style={{
           background: "linear-gradient(180deg, rgba(8, 18, 25, 0.52) 0%, rgba(5, 12, 17, 0.58) 100%)",
         }}

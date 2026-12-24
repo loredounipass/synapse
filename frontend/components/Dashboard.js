@@ -338,7 +338,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
         {isChatView ? (
           /* Vista /chat: el terminal Woody Agent (chat + sandbox) reemplaza al
              dashboard como vista completa, manteniendo sidebar y header. */
-          <main className="flex-1 min-h-0 w-full px-2 sm:px-4 pb-2 sm:pb-3 relative z-10 flex flex-col">
+          <main className="flex-1 min-h-0 w-full relative z-10 flex flex-col">
             <AiChat
               symbol={moneda.symbol}
               datos={datos}
