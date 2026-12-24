@@ -486,7 +486,15 @@ export default function CodeEditorViewer({
 
       {/* Cuerpo IDE: Explorador lateral + Editor */}
       <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
-        {isExplorerOpen && (
+        {/* Explorador colapsable con deslizamiento suave estilo IDE (VS Code):
+            el contenedor anima su ancho y la sidebar interna (de ancho fijo)
+            queda recortada por overflow-hidden al colapsar. Permanece montada
+            para conservar el estado del árbol (carpetas expandidas, etc.). */}
+        <div
+          className={`flex-shrink-0 overflow-hidden transition-[width] duration-200 ease-out ${
+            isExplorerOpen ? "w-48 sm:w-52" : "w-0"
+          }`}
+        >
           <FileExplorerSidebar
             fileList={fileList}
             activeFilePath={activeFilePath}
@@ -497,8 +505,9 @@ export default function CodeEditorViewer({
             onRenameFile={onRenameFile}
             onDeleteFile={onDeleteFile}
             onSetEntrypoint={onSetEntrypoint}
+            onCollapse={setIsExplorerOpen ? () => setIsExplorerOpen(false) : undefined}
           />
-        )}
+        </div>
 
         {/* Viewport unificado con scroll funcional pero scrollbar oculto */}
         <div

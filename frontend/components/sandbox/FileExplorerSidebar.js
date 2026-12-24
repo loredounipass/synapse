@@ -13,6 +13,7 @@ import {
   Sparkles,
   Check,
   X,
+  PanelLeftClose,
 } from "lucide-react"
 
 function buildFileTree(fileList) {
@@ -50,6 +51,7 @@ export default function FileExplorerSidebar({
   onRenameFile,
   onDeleteFile,
   onSetEntrypoint,
+  onCollapse,
 }) {
   const [expandedDirs, setExpandedDirs] = useState(() => new Set())
   const [creatingNew, setCreatingNew] = useState(false)
@@ -232,17 +234,29 @@ export default function FileExplorerSidebar({
         <span className="text-[10px] font-mono font-bold tracking-wider text-slate-400 uppercase truncate">
           WORKSPACE ({fileList.length})
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            setCreatingNew((prev) => !prev)
-            setNewPathInput("")
-          }}
-          className="p-1 rounded hover:bg-emerald-500/15 text-slate-400 hover:text-[#00f5c4] transition-colors"
-          title="Nuevo archivo (ej: strategies/ema.py)"
-        >
-          <FilePlus2 className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setCreatingNew((prev) => !prev)
+              setNewPathInput("")
+            }}
+            className="p-1 rounded hover:bg-emerald-500/15 text-slate-400 hover:text-[#00f5c4] transition-colors"
+            title="Nuevo archivo (ej: strategies/ema.py)"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+          </button>
+          {onCollapse && (
+            <button
+              type="button"
+              onClick={onCollapse}
+              className="p-1 rounded hover:bg-emerald-500/15 text-slate-400 hover:text-[#00f5c4] transition-colors"
+              title="Colapsar explorador (como un IDE)"
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {creatingNew && (

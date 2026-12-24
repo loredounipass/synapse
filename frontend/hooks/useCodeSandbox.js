@@ -136,6 +136,25 @@ export function useCodeSandbox({
   const [activeFilePath, setActiveFilePath] = useState("main.py")
   const [entrypointPath, setEntrypointPath] = useState("main.py")
   const [isExplorerOpen, setIsExplorerOpen] = useState(true)
+
+  // Colapso del explorador WORKSPACE tipo IDE: se recuerda entre sesiones
+  // (mismo patrón localStorage que el sidebar del Dashboard).
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("synapse_sandbox_explorer_collapsed")
+      if (saved !== null) setIsExplorerOpen(saved !== "true")
+    } catch {
+      // localStorage no disponible
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("synapse_sandbox_explorer_collapsed", String(!isExplorerOpen))
+    } catch {
+      // localStorage no disponible
+    }
+  }, [isExplorerOpen])
   const [isRunning, setIsRunning] = useState(false)
   const [activeRunId, setActiveRunId] = useState(null)
   const [isAgentWriting, setIsAgentWriting] = useState(false)
