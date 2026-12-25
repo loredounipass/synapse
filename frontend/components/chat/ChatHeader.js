@@ -45,7 +45,7 @@ export default function ChatHeader({
           <div className="flex flex-col">
             {/* Título Principal */}
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-white font-mono font-bold tracking-wider text-sm sm:text-base">
+              <span className="text-white font-mono font-bold tracking-wider text-sm sm:text-base xl:text-lg">
                 WOODY AGENT
               </span>
               <span className="text-slate-600 font-mono hidden sm:inline">•</span>

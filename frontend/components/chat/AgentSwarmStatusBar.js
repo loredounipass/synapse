@@ -84,7 +84,7 @@ export default function AgentSwarmStatusBar({ agentStatuses = {}, agentDetails =
       aria-label="Estado del enjambre de agentes"
     >
       <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-        <span className="text-[9px] font-mono font-semibold tracking-[0.16em] text-slate-500 uppercase flex-shrink-0">
+        <span className="text-[9px] xl:text-[10.5px] font-mono font-semibold tracking-[0.16em] text-slate-500 uppercase flex-shrink-0">
           ENJAMBRE
         </span>
 
@@ -105,7 +105,7 @@ export default function AgentSwarmStatusBar({ agentStatuses = {}, agentDetails =
                 className="inline-flex items-center gap-1.5 flex-shrink-0 transition-colors duration-200"
               >
                 <span className={`w-2 h-2 rounded-full transition-all duration-200 ${meta.dot}`} />
-                <span className={`text-[9.5px] font-mono tracking-wider font-medium ${meta.text}`}>
+                <span className={`text-[9.5px] xl:text-[11px] font-mono tracking-wider font-medium ${meta.text}`}>
                   {node.label}
                 </span>
               </span>
@@ -114,7 +114,7 @@ export default function AgentSwarmStatusBar({ agentStatuses = {}, agentDetails =
         </div>
       </div>
 
-      <span className={`text-[9px] font-mono font-semibold tracking-wider uppercase flex-shrink-0 ${summaryClass}`}>
+      <span className={`text-[9px] xl:text-[10.5px] font-mono font-semibold tracking-wider uppercase flex-shrink-0 ${summaryClass}`}>
         {summaryText}
       </span>
     </div>
