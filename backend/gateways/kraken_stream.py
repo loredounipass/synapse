@@ -18,7 +18,10 @@ from services.data_fetchers.kraken import kraken_ws_pair, kraken_symbol_from_ws
 
 logger = logging.getLogger(__name__)
 
-MIN_RECOMPUTE_GAP = 1.5
+# Gap entre recálculos por sala: fuente única en gateways/stream_config.py
+# (configurable vía STREAM_MIN_RECOMPUTE_GAP en .env; default 1.0 s).
+from gateways.stream_config import MIN_RECOMPUTE_GAP
+
 MAX_BARS = 2000
 BASE_RECONNECT = 2
 MAX_RECONNECT = 60

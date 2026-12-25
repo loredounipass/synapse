@@ -10,7 +10,10 @@ logger = logging.getLogger(__name__)
 # Una sola conexion combinada con TODOS los streams de crypto (7 simbolos x
 # 6 timeframes = 42 klines + 7 tickers). Limite de Binance: 1024 streams.
 
-MIN_RECOMPUTE_GAP = 1.5
+# Gap entre recálculos por sala: fuente única en gateways/stream_config.py
+# (configurable vía STREAM_MIN_RECOMPUTE_GAP en .env; default 1.0 s).
+from gateways.stream_config import MIN_RECOMPUTE_GAP
+
 MAX_BARS = 2000
 BASE_RECONNECT = 2
 MAX_RECONNECT = 60

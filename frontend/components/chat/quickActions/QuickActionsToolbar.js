@@ -4,12 +4,21 @@ import React from "react"
 import { Layers, Globe, Cpu, ChevronDown, Bug } from "lucide-react"
 
 /**
- * Barra inferior del compositor de acciones: botón que abre la ventana de
- * acciones rápidas, toggle del Enjambre Multiagente (ON/OFF), toggle de
- * búsqueda web (DuckDuckGo) y botón que abre el selector de modelo.
- * Presentación pura — recibe el estado y despacha intenciones
+ * Barra inferior del compositor de acciones: controles SOLO ICONO en botones
+ * circulares compactos (sin texto). El significado de cada uno vive en el
+ * tooltip/aria-label; los toggles ON/OFF se indican con color, glow y un LED
+ * de estado. Presentación pura — recibe el estado y despacha intenciones
  * (onOpenActions / onToggleSwarm / onToggleWebSearch / onOpenModels).
  */
+
+// Base común de todos los controles: círculo compacto con micro-interacción
+const BASE_BTN =
+  "relative flex-shrink-0 w-7 h-7 sm:w-8 sm:h-8 rounded-full border transition-all duration-200 cursor-pointer flex items-center justify-center active:scale-90 shadow-sm"
+
+// Tema apagado compartido de los toggles en estado OFF
+const OFF_BTN =
+  "bg-[#09151d] border-slate-700/60 hover:border-slate-500/70 hover:bg-slate-800/40"
+
 export default function QuickActionsToolbar({
   actionCount,
   onOpenActions,
@@ -21,83 +30,81 @@ export default function QuickActionsToolbar({
   onOpenModels,
 }) {
   return (
-    <div className="px-2 py-1 sm:px-4 sm:py-1.5 bg-[#050d12]/40 backdrop-blur-sm border-t border-emerald-500/10 flex flex-nowrap items-center gap-1 sm:gap-2 z-10 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+    <div className="px-2 py-1 sm:px-4 sm:py-1.5 bg-[#050d12]/40 backdrop-blur-sm border-t border-emerald-500/10 flex flex-nowrap items-center gap-1 sm:gap-1.5 z-10">
+      {/* Estrategias y Análisis: abre la ventana de comandos rápidos.
+          El contador vive como insignia sobre el icono. */}
       <button
         type="button"
         onClick={onOpenActions}
         aria-haspopup="dialog"
-        className="flex-shrink-0 bg-[#09151d] hover:bg-emerald-950/60 border border-emerald-500/30 hover:border-emerald-400/60 text-[10px] sm:text-[11px] font-mono text-slate-300 hover:text-white px-2 sm:px-2.5 py-1 rounded-full transition-all cursor-pointer whitespace-nowrap shadow-sm flex items-center gap-1.5 active:scale-95"
+        aria-label={`Estrategias y Análisis, ${actionCount} comandos`}
+        title={`Estrategias y Análisis · ${actionCount} comandos rápidos`}
+        className={`${BASE_BTN} bg-[#09151d] border-emerald-500/30 hover:border-emerald-400/70 hover:bg-emerald-950/60 hover:shadow-[0_0_10px_rgba(16,185,129,0.3)] group`}
       >
-        <Layers className="w-3 h-3 text-emerald-400" />
-        <span className="sm:hidden">Acciones</span>
-        <span className="hidden sm:inline">Estrategias y Análisis</span>
-        <span className="text-[8px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 px-1 py-px rounded-full font-bold">
+        <Layers className="w-3.5 h-3.5 text-emerald-400 group-hover:text-emerald-300 transition-colors" />
+        <span className="absolute -top-1 -right-1 min-w-[13px] h-[13px] px-[3px] rounded-full bg-emerald-500 text-[#03130d] text-[8px] font-bold leading-none flex items-center justify-center border border-[#050d12] shadow-[0_0_6px_rgba(16,185,129,0.65)]">
           {actionCount}
         </span>
       </button>
 
-      {/* Enjambre Multiagente (5 especialistas MTF + WEB) — toggle ON/OFF */}
+      {/* Enjambre Multiagente — ON: glow ámbar + LED pulsante; OFF: apagado */}
       <button
         type="button"
         onClick={onToggleSwarm}
         aria-pressed={swarmEnabled}
-        title="Enjambre Multiagente Woody Prime. ACTÍVALO para que los análisis profundos ejecuten automáticamente a los 5 especialistas (1D/4H/1H/15M/1M) + WEB, o DESACTÍVALO para responder sin enjambre"
-        className={`flex-shrink-0 text-[10px] sm:text-[11px] font-mono px-2 sm:px-2.5 py-1 rounded-full transition-all cursor-pointer whitespace-nowrap shadow-sm flex items-center gap-1.5 active:scale-95 border ${
+        aria-label={swarmEnabled ? "Enjambre multiagente activo" : "Enjambre multiagente inactivo"}
+        title={
           swarmEnabled
-            ? "bg-amber-500/20 border-amber-400/60 text-amber-200"
-            : "bg-[#09151d] border-slate-700/60 text-slate-400 hover:border-slate-500/60 hover:text-slate-200"
-        }`}
+            ? "Enjambre Multiagente · ACTIVO — los análisis profundos ejecutan a los 5 especialistas (1D/4H/1H/15M/1M) + WEB · clic para desactivar"
+            : "Enjambre Multiagente · INACTIVO — los análisis profundos responden sin enjambre · clic para activar"
+        }
+        className={
+          swarmEnabled
+            ? `${BASE_BTN} bg-amber-500/15 border-amber-400/70 shadow-[0_0_12px_rgba(245,158,11,0.4)] hover:shadow-[0_0_16px_rgba(245,158,11,0.6)] hover:bg-amber-500/25`
+            : `${BASE_BTN} ${OFF_BTN}`
+        }
       >
-        <Bug className={`w-3 h-3 ${swarmEnabled ? "text-amber-300" : "text-slate-500"}`} />
-        <span className="hidden sm:inline">Enjambre</span>
-        <span className="sm:hidden">Enj</span>
-        <span
-          className={`text-[8px] font-bold px-1 py-px rounded-full border ${
-            swarmEnabled
-              ? "text-amber-200 bg-amber-500/20 border-amber-400/50"
-              : "text-slate-500 bg-slate-800/40 border-slate-700"
-          }`}
-        >
-          {swarmEnabled ? "ON" : "OFF"}
-        </span>
+        <Bug className={`w-3.5 h-3.5 transition-colors ${swarmEnabled ? "text-amber-300" : "text-slate-500"}`} />
+        {swarmEnabled && (
+          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 border border-[#050d12] shadow-[0_0_6px_rgba(245,158,11,0.95)] animate-pulse" />
+        )}
       </button>
 
-      {/* Habilidad de busqueda web (DuckDuckGo) — toggle ON/OFF */}
+      {/* Búsqueda Web (DuckDuckGo) — ON: glow esmerilada + LED pulsante; OFF: apagado */}
       <button
         type="button"
         onClick={onToggleWebSearch}
         aria-pressed={webSearchEnabled}
-        title="Buscar en la web (DuckDuckGo). Activar o desactivar esta habilidad"
-        className={`flex-shrink-0 text-[10px] sm:text-[11px] font-mono px-2 sm:px-2.5 py-1 rounded-full transition-all cursor-pointer whitespace-nowrap shadow-sm flex items-center gap-1.5 active:scale-95 border ${
+        aria-label={webSearchEnabled ? "Búsqueda web activa" : "Búsqueda web inactiva"}
+        title={
           webSearchEnabled
-            ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-200"
-            : "bg-[#09151d] border-slate-700/60 text-slate-400 hover:border-slate-500/60 hover:text-slate-200"
-        }`}
+            ? "Búsqueda Web · ACTIVA (DuckDuckGo) · clic para desactivar"
+            : "Búsqueda Web · INACTIVA (DuckDuckGo) · clic para activar"
+        }
+        className={
+          webSearchEnabled
+            ? `${BASE_BTN} bg-emerald-500/15 border-emerald-400/70 shadow-[0_0_12px_rgba(16,185,129,0.4)] hover:shadow-[0_0_16px_rgba(16,185,129,0.6)] hover:bg-emerald-500/25`
+            : `${BASE_BTN} ${OFF_BTN}`
+        }
       >
-        <Globe className={`w-3 h-3 ${webSearchEnabled ? "text-emerald-300" : "text-slate-500"}`} />
-        <span className="hidden sm:inline">Web Search</span>
-        <span
-          className={`text-[8px] font-bold px-1 py-px rounded-full border ${
-            webSearchEnabled
-              ? "text-emerald-200 bg-emerald-500/20 border-emerald-400/50"
-              : "text-slate-500 bg-slate-800/40 border-slate-700"
-          }`}
-        >
-          {webSearchEnabled ? "ON" : "OFF"}
-        </span>
+        <Globe className={`w-3.5 h-3.5 transition-colors ${webSearchEnabled ? "text-emerald-300" : "text-slate-500"}`} />
+        {webSearchEnabled && (
+          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 border border-[#050d12] shadow-[0_0_6px_rgba(16,185,129,0.95)] animate-pulse" />
+        )}
       </button>
 
+      {/* Modelo actual: SOLO icono (pill con chevron). El nombre del modelo
+          vive en el tooltip/aria-label para no alargar la barra. */}
       <button
         type="button"
         onClick={onOpenModels}
         aria-haspopup="dialog"
-        title={`Modelo actual: ${currentModelName}. Cambiar modelo`}
-        className="ml-auto flex-shrink-0 max-w-[100px] sm:max-w-[150px] bg-[#09151d] hover:bg-cyan-950/50 border border-cyan-500/30 hover:border-cyan-400/60 text-[10px] sm:text-[11px] font-mono text-slate-300 hover:text-white px-2 py-1 rounded-full transition-all cursor-pointer shadow-sm flex items-center gap-1 active:scale-95"
+        aria-label={`Modelo actual: ${currentModelName}. Cambiar modelo`}
+        title={`Modelo actual: ${currentModelName} · clic para cambiar`}
+        className="relative flex-shrink-0 ml-auto w-9 h-7 sm:w-10 sm:h-8 rounded-full border border-cyan-500/30 bg-[#09151d] hover:border-cyan-400/70 hover:bg-cyan-950/50 hover:shadow-[0_0_10px_rgba(34,211,238,0.3)] transition-all duration-200 cursor-pointer flex items-center justify-center gap-0.5 active:scale-90 shadow-sm group"
       >
-        <Cpu className="w-3 h-3 text-cyan-400 flex-shrink-0" />
-        <span className="text-slate-500 hidden sm:inline flex-shrink-0">Modelo:</span>
-        <span className="min-w-0 truncate">{currentModelName}</span>
-        <ChevronDown className="w-3 h-3 text-cyan-400 flex-shrink-0" />
+        <Cpu className="w-3.5 h-3.5 text-cyan-400 group-hover:text-cyan-300 transition-colors" />
+        <ChevronDown className="w-2.5 h-2.5 text-cyan-500/80 group-hover:text-cyan-300 transition-colors" />
       </button>
     </div>
   )

@@ -68,8 +68,9 @@ def make_store_hook():
     `history` van la vela en formacion y las series de RSI/MACD/BB/EMA que dibujan
     los graficos, y todas cambian con el precio actual. Escribirlo solo al cierre
     dejaria al frontend con graficos congelados hasta 15 min. El costo es local
-    (Redis escribe ~94 KB gzip por tick, con MIN_RECOMPUTE_GAP de 1.5 s por sala)
-    y no cambia el numero de peticiones al exchange, que es lo que se busca.
+    (Redis escribe ~94 KB gzip por tick, con MIN_RECOMPUTE_GAP de 1.0 s por sala,
+    configurable via STREAM_MIN_RECOMPUTE_GAP en .env) y no cambia el numero de
+    peticiones al exchange, que es lo que se busca.
     """
     def _store(key, payload):
         parsed = _split_store_key(key)

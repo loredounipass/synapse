@@ -25,7 +25,10 @@ logger = logging.getLogger(__name__)
 #   field 12 (fixed32)= cambio absoluto en dolares
 # El resto de campos no se usa. Los simbolos se suscriben en minusculas.
 
-MIN_RECOMPUTE_GAP = 1.5
+# Gap entre recálculos por sala: fuente única en gateways/stream_config.py
+# (configurable vía STREAM_MIN_RECOMPUTE_GAP en .env; default 1.0 s).
+from gateways.stream_config import MIN_RECOMPUTE_GAP
+
 # Gap minimo entre re-seeds del historico de Yahoo por (simbolo, intervalo).
 # El WS de Yahoo solo manda precio (nunca volumen), asi que la vela en formacion
 # quedaria en 0 hasta el siguiente rollover. Cada REST_SEED_GAP segundos se
