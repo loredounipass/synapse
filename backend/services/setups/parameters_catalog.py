@@ -30,7 +30,10 @@ GLOBAL_RULES_SCHEMA: List[Dict[str, Any]] = [
     {
         "key": "min_confluence_score",
         "label": "Confluencia MTF Mínima (|Score|)",
-        "description": "Puntaje mínimo multi-temporalidad (-100..+100) para recomendar entrada.",
+        # El umbral es 0..100 y se compara contra el VALOR ABSOLUTO del score;
+        # el score MTF real va de -100 a +100. La descripción vieja sugería que
+        # el umbral mismo vivía en -100..+100.
+        "description": "Umbral mínimo de |Score| para recomendar entrada (el score MTF real va de -100 a +100).",
         "control": "slider_number",
         "type": "int",
         "min": 0,
@@ -437,6 +440,21 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
 
 INDICATORS_BY_ID: Dict[str, Dict[str, Any]] = {item["id"]: item for item in INDICATORS_CATALOG}
 
+# Indicadores "esenciales" (botón "Solo esenciales" del diálogo de parámetros).
+# Vive en el SSOT del catálogo: el frontend lee el flag `essential` inyectado en
+# get_catalog_metadata() en vez de mantener su propia lista hardcodeada que
+# podía desincronizarse del backend.
+ESSENTIAL_INDICATOR_IDS: frozenset = frozenset({
+    "rsi",
+    "macd",
+    "adx",
+    "moving_averages",
+    "order_flow",
+    "order_blocks",
+    "liquidity_swings",
+    "vpvr",
+})
+
 FEED_KEY_TO_INDICATOR_ID: Dict[str, str] = {}
 for _ind in INDICATORS_CATALOG:
     for _fk in _ind["feed_keys"]:
@@ -550,9 +568,13 @@ def validate_and_normalize_parameters(
 
 def get_catalog_metadata() -> Dict[str, Any]:
     """Devuelve el esquema completo del catálogo para construir la UI dinámicamente."""
+    indicators = deepcopy(INDICATORS_CATALOG)
+    for item in indicators:
+        # Flag SSOT para el botón "Solo esenciales" del frontend.
+        item["essential"] = item["id"] in ESSENTIAL_INDICATOR_IDS
     return {
         "schema_version": SCHEMA_VERSION,
         "total_indicators": len(INDICATORS_CATALOG),
         "global_rules_schema": deepcopy(GLOBAL_RULES_SCHEMA),
-        "indicators_catalog": deepcopy(INDICATORS_CATALOG),
+        "indicators_catalog": indicators,
     }

@@ -51,16 +51,18 @@ function ProcessingStatus({ symbol, subagentsRunning = false }) {
     () =>
       subagentsRunning
         ? [
-          `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+          `Ingestando telemetría de mercado y libro de órdenes L2 [${symbol}]...`,
           `Orquestando especialistas del enjambre (1d, 4h, 1h, 15m, 1m)...`,
           `Consolidando hipótesis técnica y verificación web asimétrica...`,
           `Transfiriendo handoff verificado hacia Woody Prime...`,
         ]
         : [
-          `Ingestando telemetría de mercado y libro L2/L3 [${symbol}]...`,
+          `Ingestando telemetría de mercado y libro de órdenes L2 [${symbol}]...`,
           `Computando matriz técnica cuantitativa (EMAs, RSI, MACD, ADX)...`,
           `Detectando Order Blocks, Fair Value Gaps (FVG) y Swings de liquidez...`,
-          `Decodificando microestructura de Order Flow y Delta acumulativo...`,
+          // "Delta acumulativo" sugería CVD de sesión; el backend calcula el delta
+          // de la MUESTRA y dice explícitamente que no es CVD de sesión.
+          `Decodificando microestructura de Order Flow y Delta de volumen...`,
           `Sintetizando inferencia neuronal directa para el timeframe activo...`,
         ],
     [symbol, subagentsRunning]

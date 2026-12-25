@@ -8,7 +8,12 @@ import { Droplets } from "lucide-react"
  * Visualiza la profundidad del order book como burbujas de liquidez.
  * Cada burbuja representa un nivel de precio; su tamaño es proporcional
  * al volumen (price × qty) en ese nivel. Bids = cyan (compradores),
- * Asks = rosa (vendedores). El precio actual está al centro.
+ * Asks = rosa (vendedores). El centro es la referencia estructural del
+ * libro (el mid de la banda medida). Antes había una etiqueta grande de
+ * precio ahí en medio: se eliminó por redundante y engañosa — el precio
+ * vivo ya está en PriceCard y en la leyenda, y clavarlo en el centro
+ * confundía "último precio" con el mid del snapshot (que puede tener
+ * ~12 s de edad y diferir del último trade por el spread).
  *
  * La dominancia (BID DOM / ASK DOM) NO se recalcula aquí: se usa la que calcula
  * el backend, que agrega el notional dentro de una banda de precio alrededor del
@@ -243,7 +248,9 @@ export default function LiquidityBubbleMap({
 
           {/* Bubble container */}
           <div className="relative w-full h-[140px] bg-[#08111a]/60 rounded-lg border border-[#142335] overflow-hidden">
-            {/* Center price line */}
+            {/* Línea central: referencia estructural del mid del libro.
+                Puramente divisoria bids/asks — sin afirmación de precio
+                (la etiqueta de precio central se eliminó por redundante). */}
             <div className="absolute left-1/2 top-0 bottom-0 w-px bg-gradient-to-b from-transparent via-white/20 to-transparent z-10" />
 
             {/* Bids (left side) */}
@@ -254,13 +261,6 @@ export default function LiquidityBubbleMap({
             {/* Asks (right side) */}
             <div className="absolute right-0 top-0 bottom-0 w-1/2 flex items-center justify-start gap-1 px-2 flex-wrap">
               {asks.map((a, i) => renderBubble(a, i, "ask"))}
-            </div>
-
-            {/* Center price badge */}
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
-              <div className="px-2 py-1 rounded-md bg-[#0b1c26] border border-white/20 text-white font-mono font-bold text-[9px] shadow-[0_0_12px_rgba(255,255,255,0.1)] whitespace-nowrap">
-                ${fmt(precio)}
-              </div>
             </div>
           </div>
 

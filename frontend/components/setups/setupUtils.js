@@ -23,9 +23,11 @@ export const AVAILABLE_INDICATORS = [
 
   // Osciladores y Momentum
   { value: "rsi", label: "RSI (14)", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: 35 },
-  { value: "squeeze_state", label: "Squeeze Estado (ON/OFF)", category: "Osciladores y Momentum", type: "string", defaultOp: "==", defaultVal: "ON" },
+  // El backend emite TRES estados reales: 'on' (compresión), 'off' (release)
+  // y 'no' (bandas parcialmente solapadas). La etiqueta vieja omitía el tercero.
+  { value: "squeeze_state", label: "Squeeze Estado (ON/OFF/PARCIAL)", category: "Osciladores y Momentum", type: "string", defaultOp: "==", defaultVal: "ON" },
   { value: "squeeze_momentum", label: "Squeeze Momentum (Histograma)", category: "Osciladores y Momentum", type: "number", defaultOp: ">", defaultVal: 0 },
-  { value: "macd_hist", label: "MACD Histograma", category: "Osciladores y Momentum", type: "number", defaultOp: ">", defaultVal: 0 },
+  { value: "macd_hist", label: "MACD Histograma (MACD − Señal)", category: "Osciladores y Momentum", type: "number", defaultOp: ">", defaultVal: 0 },
   { value: "macd_line", label: "MACD Línea", category: "Osciladores y Momentum", type: "number", defaultOp: ">", defaultVal: 0 },
   { value: "macd_signal", label: "MACD Señal", category: "Osciladores y Momentum", type: "number", defaultOp: ">", defaultVal: 0 },
   { value: "adx", label: "ADX Fuerza Tendencial", category: "Osciladores y Momentum", type: "number", defaultOp: ">=", defaultVal: 25 },
@@ -35,13 +37,15 @@ export const AVAILABLE_INDICATORS = [
   { value: "stoch_d", label: "Estocástico %D", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: 20 },
   { value: "rsi_stoch", label: "Stoch RSI %K", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: 20 },
   { value: "rsi_stoch_d", label: "Stoch RSI %D", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: 20 },
-  { value: "cci", label: "CCI (Commodity Channel)", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: -100 },
+  { value: "cci", label: "CCI (Commodity Channel Index)", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: -100 },
   { value: "mfi", label: "Money Flow Index (MFI)", category: "Osciladores y Momentum", type: "number", defaultOp: "<=", defaultVal: 30 },
 
   // Volumen y Liquidez
-  { value: "volCandle", label: "Volumen Vela Actual ($/USDT)", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 500 },
+  // Unidades reales por mercado: crypto en USDT, acciones en USD (vela) y en
+  // SHARES el total 24h. Las etiquetas viejas decían "$/USDT" para todo.
+  { value: "volCandle", label: "Volumen Vela Actual (USDT/USD)", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 500 },
   { value: "volCandleBase", label: "Volumen Vela en Activo Base", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 10 },
-  { value: "volumen", label: "Volumen Total 24h", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 1000000 },
+  { value: "volumen", label: "Volumen Total 24h (USDT · Shares en Acciones)", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 1000000 },
   { value: "buyer_percent", label: "Dominancia Compradora (%)", category: "Volumen y Liquidez", type: "number", defaultOp: ">=", defaultVal: 55 },
   { value: "bid_volume", label: "Volumen Libro Bids", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 0 },
   { value: "ask_volume", label: "Volumen Libro Asks", category: "Volumen y Liquidez", type: "number", defaultOp: ">", defaultVal: 0 },
@@ -52,7 +56,9 @@ export const AVAILABLE_INDICATORS = [
   { value: "order_flow_delta_percent", label: "Order Flow Delta (%)", category: "Order Flow", type: "number", defaultOp: "<", defaultVal: -15 },
   { value: "order_flow_buy_volume", label: "Order Flow Volumen Compra", category: "Order Flow", type: "number", defaultOp: ">", defaultVal: 50000 },
   { value: "order_flow_sell_volume", label: "Order Flow Volumen Venta", category: "Order Flow", type: "number", defaultOp: ">", defaultVal: 50000 },
-  { value: "order_flow_trade_count", label: "Order Flow Conteo Trades", category: "Order Flow", type: "number", defaultOp: ">", defaultVal: 100 },
+  // En modo proxy (acciones) el tradeCount son EVENTOS DE VELAS, no trades
+  // ejecutados: la etiqueta debe decirlo (mismo contrato que el catálogo SSOT).
+  { value: "order_flow_trade_count", label: "Order Flow Recuento (Trades / Velas en Proxy)", category: "Order Flow", type: "number", defaultOp: ">", defaultVal: 100 },
 
   // Price Action y Velas
   { value: "candle_close", label: "Precio Cierre Vela", category: "Acción de Precio", type: "number", defaultOp: ">", defaultVal: 0 },

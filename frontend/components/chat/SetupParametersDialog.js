@@ -273,8 +273,11 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
                                 {ind.category}
                               </span>
                               {!isEnabled && (
-                                <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">
-                                  IGNORADO EN SETUPS
+                                <span
+                                  className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800"
+                                  title="Woody lo ignora por completo: no participa en análisis, MTF, enjambre ni condiciones de setups"
+                                >
+                                  IGNORADO
                                 </span>
                               )}
                             </div>

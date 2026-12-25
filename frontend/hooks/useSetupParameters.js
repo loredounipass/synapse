@@ -7,6 +7,10 @@ import {
   resetSetupParameters,
 } from "@/services/api/setupParametersApi"
 
+// Fallback de compatibilidad: la fuente de verdad del botón "Solo esenciales"
+// es el flag `essential` que el catálogo SSOT del backend inyecta en cada item
+// (parameters_catalog.ESSENTIAL_INDICATOR_IDS). Esta lista solo se usa si el
+// backend aún no manda el flag.
 const ESSENTIAL_IDS = new Set([
   "rsi",
   "macd",
@@ -17,6 +21,11 @@ const ESSENTIAL_IDS = new Set([
   "liquidity_swings",
   "vpvr",
 ])
+
+const isEssentialItem = (item) =>
+  item && typeof item.essential === "boolean"
+    ? item.essential
+    : ESSENTIAL_IDS.has(item?.id)
 
 /**
  * Hook de gestión de parámetros cuantitativos de setup por usuario.
@@ -113,7 +122,7 @@ export function useSetupParameters({ enabled = true } = {}) {
           let nextEnabled = cur.enabled
           if (mode === "all") nextEnabled = true
           else if (mode === "none") nextEnabled = false
-          else if (mode === "essentials") nextEnabled = ESSENTIAL_IDS.has(item.id)
+          else if (mode === "essentials") nextEnabled = isEssentialItem(item)
           next[item.id] = { ...cur, enabled: Boolean(nextEnabled) }
         }
         return next

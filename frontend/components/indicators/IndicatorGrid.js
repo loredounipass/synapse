@@ -143,6 +143,14 @@ export default React.memo(IndicatorGrid, (prev, next) => {
   if (p.orderBlocks !== n.orderBlocks || p.fairValueGaps !== n.fairValueGaps) return false
   if (p.orderFlow !== n.orderFlow || p.liquiditySwings !== n.liquiditySwings) return false
   if (p.vpvr !== n.vpvr || p.pivot !== n.pivot) return false
+  // El snapshot del order book se renueva en su propio ciclo (~12 s de TTL),
+  // independiente de los ticks de precio: sin estos campos en el comparador,
+  // el BubbleMap quedaba congelado con libro, dominancia y edad del libro
+  // viejos mientras el resto del dashboard (PriceCard) seguía en vivo.
+  if (p.depthRaw !== n.depthRaw || p.buyerPercent !== n.buyerPercent) return false
+  if (p.bookAgeSeconds !== n.bookAgeSeconds) return false
+  if (p.orderBookBandPercent !== n.orderBookBandPercent) return false
+  if (p.orderBookSource !== n.orderBookSource) return false
   const pTime = p.history?.times?.[p.history.times.length - 1]
   const nTime = n.history?.times?.[n.history.times.length - 1]
   if (pTime !== nTime) return false
