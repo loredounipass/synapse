@@ -185,7 +185,7 @@ def _format_price_action_context(indicator_data):
     current_price = indicator_data.get('precio')
 
     lines = [
-        "\n=== PRICE ACTION, LIQUIDITY SWINGS & ORDER FLOW (REAL OHLC & EXECUTED TRADES) ===",
+        "\n=== PRICE ACTION, LIQUIDITY SWINGS & ORDER FLOW (REAL OHLC & ORDER-FLOW DATA) ===",
         "Order Blocks are candidates, not confirmed institutional orders. FVG fill is measured, never guaranteed.",
         "Liquidity Swings are confirmed 2L/2R structural swing high/lows (potential stop clusters).",
         "Order Flow measures executed taker trades (volume delta) for crypto, or a candle-direction volume proxy for stocks; distinct from resting order book depth.",
@@ -204,7 +204,7 @@ def _format_price_action_context(indicator_data):
                 f"Zone: ${_fmt(zone.get('bottom'))} - ${_fmt(zone.get('top'))} | "
                 f"Displacement: {_fmt(zone.get('impulseAtr'))}x ATR | "
                 f"Body: {_fmt(zone.get('impulseBodyPercent'))}% | "
-                f"Confirmed: {_fmt_ts(zone.get('confirmationTime'))}"
+                f"Impulse Confirmed: {_fmt_ts(zone.get('confirmationTime'))}"
             )
 
     # 2. FAIR VALUE GAPS
@@ -991,15 +991,16 @@ def get_trading_system_prompt(
         if isinstance(lswings, list):
             act_cnt = sum(1 for s in lswings if s.get('status') == 'active')
             swp_cnt = sum(1 for s in lswings if s.get('status') == 'swept')
-            data_block += f"| Liquidity Swings | Active: {act_cnt} | Swept: {swp_cnt} | 2L/2R confirmed structural swing high/lows |\n"
+            brk_cnt = sum(1 for s in lswings if s.get('status') == 'broken')
+            data_block += f"| Liquidity Swings | Active: {act_cnt} | Swept: {swp_cnt} | Broken: {brk_cnt} | 2L/2R confirmed structural swing high/lows |\n"
         data_block += f"| Last Candle OHLC | O: {_fmt(opens[-1] if opens else None)} H: {_fmt(highs[-1] if highs else None)} L: {_fmt(lows[-1] if lows else None)} C: {_fmt(closes[-1] if closes else None)} | Forming candle |\n"
         data_block += f"| RSI (14) | {_fmt(indicator_data.get('rsi'))} | Relative Strength Index (Oversold <30, Overbought >70, Middle 50) |\n"
-        data_block += f"| Stoch RSI (14, 3, 3) | %K: {_fmt(indicator_data.get('rsiStoch'))} / %D: {_fmt(indicator_data.get('rsiStochD'))} | Stochastic RSI (Oversold <20, Overbought >80) |\n"
+        data_block += f"| Stoch RSI (14, 14, 3, 3) | %K: {_fmt(indicator_data.get('rsiStoch'))} / %D: {_fmt(indicator_data.get('rsiStochD'))} | RSI(14) stochasticized: %K = SMA(3) of the raw RSI stochastic, %D = SMA(3) of %K (Oversold <20, Overbought >80) |\n"
         data_block += f"| Stochastic (14, 3, 3) | %K: {_fmt(indicator_data.get('stochK'))} / %D: {_fmt(indicator_data.get('stochD'))} | Stochastic Oscillator (Oversold <20, Overbought >80) |\n"
         data_block += f"| CCI (20) | {_fmt(indicator_data.get('cci'))} | Commodity Channel Index (Oversold <-100, Overbought >100) |\n"
         data_block += f"| MFI (14) Money Flow | {_fmt(indicator_data.get('mfi'))} | Money Flow Index (Oversold <20, Overbought >80) |\n"
         data_block += f"| MACD (12, 26, 9) | MACD: {_fmt(indicator_data.get('macdValue'))} | Signal: {_fmt(indicator_data.get('macdSignal'))} | MACD line & signal line |\n"
-        data_block += f"| MACD Histogram (12, 26, 9)| {_fmt(indicator_data.get('macdHistogram'))} | Momentum acceleration (>0 Bullish, <0 Bearish) |\n"
+        data_block += f"| MACD Histogram | {_fmt(indicator_data.get('macdHistogram'))} | = MACD(12,26,9) - Signal(9): Momentum acceleration (>0 Bullish, <0 Bearish) |\n"
         data_block += f"| ADX (14) Trend Strength | {_fmt(indicator_data.get('adx'))} | Trend Strength (>25 Trend, <25 Consolidation) |\n"
         data_block += f"| ADX Directional Force | +DI: {_fmt(indicator_data.get('plusDi'))} / -DI: {_fmt(indicator_data.get('minusDi'))} | Directional Movement Index |\n"
         _sqz_state = indicator_data.get('squeezeState')
@@ -1022,7 +1023,7 @@ def get_trading_system_prompt(
         data_block += _format_price_action_context(indicator_data)
         
         data_block += "\nUse THESE EXACT VALUES when citing data. For focused questions, synthesize only the relevant metrics; reserve the complete cross-indicator synthesis for a full report. Never mislabel the indicator signal split as order flow or probability.\n"
-        data_block += "VOLUME DISAMBIGUATION: when the user asks about the 'current volume' or the volume of the chart/timeframe, cite the Current Candle Volume (per-candle, timeframe-adaptive), NOT the 24h Volume. Always report BOTH figures together exactly as the terminal card shows them, in the format '<base> <baseAsset> ($<usdt> USDT)' (for example: '499.38 ETH ($1.12M)') — the BASE figure is the exact exchange value and the USDT is the estimated base x close, so never drop either one. The 24h Volume is a separate fixed daily ticker figure; only mention it if the user explicitly asks about 24h. Note the current candle is still forming, so its volume grows until it closes.\n"
+        data_block += "VOLUME DISAMBIGUATION: when the user asks about the 'current volume' or the volume of the chart/timeframe, cite the Current Candle Volume (per-candle, timeframe-adaptive), NOT the 24h Volume. Report the candle volume exactly as the terminal card shows it: '<base> <baseAsset> ($<usdt> USDT)' (for example: '499.38 ETH ($1.12M)') — the BASE figure is the exact exchange value and the USDT is the estimated base x close, so never drop either one. The 24h Volume is a separate fixed daily ticker figure supplied in USDT (crypto) or shares (stocks) ONLY: cite it exactly as supplied and NEVER invent a base-asset amount for it; mention it only if the user explicitly asks about 24h. Note the current candle is still forming, so its volume grows until it closes.\n"
         base += data_block
 
         # Contexto multi-temporalidad concurrente: sintetizado en paralelo

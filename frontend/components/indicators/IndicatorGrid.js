@@ -98,7 +98,7 @@ const IndicatorGrid = ({ datos = {} }) => {
           datos={datos}
         />
         <ChartCard
-          title="STOCHASTIC RSI (14, 3, 3)"
+          title="STOCHASTIC RSI (14, 14, 3, 3)"
           type="stochRsi"
           datos={datos}
         />

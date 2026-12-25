@@ -41,8 +41,12 @@ const BollingerBandsChart = ({ title, datos = {} }) => {
   const padBb = Math.max((maxBb - minBb) * 0.1, Math.abs(maxBb) * 0.001, 1e-12)
   const bbDomain = [Math.max(0, minBb - padBb), maxBb + padBb]
 
-  const isAbove = datos.precio > datos.bbUpper
-  const isBelow = datos.precio < datos.bbLower
+  // Guard de datos ausentes: sin bbUpper/bbLower reales el badge debe decir
+  // NO DATA, no "In Band" (la comparacion contra null/undefined podia dar un
+  // break falso o esconder la ausencia de datos).
+  const hasBB = Number.isFinite(Number(datos.bbUpper)) && Number.isFinite(Number(datos.bbLower))
+  const isAbove = hasBB && Number(datos.precio) > Number(datos.bbUpper)
+  const isBelow = hasBB && Number(datos.precio) < Number(datos.bbLower)
 
   return (
     <div className="synapse-card p-3.5 flex flex-col justify-between">
@@ -62,7 +66,7 @@ const BollingerBandsChart = ({ title, datos = {} }) => {
               : "bg-slate-800 text-slate-200 border border-slate-700"
           }`}
         >
-          {isAbove ? "Upper Break" : isBelow ? "Lower Break" : "In Band"}
+          {isAbove ? "Upper Break" : isBelow ? "Lower Break" : hasBB ? "In Band" : "NO DATA"}
         </div>
       </div>
 

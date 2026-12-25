@@ -6,7 +6,8 @@ import { Gauge } from "lucide-react"
 import useChartCardNav from "@/components/indicators/useChartCardNav"
 import { TOOLTIP_STYLE, safeToFixed, ensureMinPoints } from "@/components/indicators/chartCardUtils"
 
-// RSI Oscillator (14): linea RSI + senal estocastica, con zonas 30/70.
+// RSI Oscillator (14): linea RSI con zonas 30/50/70. Datos SOLO del backend
+// (el mapeo rsiSignal hacia rsiStoch era muerto: esa linea nunca se dibuja).
 const RsiOscillatorChart = ({ title, datos = {} }) => {
   const { win, chartInteraction, chartCursor, renderNavControls } = useChartCardNav(datos)
 
@@ -15,17 +16,13 @@ const RsiOscillatorChart = ({ title, datos = {} }) => {
     rsiFullData = datos.history.rsi.map((v, i) => ({
       name: `${i}`,
       rsi: v,
-      rsiSignal: datos.history.rsiStoch?.[i] ?? null,
     }))
     if (datos.rsi !== null && datos.rsi !== undefined && rsiFullData.length > 0) {
       rsiFullData[rsiFullData.length - 1].rsi = datos.rsi
     }
-    if (datos.rsiStoch !== null && datos.rsiStoch !== undefined && rsiFullData.length > 0) {
-      rsiFullData[rsiFullData.length - 1].rsiSignal = datos.rsiStoch
-    }
   }
   if (rsiFullData.length === 0 && datos.rsi !== null && datos.rsi !== undefined) {
-    rsiFullData = [{ name: "0", rsi: datos.rsi, rsiSignal: datos.rsiStoch ?? null }]
+    rsiFullData = [{ name: "0", rsi: datos.rsi }]
   }
   let rsiChartData = ensureMinPoints(rsiFullData.slice(win.start, win.effEnd))
 

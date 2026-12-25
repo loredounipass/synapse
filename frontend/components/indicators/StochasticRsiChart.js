@@ -6,9 +6,11 @@ import { Sparkles } from "lucide-react"
 import useChartCardNav from "@/components/indicators/useChartCardNav"
 import { TOOLTIP_STYLE, safeToFixed, ensureMinPoints } from "@/components/indicators/chartCardUtils"
 
-// Stochastic RSI (14, 3, 3): %K y %D tomados del historial del backend
-// (history.rsiStoch / history.rsiStochD), con zonas 20/80. El frontend ya no
-// recalcula %D: el backend es la unica fuente (mismo contrato que Stoch K/D).
+// Stochastic RSI (14, 14, 3, 3): RSI(14) -> Estocastico(14) con suavizado K=3,
+// D=3 (notacion completa; antes la etiqueta omitia el periodo del RSI). %K y %D
+// tomados del historial del backend (history.rsiStoch / history.rsiStochD), con
+// zonas 20/80. El frontend ya no recalcula %D: el backend es la unica fuente
+// (mismo contrato que Stoch K/D).
 const StochasticRsiChart = ({ title, datos = {} }) => {
   const { win, chartInteraction, chartCursor, renderNavControls } = useChartCardNav(datos)
 
@@ -59,7 +61,7 @@ const StochasticRsiChart = ({ title, datos = {} }) => {
           <div className="w-6 h-6 rounded-md bg-[#00f5c4]/10 border border-[#00f5c4]/30 flex items-center justify-center text-[#00f5c4] shadow-[0_0_8px_rgba(0,245,196,0.25)] flex-shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <span>{title || "STOCHASTIC RSI (14, 3, 3)"}</span>
+          <span>{title || "STOCHASTIC RSI (14, 14, 3, 3)"}</span>
         </div>
         <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider ${badgeColor}`}>
           %K: {hasK ? safeToFixed(rsiStochVal, 2) : "\u2014"} {statusText}

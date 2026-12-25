@@ -172,6 +172,11 @@ const SqueezeMomentumChart = ({ title, datos = {} }) => {
           <span className="text-slate-300 text-[9px] font-medium">On</span>
           <span className="inline-block w-2 h-2 rounded-full ml-1" style={{ backgroundColor: DOT_OFF }} />
           <span className="text-slate-300 text-[9px] font-medium">Off</span>
+          {/* Tercer estado real del chart ('no' = bandas parcialmente
+              solapadas): la leyenda antes omitia este punto y el badge si
+              puede mostrar NEUTRAL. */}
+          <span className="inline-block w-2 h-2 rounded-full ml-1" style={{ backgroundColor: DOT_NO }} />
+          <span className="text-slate-300 text-[9px] font-medium">No</span>
         </span>
       </div>
     </div>

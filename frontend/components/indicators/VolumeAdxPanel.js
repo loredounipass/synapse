@@ -38,6 +38,14 @@ const VolumeAdxPanel = ({ datos = {}, volumeChartData = [] }) => {
   // (Antes se mostraba la suma de 24 velas: "Window Vol (24 1D)" eran 24 DIAS,
   // ~$4.88B, que no representaba ninguna medida concreta y confundia.)
   const tfLabel = (datos.timeframe || "").toUpperCase()
+  // El badge nombra el tipo de mercado REAL: crypto=SPOT, perpetuos=PERP,
+  // acciones=STOCKS. Antes decia "SPOT" para todos, lo cual es falso en
+  // perpetuals y en acciones.
+  const marketBadge =
+    datos.market === "crypto_perp" ? "PERP"
+      : datos.market === "stock" ? "STOCKS"
+      : datos.market === "crypto" ? "SPOT"
+      : ""
   const lastBar = volumeChartData.length
     ? volumeChartData[volumeChartData.length - 1]
     : null
@@ -102,7 +110,7 @@ const VolumeAdxPanel = ({ datos = {}, volumeChartData = [] }) => {
           <span>{`VOLUME${tfLabel ? ` ${tfLabel}` : ""}`}</span>
         </div>
         <div className="px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider border bg-slate-500/15 border-slate-500/40 text-slate-300">
-          {tfLabel ? `${tfLabel} SPOT` : "SPOT VOLUME"}
+          {tfLabel ? `${tfLabel} ${marketBadge}` : marketBadge ? `${marketBadge} VOLUME` : "VOLUME"}
         </div>
       </div>
 

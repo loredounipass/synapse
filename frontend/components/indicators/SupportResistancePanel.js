@@ -17,6 +17,10 @@ const signedPct = (v) => {
 
 // Fila de niveles pivote: PIVOT POINT (P) Central, soportes (S1-S3) y resistencias (R1-R3)
 // con soporte para selector entre Pivotes Clásicos (Floor) y Fibonacci.
+// Convención de color (igual que el resto del terminal y que el panel de
+// Bollinger): SOPORTES = verde/cian (demanda, lado de compra) y RESISTENCIAS =
+// rojo (oferta, lado de venta). Antes estaba al revés. Los % de distancia se
+// colorean por signo: bajo el precio = rojo, sobre el precio = cian.
 const SupportResistancePanel = ({ datos = {}, dec = 2 }) => {
   const [pivotMode, setPivotMode] = useState("classic") // "classic" | "fibonacci"
 
@@ -126,9 +130,9 @@ const SupportResistancePanel = ({ datos = {}, dec = 2 }) => {
         {/* Support */}
         <IndicatorCard
           title={isFib ? "FIBONACCI SUPPORT LEVELS" : "CLASSIC SUPPORT LEVELS"}
-          icon={<Shield className="w-3.5 h-3.5 text-[#ff3b69]" />}
+          icon={<Shield className="w-3.5 h-3.5 text-[#00f5c4]" />}
           badge={
-            <span className="bg-[#ff3b69]/10 text-[#ff3b69] border border-[#ff3b69]/30 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold">
+            <span className="bg-[#00f5c4]/10 text-[#00f5c4] border border-[#00f5c4]/30 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold">
               {isFib ? "FIBONACCI" : "CLASSIC PIVOT"}
             </span>
           }
@@ -137,10 +141,10 @@ const SupportResistancePanel = ({ datos = {}, dec = 2 }) => {
             {supports.map((support) => (
               <div
                 key={support.level}
-                className="flex items-center justify-between bg-[#ff3b69]/5 hover:bg-[#ff3b69]/10 transition-colors p-2 rounded-md border border-[#ff3b69]/15"
+                className="flex items-center justify-between bg-[#00f5c4]/5 hover:bg-[#00f5c4]/10 transition-colors p-2 rounded-md border border-[#00f5c4]/15"
               >
                 <div className="flex items-center gap-2">
-                  <span className="text-[#ff3b69] font-bold text-xs">{support.level}</span>
+                  <span className="text-[#00f5c4] font-bold text-xs">{support.level}</span>
                   <span className="text-[9px] text-slate-300 uppercase">[{support.label}]</span>
                 </div>
                 <div className="flex items-center gap-3">
@@ -159,9 +163,9 @@ const SupportResistancePanel = ({ datos = {}, dec = 2 }) => {
         {/* Resistance */}
         <IndicatorCard
           title={isFib ? "FIBONACCI RESISTANCE LEVELS" : "CLASSIC RESISTANCE LEVELS"}
-          icon={<Target className="w-3.5 h-3.5 text-[#00f5c4]" />}
+          icon={<Target className="w-3.5 h-3.5 text-[#ff3b69]" />}
           badge={
-            <span className="bg-[#00f5c4]/10 text-[#00f5c4] border border-[#00f5c4]/30 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold">
+            <span className="bg-[#ff3b69]/10 text-[#ff3b69] border border-[#ff3b69]/30 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold">
               {isFib ? "FIBONACCI" : "CLASSIC PIVOT"}
             </span>
           }
@@ -170,10 +174,10 @@ const SupportResistancePanel = ({ datos = {}, dec = 2 }) => {
             {resistances.map((resistance) => (
               <div
                 key={resistance.level}
-                className="flex items-center justify-between bg-[#00f5c4]/5 hover:bg-[#00f5c4]/10 transition-colors p-2 rounded-md border border-[#00f5c4]/15"
+                className="flex items-center justify-between bg-[#ff3b69]/5 hover:bg-[#ff3b69]/10 transition-colors p-2 rounded-md border border-[#ff3b69]/15"
               >
                 <div className="flex items-center gap-2">
-                  <span className="text-[#00f5c4] font-bold text-xs">{resistance.level}</span>
+                  <span className="text-[#ff3b69] font-bold text-xs">{resistance.level}</span>
                   <span className="text-[9px] text-slate-300 uppercase">[{resistance.label}]</span>
                 </div>
                 <div className="flex items-center gap-3">

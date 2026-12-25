@@ -371,6 +371,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
                 precio={datos.precio}
                 decimales={datos.decimales}
                 symbol={moneda.symbol}
+                market={market}
                 history={datos.history}
                 volumen={datos.volumen}
                 time={time}

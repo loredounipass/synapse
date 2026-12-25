@@ -11,6 +11,7 @@ export default function PriceCard({
   history = {},
   volumen = null,
   time = "",
+  market = "crypto",
 }) {
   const parsePrecio = (p) => {
     const n = Number(p)
@@ -78,14 +79,18 @@ export default function PriceCard({
     priceChartData = []
   }
 
-  // Format volume
+  // Format volume. En ACCIONES el volumen 24h viene en ACCIONES (shares), no
+  // en USD: prefixarlo con "$" era una etiqueta falsa (el prompt del modelo
+  // tambien lo describe como 'Shares volume' para stocks).
+  const isStock = market === "stock"
   const formatVol = (v) => {
     const n = Number(v)
     if (!Number.isFinite(n) || n === 0) return "—"
-    if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`
-    if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`
-    if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`
-    return `$${n.toFixed(2)}`
+    const prefix = isStock ? "" : "$"
+    if (n >= 1e9) return `${prefix}${(n / 1e9).toFixed(2)}B`
+    if (n >= 1e6) return `${prefix}${(n / 1e6).toFixed(2)}M`
+    if (n >= 1e3) return `${prefix}${(n / 1e3).toFixed(2)}K`
+    return `${prefix}${n.toFixed(2)}`
   }
 
   const hasPct = pctChange !== null && Number.isFinite(pctChange)
@@ -181,7 +186,7 @@ export default function PriceCard({
         </span>
         <span className="text-slate-400">•</span>
         <span>
-          Vol 24h:{" "}
+          {isStock ? "Vol 24h (sh)" : "Vol 24h"}:{" "}
           <span className="text-slate-300 font-medium tabular-nums">
             {formatVol(volumen)}
           </span>
