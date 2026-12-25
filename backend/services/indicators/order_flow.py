@@ -21,6 +21,7 @@ def compute_order_flow_proxy(opens, highs, lows, closes, quote_volumes,
     sell_vol = 0.0
     buy_count = 0
     sell_count = 0
+    doji_count = 0
     events = []
     for i in range(start, n):
         o = float(opens[i])
@@ -41,13 +42,16 @@ def compute_order_flow_proxy(opens, highs, lows, closes, quote_volumes,
                            'side': 'sell', 'price': c, 'size': v,
                            'quoteVolume': v})
         else:
+            # Doji: el volumen se parte 50/50 para el delta, pero la vela se
+            # cuenta UNA sola vez como evento (antes sumaba +1 a buy Y +1 a
+            # sell, inflando tradeCount con dojis duplicados). El evento viaja
+            # como 'neutral' para que la UI no lo pinte como compra o venta.
             buy_vol += v * 0.5
             sell_vol += v * 0.5
-            buy_count += 1
-            sell_count += 1
+            doji_count += 1
             events.append({'id': f'ev-{i}', 'time': timestamps[i],
-                           'side': 'buy', 'price': c, 'size': v * 0.5,
-                           'quoteVolume': v * 0.5})
+                           'side': 'neutral', 'price': c, 'size': v,
+                           'quoteVolume': v})
     total = buy_vol + sell_vol
     if total <= 0:
         return None
@@ -58,9 +62,13 @@ def compute_order_flow_proxy(opens, highs, lows, closes, quote_volumes,
         'source': 'candle_volume_direction_proxy',
         'sideClassification': 'inferred_from_candle_direction',
         'scope': f'latest_{sample_size}_candles_proxy',
-        'tradeCount': buy_count + sell_count,
+        # En proxy mode NO hay trades ejecutados: tradeCount es la cantidad de
+        # EVENTOS DE VELAS (alcistas + bajistas + dojis, cada uno contado una
+        # sola vez). La UI lo etiqueta como "candle events", no como trades.
+        'tradeCount': buy_count + sell_count + doji_count,
         'buyTradeCount': buy_count,
         'sellTradeCount': sell_count,
+        'dojiCount': doji_count,
         'buyVolume': buy_vol,
         'sellVolume': sell_vol,
         'delta': delta,

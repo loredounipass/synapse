@@ -102,8 +102,13 @@ def compute_vpvr(
                     "price_low": round(min_price, 8),
                     "price_high": round(max_price, 8),
                     "total_volume": round(total_raw_vol, 4),
-                    "buy_volume": round(total_raw_vol / 2.0, 4),
-                    "sell_volume": round(total_raw_vol / 2.0, 4),
+                    # Rango plano: sin mechas no hay direccion de vela que
+                    # asignar. Antes se partia el volumen 50/50 entre buy/sell,
+                    # presentando direccion FABRICADA; ahora viaja 0/0 con
+                    # direction_known=False y la UI pinta barra neutral.
+                    "buy_volume": 0.0,
+                    "sell_volume": 0.0,
+                    "direction_known": False,
                     "is_poc": True,
                     "in_value_area": True,
                     "volume_percent": 100.0,
@@ -208,8 +213,11 @@ def compute_vpvr(
             "price_low": round(row_lows[i], 8),
             "price_high": round(row_highs[i], 8),
             "total_volume": r_tot,
+            # buy/sell = split por DIRECCION DE VELA (c >= o → buy), no por
+            # agresor del tape ejecutado. direction_known lo declara explicito.
             "buy_volume": b_vol,
             "sell_volume": s_vol,
+            "direction_known": True,
             "is_poc": i == poc_idx,
             "in_value_area": i in va_indices,
             "volume_percent": round(vol_pct, 2),

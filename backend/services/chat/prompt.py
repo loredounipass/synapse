@@ -188,7 +188,7 @@ def _format_price_action_context(indicator_data):
         "\n=== PRICE ACTION, LIQUIDITY SWINGS & ORDER FLOW (REAL OHLC & EXECUTED TRADES) ===",
         "Order Blocks are candidates, not confirmed institutional orders. FVG fill is measured, never guaranteed.",
         "Liquidity Swings are confirmed 2L/2R structural swing high/lows (potential stop clusters).",
-        "Order Flow measures executed taker trades (volume delta), distinct from resting order book depth.",
+        "Order Flow measures executed taker trades (volume delta) for crypto, or a candle-direction volume proxy for stocks; distinct from resting order book depth.",
     ]
 
     # 1. ORDER BLOCKS
@@ -270,21 +270,41 @@ def _format_price_action_context(indicator_data):
         sell_trades = order_flow.get('sellTradeCount', 0)
         source = order_flow.get('source', 'exchange')
         side_class = order_flow.get('sideClassification', 'aggressor')
+        # Proxy (stocks/Yahoo): NO existe tape ejecutado; el volumen se atribuye
+        # por dirección de vela. El modelo no debe leer este bloque como trades.
+        is_proxy_flow = source == 'candle_volume_direction_proxy'
+        doji_count = order_flow.get('dojiCount', 0)
 
-        bias = "NET BUY DELTA (Aggressive Buying Predominance)" if delta > 0 else (
-            "NET SELL DELTA (Aggressive Selling Predominance)" if delta < 0 else "FLAT DELTA"
+        if is_proxy_flow:
+            bias = "NET BUY DELTA (bullish candle volume predominance — PROXY, not aggressor tape)" if delta > 0 else (
+                "NET SELL DELTA (bearish candle volume predominance — PROXY, not aggressor tape)" if delta < 0 else "FLAT DELTA"
+            )
+        else:
+            bias = "NET BUY DELTA (Aggressive Buying Predominance)" if delta > 0 else (
+                "NET SELL DELTA (Aggressive Selling Predominance)" if delta < 0 else "FLAT DELTA"
+            )
+
+        lines.append(
+            "CANDLE-DIRECTION ORDER FLOW PROXY (NO TICK TAPE — volume attributed by candle body direction, doji candles split 50/50):"
+            if is_proxy_flow
+            else "EXECUTED ORDER FLOW (REAL TRADES TAPE):"
         )
-
-        lines.append("EXECUTED ORDER FLOW (REAL TRADES TAPE):")
         lines.append(
             f"- Flow State: {bias} | Delta: ${_fmt(delta)} ({delta_pct:+.1f}%)"
         )
         lines.append(
-            f"- Volume Split: Buy Vol ${_fmt(buy_vol)} ({buy_pct}%) vs Sell Vol ${_fmt(sell_vol)} ({sell_pct}%)"
+            f"- Volume Split: {'Up-candle' if is_proxy_flow else 'Buy'} Vol ${_fmt(buy_vol)} ({buy_pct}%) vs "
+            f"{'Down-candle' if is_proxy_flow else 'Sell'} Vol ${_fmt(sell_vol)} ({sell_pct}%)"
         )
-        lines.append(
-            f"- Trade Activity: {trade_count} trades ({buy_trades} aggressive buys, {sell_trades} aggressive sells) | Scope: {scope}"
-        )
+        if is_proxy_flow:
+            lines.append(
+                f"- Candle Activity: {trade_count} candle events ({buy_trades} bullish, {sell_trades} bearish, "
+                f"{doji_count} doji split 50/50) | Scope: {scope}"
+            )
+        else:
+            lines.append(
+                f"- Trade Activity: {trade_count} trades ({buy_trades} aggressive buys, {sell_trades} aggressive sells) | Scope: {scope}"
+            )
         # Dominancia = delta de VOLUMEN (estandar de order flow), no conteo de
         # trades. Avisar cuando ambas metricas divergen para no contradecir la UI.
         count_bias = "buy" if buy_trades > sell_trades else ("sell" if sell_trades > buy_trades else "flat")
@@ -962,7 +982,11 @@ def get_trading_system_prompt(
         of = indicator_data.get('orderFlow')
         if isinstance(of, dict):
             order_flow_provider = of.get('provider', 'N/A')
-            data_block += f"| Executed Order Flow | Provider: {str(order_flow_provider).upper()} | Net Delta: ${_fmt(of.get('delta'))} ({of.get('deltaPercent', 0):+.1f}%) | Aggressor Buy Vol: {of.get('buyPercent', 0)}% ({of.get('tradeCount', 0)} executed trades) |\n"
+            # En modo proxy NO hay trades ejecutados: los eventos son velas.
+            if of.get('source') == 'candle_volume_direction_proxy':
+                data_block += f"| Candle-Proxy Order Flow | Provider: {str(order_flow_provider).upper()} | Net Delta: ${_fmt(of.get('delta'))} ({of.get('deltaPercent', 0):+.1f}%) | Up-candle Vol: {of.get('buyPercent', 0)}% ({of.get('tradeCount', 0)} candle events — NO executed tape) |\n"
+            else:
+                data_block += f"| Executed Order Flow | Provider: {str(order_flow_provider).upper()} | Net Delta: ${_fmt(of.get('delta'))} ({of.get('deltaPercent', 0):+.1f}%) | Aggressor Buy Vol: {of.get('buyPercent', 0)}% ({of.get('tradeCount', 0)} executed trades) |\n"
         lswings = indicator_data.get('liquiditySwings')
         if isinstance(lswings, list):
             act_cnt = sum(1 for s in lswings if s.get('status') == 'active')
@@ -994,7 +1018,7 @@ def get_trading_system_prompt(
         data_block += f"| Resistance Levels (Pivots)| R1: ${_fmt(indicator_data.get('r1'))} | R2: ${_fmt(indicator_data.get('r2'))} | R3: ${_fmt(indicator_data.get('r3'))} | Key dynamic resistance ceilings |\n"
         vpvr_data = indicator_data.get('vpvr')
         if isinstance(vpvr_data, dict) and vpvr_data.get('poc') is not None:
-            data_block += f"| VPVR ({vpvr_data.get('num_rows', 24)} Rows) | POC: ${_fmt(vpvr_data.get('poc'))} | VAH: ${_fmt(vpvr_data.get('vah'))} / VAL: ${_fmt(vpvr_data.get('val'))} | Volume Profile Visible Range (70% Value Area) |\n"
+            data_block += f"| VPVR ({vpvr_data.get('num_rows', 24)} Rows) | POC: ${_fmt(vpvr_data.get('poc'))} | VAH: ${_fmt(vpvr_data.get('vah'))} / VAL: ${_fmt(vpvr_data.get('val'))} | Volume Profile Visible Range ({vpvr_data.get('value_area_percent', 70)}% Value Area; rows split by candle direction, not taker tape) |\n"
         data_block += _format_price_action_context(indicator_data)
         
         data_block += "\nUse THESE EXACT VALUES when citing data. For focused questions, synthesize only the relevant metrics; reserve the complete cross-indicator synthesis for a full report. Never mislabel the indicator signal split as order flow or probability.\n"

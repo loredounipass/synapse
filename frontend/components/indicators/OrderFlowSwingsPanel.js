@@ -14,6 +14,9 @@ import {
 const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
   // Order Flow data
   const orderFlow = datos.orderFlow || null
+  // En modo proxy (stocks/Yahoo) NO hay trades ejecutados: los conteos son
+  // eventos de velas. Las etiquetas deben decirlo para no mentir con "trades".
+  const isProxyFlow = orderFlow?.source === "candle_volume_direction_proxy"
 
   // Dominancia basada en el delta de volumen (convención estándar de order
   // flow), no en el conteo de trades: unas pocas compras grandes pueden
@@ -33,12 +36,13 @@ const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
   const liquiditySwings = hasLiquiditySwings ? datos.liquiditySwings : []
   const activeSwings = liquiditySwings.filter((s) => s.status === "active")
   const sweptSwings = liquiditySwings.filter((s) => s.status === "swept")
+  const brokenSwings = liquiditySwings.filter((s) => s.status === "broken")
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {/* Order Flow Card */}
       <IndicatorCard
-        title="ORDER FLOW (TRADES)"
+        title={isProxyFlow ? "ORDER FLOW (CANDLE PROXY)" : "ORDER FLOW (TRADES)"}
         icon={<Activity className="w-3.5 h-3.5 text-[#00f5c4]" />}
         badge={
           <span
@@ -61,7 +65,15 @@ const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
                   : "NO DATA"}
           </span>
         }
-        footerLeft={<span>{orderFlow ? `${orderFlow.tradeCount} trades` : "—"}</span>}
+        footerLeft={
+          <span>
+            {orderFlow
+              ? isProxyFlow
+                ? `${orderFlow.tradeCount} candle events`
+                : `${orderFlow.tradeCount} trades`
+              : "—"}
+          </span>
+        }
         footerRight={<span>{orderFlow ? orderFlow.sideClassification?.replace(/_/g, " ") : "—"}</span>}
       >
         <div className="h-[340px] overflow-y-auto overscroll-contain space-y-2 pr-1 font-mono scrollbar-hidden">
@@ -71,9 +83,14 @@ const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
             </div>
           ) : (
             <>
-              {orderFlow.source === "candle_volume_direction_proxy" && (
+              {isProxyFlow && (
                 <div className="px-2 py-1.5 rounded-md bg-cyan-500/5 border border-cyan-500/20 text-[9px] text-cyan-300">
                   PROXY: directional volume from candle bodies (no tick tape available for stocks)
+                  {orderFlow.dojiCount > 0 && (
+                    <span className="text-slate-400">
+                      {" "}· {orderFlow.dojiCount} doji candles split 50/50
+                    </span>
+                  )}
                 </div>
               )}
               {/* Delta Bar */}
@@ -109,14 +126,18 @@ const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
                 </div>
               </div>
 
-              {/* Trade Counts */}
+              {/* Conteos: trades ejecutados (tape real) o velas por dirección (proxy) */}
               <div className="flex gap-2">
                 <div className="flex-1 bg-[#00f5c4]/5 border border-[#00f5c4]/15 rounded-md p-2 text-center">
-                  <div className="text-[9px] text-slate-400 uppercase">Buy Trades</div>
+                  <div className="text-[9px] text-slate-400 uppercase">
+                    {isProxyFlow ? "Buy Candles" : "Buy Trades"}
+                  </div>
                   <div className="text-[#00f5c4] font-bold text-sm tabular-nums">{orderFlow.buyTradeCount}</div>
                 </div>
                 <div className="flex-1 bg-[#ff3b69]/5 border border-[#ff3b69]/15 rounded-md p-2 text-center">
-                  <div className="text-[9px] text-slate-400 uppercase">Sell Trades</div>
+                  <div className="text-[9px] text-slate-400 uppercase">
+                    {isProxyFlow ? "Sell Candles" : "Sell Trades"}
+                  </div>
                   <div className="text-[#ff3b69] font-bold text-sm tabular-nums">{orderFlow.sellTradeCount}</div>
                 </div>
                 <div className="flex-1 bg-amber-500/5 border border-amber-500/15 rounded-md p-2 text-center">
@@ -144,17 +165,26 @@ const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
                   </div>
                   {orderFlow.recentTrades.slice(0, 8).map((trade, idx) => {
                     const isBuy = trade.side === "buy"
+                    // Dojis del proxy: volumen 50/50 sin dirección — nunca se
+                    // pintan como BUY ni como SELL.
+                    const isDoji = trade.side === "neutral"
                     return (
                       <div
                         key={trade.id || idx}
                         className={`flex items-center justify-between px-2 py-1 rounded text-[10px] tabular-nums ${
-                          isBuy
+                          isDoji
+                            ? "bg-amber-500/5 border-l-2 border-amber-400/50"
+                            : isBuy
                             ? "bg-[#00f5c4]/5 border-l-2 border-[#00f5c4]/50"
                             : "bg-[#ff3b69]/5 border-l-2 border-[#ff3b69]/50"
                         }`}
                       >
-                        <span className={`font-bold w-8 ${isBuy ? "text-[#00f5c4]" : "text-[#ff3b69]"}`}>
-                          {isBuy ? "BUY" : "SELL"}
+                        <span
+                          className={`font-bold w-10 ${
+                            isDoji ? "text-amber-400" : isBuy ? "text-[#00f5c4]" : "text-[#ff3b69]"
+                          }`}
+                        >
+                          {isDoji ? "DOJI" : isBuy ? "BUY" : "SELL"}
                         </span>
                         <span className="text-white">${Number(trade.price).toFixed(dec)}</span>
                         <span className="text-slate-300">{Number(trade.size).toFixed(dec > 4 ? 2 : 4)}</span>
@@ -186,7 +216,7 @@ const OrderFlowSwingsPanel = ({ datos = {}, dec = 2 }) => {
             }`}
           >
             {hasLiquiditySwings
-              ? `${activeSwings.length} ACTIVE${sweptSwings.length > 0 ? ` · ${sweptSwings.length} SWEPT` : ""}`
+              ? `${activeSwings.length} ACTIVE${sweptSwings.length > 0 ? ` · ${sweptSwings.length} SWEPT` : ""}${brokenSwings.length > 0 ? ` · ${brokenSwings.length} BROKEN` : ""}`
               : "NO DATA"}
           </span>
         }

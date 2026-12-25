@@ -9,9 +9,11 @@ import { formatLevel, formatVolume } from "@/components/indicators/indicatorForm
  * VPVR (Volume Profile Visible Range) con Number of Rows (número de filas).
  * Muestra la distribución horizontal del volumen real negociado por nivel de precio:
  * - POC (Point of Control): Nivel de mayor volumen acumulado.
- * - VAH (Value Area High): Límite superior del 70% de volumen.
- * - VAL (Value Area Low): Límite inferior del 70% de volumen.
- * - Barras bicolores: Volumen comprador (Up/Verde) vs vendedor (Down/Rojo).
+ * - VAH (Value Area High): Límite superior del área de valor (% del payload).
+ * - VAL (Value Area Low): Límite inferior del área de valor (% del payload).
+ * - Barras bicolores: volumen partido por DIRECCIÓN DE VELA (Up/Verde vs
+ *   Down/Rojo), NO por agresor del tape ejecutado. Rango plano sin dirección
+ *   → barra neutral gris (el backend ya no fabrica un split 50/50).
  */
 const VpvrPanel = ({ datos = {}, dec = 2 }) => {
   const vpvr = datos.vpvr || {}
@@ -22,6 +24,11 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
   const numRows = vpvr.num_rows || (rows.length > 0 ? rows.length : 24)
   const totalVolume = vpvr.total_volume || 0
   const currentPrice = Number(datos.precio)
+  // El % del área de valor viene del payload (default estándar 70%): antes
+  // estaba hardcodeado en las etiquetas y mentiría si cambia el parámetro.
+  const vaPct = Number.isFinite(Number(vpvr.value_area_percent))
+    ? Number(vpvr.value_area_percent)
+    : 70
 
   // Max volume in any row for scaling bar widths
   const maxRowVolume = rows.reduce((max, r) => Math.max(max, r.total_volume || 0), 0) || 1
@@ -33,7 +40,7 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
         icon={<BarChart3 className="w-3.5 h-3.5 text-[#00f5c4]" />}
         badge={
           <span className="bg-[#00f5c4]/10 text-[#00f5c4] border border-[#00f5c4]/30 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold">
-            {numRows} ROWS · 70% VA
+            {numRows} ROWS · {vaPct}% VA
           </span>
         }
         footerLeft={
@@ -45,7 +52,7 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
         footerRight={
           <span className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-sm bg-cyan-400/40 inline-block border border-cyan-400/60" />
-            <strong className="text-white">VAH/VAL:</strong> 70% Value Area Range
+            <strong className="text-white">VAH/VAL:</strong> {vaPct}% Value Area Range
           </span>
         }
       >
@@ -63,7 +70,7 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
             <span className="text-[10px] text-slate-400 uppercase tracking-wider">VAH (Value Area High)</span>
             <div className="flex items-center justify-between mt-1">
               <span className="text-white font-bold text-xs">{formatLevel(vah, dec)}</span>
-              <span className="text-[10px] px-1 rounded bg-cyan-400/15 text-cyan-400 font-bold">70% TOP</span>
+              <span className="text-[10px] px-1 rounded bg-cyan-400/15 text-cyan-400 font-bold">{vaPct}% TOP</span>
             </div>
           </div>
 
@@ -71,7 +78,7 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
             <span className="text-[10px] text-slate-400 uppercase tracking-wider">VAL (Value Area Low)</span>
             <div className="flex items-center justify-between mt-1">
               <span className="text-white font-bold text-xs">{formatLevel(val, dec)}</span>
-              <span className="text-[10px] px-1 rounded bg-cyan-400/15 text-cyan-400 font-bold">70% BOT</span>
+              <span className="text-[10px] px-1 rounded bg-cyan-400/15 text-cyan-400 font-bold">{vaPct}% BOT</span>
             </div>
           </div>
 
@@ -138,28 +145,40 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
                     </span>
                   </div>
 
-                  {/* Center: Volume Bars (Stacked Buy vs Sell) */}
+                  {/* Center: volumen partido por DIRECCIÓN DE VELA (Up/Down).
+                      Rango plano sin dirección: barra neutral gris (el backend
+                      ya no fabrica un split 50/50 inexistente). */}
                   <div className="flex-1 mx-3 flex items-center h-3.5 bg-slate-900/60 rounded overflow-hidden">
-                    {/* Buy Volume Bar */}
-                    <div
-                      style={{ width: `${buyPct}%` }}
-                      className={`h-full ${
-                        row.is_poc
-                          ? "bg-[#00f5c4] shadow-[0_0_6px_#00f5c4]"
-                          : "bg-[#00f5c4]/80"
-                      }`}
-                      title={`Buy: ${formatVolume(row.buy_volume)}`}
-                    />
-                    {/* Sell Volume Bar */}
-                    <div
-                      style={{ width: `${sellPct}%` }}
-                      className={`h-full ${
-                        row.is_poc
-                          ? "bg-[#ff3b69] shadow-[0_0_6px_#ff3b69]"
-                          : "bg-[#ff3b69]/80"
-                      }`}
-                      title={`Sell: ${formatVolume(row.sell_volume)}`}
-                    />
+                    {row.buy_volume + row.sell_volume <= 0 ? (
+                      <div
+                        style={{ width: `${(row.total_volume / maxRowVolume) * 100}%` }}
+                        className="h-full bg-slate-500/50"
+                        title="Sin dirección determinable (rango plano): volumen no atribuible a velas up/down"
+                      />
+                    ) : (
+                      <>
+                        {/* Volumen de velas alcistas (up) */}
+                        <div
+                          style={{ width: `${buyPct}%` }}
+                          className={`h-full ${
+                            row.is_poc
+                              ? "bg-[#00f5c4] shadow-[0_0_6px_#00f5c4]"
+                              : "bg-[#00f5c4]/80"
+                          }`}
+                          title={`Up-candle vol: ${formatVolume(row.buy_volume)}`}
+                        />
+                        {/* Volumen de velas bajistas (down) */}
+                        <div
+                          style={{ width: `${sellPct}%` }}
+                          className={`h-full ${
+                            row.is_poc
+                              ? "bg-[#ff3b69] shadow-[0_0_6px_#ff3b69]"
+                              : "bg-[#ff3b69]/80"
+                          }`}
+                          title={`Down-candle vol: ${formatVolume(row.sell_volume)}`}
+                        />
+                      </>
+                    )}
                   </div>
 
                   {/* Right: Total volume & percentage */}
@@ -176,6 +195,11 @@ const VpvrPanel = ({ datos = {}, dec = 2 }) => {
             })}
           </div>
         )}
+
+        {/* Nota metodológica: las barras NO son tape ejecutado */}
+        <div className="pt-2 mt-2 border-t border-[#142335] text-[9px] text-slate-500 font-mono leading-relaxed">
+          Buy/Sell bars = volume split by CANDLE DIRECTION (up/down), not executed taker tape · POC = highest-volume row · VAH/VAL = {vaPct}% value area around POC
+        </div>
       </IndicatorCard>
     </div>
   )
