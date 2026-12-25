@@ -129,6 +129,18 @@ BEGIN
             CHECK (market IN ('crypto', 'crypto_perp', 'stock'));
     END IF;
 
+    -- Gestión activa del trade (break-even, parciales, trailing) y TP2:
+    -- migración segura para bases de datos existentes.
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'take_profit_2') THEN
+        ALTER TABLE trading_setups ADD COLUMN take_profit_2 DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'management_rules') THEN
+        ALTER TABLE trading_setups ADD COLUMN management_rules JSONB NOT NULL DEFAULT '{}'::jsonb;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'management_state') THEN
+        ALTER TABLE trading_setups ADD COLUMN management_state JSONB NOT NULL DEFAULT '{}'::jsonb;
+    END IF;
+
     -- Migración de columnas de outcome y post-mortem para setups existentes
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'outcome') THEN
         ALTER TABLE trading_setups ADD COLUMN outcome TEXT NOT NULL DEFAULT 'PENDING';

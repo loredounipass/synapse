@@ -33,11 +33,16 @@ locks = {}
 cache_lock = threading.Lock()
 
 
-# CREA O RETORNA UN LOCK ESPECIFICO PARA UN SIMBOLO PARA SINCRONIZAR ACCESOS
+# CREA O RETORNA UN LOCK ESPECIFICO PARA UN SIMBOLO PARA SINCRONIZAR ACCESOS.
+# RLock (reentrant): `fetch_fn` puede REENTRAR en get_trading_cached con el
+# MISMO cache_key (p.ej. el Sentinel Daemon pasa `_get_trading_cached` de
+# app.py como fetch_fn, y este wrapper vuelve a llamar a esta función con la
+# misma clave). Con un Lock simple el hilo se bloqueaba sobre su propio lock
+# (deadlock permanente que además encerraba la llave para el resto de hilos).
 def get_symbol_lock(symbol):
     with cache_lock:
         if symbol not in locks:
-            locks[symbol] = threading.Lock()
+            locks[symbol] = threading.RLock()
         return locks[symbol]
 
 
@@ -62,17 +67,24 @@ def wait_for_in_flight(cache_key, timeout=30):
     vencio el timeout: en esos casos el llamador sigue su camino normal (re-check
     del cache / fetch propio). Despues del wait NO se vuelve a leer `in_flight`
     porque podria contener el registro de OTRA peticion distinta a la esperada.
+
+    Reentrancia: si el registro en vuelo pertenece al MISMO hilo (fetch_fn que
+    reentra en get_trading_cached con la misma clave — patron del Sentinel con
+    `_get_trading_cached`), NO se espera el propio event (deadlock seguro); se
+    devuelve None y el hilo continúa con su fetch propio.
     """
     with in_flight_lock:
         if cache_key not in in_flight:
             return None
-        event, result_container = in_flight[cache_key]
+        event, result_container, owner = in_flight[cache_key]
+        if owner is threading.current_thread():
+            return None
     event.wait(timeout)
     return result_container.get('data')
 
 
 def set_in_flight(cache_key):
-    """Registra la peticion en vuelo de `cache_key`.
+    """Registra la peticion en vuelo de `cache_key` (con su hilo dueño).
 
     No devuelve nada a proposito: el event y el contenedor viven en `in_flight`,
     y es desde alli desde donde `clear_in_flight` los usa para entregar el dato a
@@ -82,7 +94,7 @@ def set_in_flight(cache_key):
     event = threading.Event()
     result_container = {}
     with in_flight_lock:
-        in_flight[cache_key] = (event, result_container)
+        in_flight[cache_key] = (event, result_container, threading.current_thread())
 
 
 def clear_in_flight(cache_key, payload=None):
@@ -97,7 +109,7 @@ def clear_in_flight(cache_key, payload=None):
         entry = in_flight.pop(cache_key, None)
         if not entry:
             return
-        evt, container = entry
+        evt, container = entry[0], entry[1]
         if payload is not None:
             container['data'] = payload.get('data')
         evt.set()

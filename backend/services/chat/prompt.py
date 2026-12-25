@@ -177,7 +177,8 @@ def _fmt_ts(ms):
 
 
 def _format_price_action_context(indicator_data):
-    """Serializa las zonas reales de price action, liquidity swings y order flow para el contexto del modelo."""
+    """Serializa las zonas reales de price action, liquidity swings, order flow,
+    estructura mecánica, absorción y anti-FOMO para el contexto del modelo."""
     order_blocks = indicator_data.get('orderBlocks')
     fair_value_gaps = indicator_data.get('fairValueGaps')
     liquidity_swings = indicator_data.get('liquiditySwings')
@@ -327,6 +328,198 @@ def _format_price_action_context(indicator_data):
             )
             lines.append(f"- Recent Prints: {recent_summary}")
 
+    # 5. MARKET STRUCTURE (mecánica: swings 2L/2R + etiquetas HH/HL/LH/LL + BOS/CHoCH)
+    structure = indicator_data.get('marketStructure')
+    if isinstance(structure, dict):
+        if not structure.get('dataSufficient'):
+            lines.append("MARKET STRUCTURE: insufficient confirmed swings (dataSufficient=False) — "
+                         "NO trend claim is supported by structure; fall back to EMAs/liquidity context and say so.")
+        else:
+            lines.append(f"MARKET STRUCTURE (mechanical 2L/2R swings): Trend={str(structure.get('trend', '?')).upper()} | "
+                         f"Swing labels (oldest→newest): {', '.join(structure.get('labels') or ['N/A'])}")
+            last_event = structure.get('lastEvent')
+            if isinstance(last_event, dict):
+                lines.append(
+                    f"- Last structural event: {last_event.get('type')} {str(last_event.get('direction', '?')).upper()} "
+                    f"breaking ${_fmt(last_event.get('level'))} at {_fmt_ts(last_event.get('brokeAt'))}"
+                )
+            else:
+                lines.append("- Last structural event: none detected in lookback")
+            events = structure.get('events') or []
+            if len(events) > 1:
+                recent_events = "; ".join(
+                    f"{e.get('type')} {str(e.get('direction', '?')).upper()} @ ${_fmt(e.get('level'))} ({_fmt_ts(e.get('brokeAt'))})"
+                    for e in events[-3:]
+                )
+                lines.append(f"- Recent events: {recent_events}")
+    else:
+        lines.append("MARKET STRUCTURE: N/A (field not supplied)")
+
+    # 6. ABSORPTION + CVD DIVERGENCE (tape real o proxy etiquetado)
+    absorption = indicator_data.get('absorption')
+    delta_source = indicator_data.get('deltaSource', 'unavailable')
+    if isinstance(absorption, dict):
+        src_note = (
+            "PROXY (candle-direction volume, NOT executed tape)"
+            if delta_source == 'candle_volume_direction_proxy'
+            else ("REAL executed tape" if delta_source == 'executed_trades' else "unavailable")
+        )
+        if absorption.get('dataSufficient'):
+            lines.append(
+                f"ABSORPTION ({src_note}): State={str(absorption.get('state', 'none')).upper()} | "
+                f"Delta Z={_fmt(absorption.get('deltaZ'))} | Price progress={_fmt(absorption.get('progressAtr'))} ATR | "
+                f"Strength={_fmt(absorption.get('strength'))} | Candles evaluated={absorption.get('candlesEvaluated', 0)}"
+            )
+            if absorption.get('state') in ('bullish_absorption', 'bearish_absorption'):
+                meaning = (
+                    "aggressive SELLING absorbed by passive buyers (bullish reversal risk)"
+                    if absorption.get('state') == 'bullish_absorption'
+                    else "aggressive BUYING absorbed by passive sellers (bearish reversal risk)"
+                )
+                lines.append(f"- Reading: {meaning}. Confirm at a key level (OB/FVG/swing/POC) before acting on it.")
+            recent_states = absorption.get('recentStates') or []
+            if recent_states:
+                lines.append(f"- Recent states (oldest→newest): {', '.join(str(s) for s in recent_states)}")
+        else:
+            lines.append(f"ABSORPTION ({src_note}): NOT EVALUABLE — insufficient tape/delta data or ATR; "
+                         "do NOT claim absorption either way.")
+    else:
+        lines.append("ABSORPTION: N/A (field not supplied)")
+
+    cvd = indicator_data.get('cvdDivergence')
+    if isinstance(cvd, dict) and cvd.get('divergence') not in (None, 'none'):
+        lines.append(f"CVD DIVERGENCE: {str(cvd.get('divergence')).upper()} — {cvd.get('note', '')}")
+
+    # 7. ANTI-FOMO / CHASE (extensión mecánica desde el último evento estructural)
+    chase = indicator_data.get('chaseAnalysis')
+    if isinstance(chase, dict):
+        if chase.get('chaseRisk') is None:
+            lines.append(f"CHASE CHECK: not measurable ({chase.get('reason', 'no reference event')}) — "
+                         "extension is NOT evidence of a safe entry by itself.")
+        else:
+            lines.append(
+                f"CHASE CHECK (mechanical anti-FOMO): chaseRisk={'TRUE' if chase.get('chaseRisk') else 'FALSE'} | "
+                f"Reference={chase.get('eventType')} level ${_fmt(chase.get('referenceLevel'))} broken at {_fmt_ts(chase.get('brokeAt'))} | "
+                f"Candles since={chase.get('candlesSince')} | Extension={_fmt(chase.get('extensionAtr'))} ATR "
+                f"(threshold {chase.get('thresholdAtrMult')} ATR) | Retraced to level: {'YES' if chase.get('retested') else 'NO'}"
+            )
+            if chase.get('chaseRisk'):
+                lines.append(
+                    "- RULE: price is extended WITHOUT a retest of the trigger level. Entering here is CHASING. "
+                    "Default verdict: ESPERAR until a pullback/retest of the reference level offers a better price with structure intact."
+                )
+    else:
+        lines.append("CHASE CHECK: N/A (field not supplied) — extension is unmeasured; do not claim a safe entry by absence of evidence")
+
+    return "\n".join(lines) + "\n"
+
+
+def _format_sessions_context(sessions_ctx) -> str:
+    """Serializa sesiones bursátiles activas, killzones y niveles de sesión (DST-correcto)."""
+    if not isinstance(sessions_ctx, dict) or not sessions_ctx:
+        return ""
+    lines = [
+        "\n=== SESSIONS & LIQUIDITY WINDOWS (DST-AWARE, SESSION-LOCAL HOURS) ===",
+    ]
+    sessions = sessions_ctx.get('sessions') or {}
+    if sessions:
+        lines.append("TF | Session | Status | Local hours | Local time now | Open UTC | Close UTC")
+        lines.append(":--| :-- | :-- | :-- | :-- | :-- | :--")
+        for name, st in sessions.items():
+            if not isinstance(st, dict):
+                continue
+            lines.append(
+                f"   | {st.get('label', name)} | {str(st.get('status', '?')).upper()} "
+                f"| {st.get('localOpen', '?')}-{st.get('localClose', '?')} "
+                f"| {st.get('localTime', '?')} | {st.get('openUtc', 'N/A')} | {st.get('closeUtc', 'N/A')} |"
+            )
+    active = sessions_ctx.get('activeSessions') or []
+    lines.append(f"ACTIVE SESSIONS NOW: {', '.join(active) if active else 'NONE (institutional liquidity is LOW)'}")
+    if sessions_ctx.get('isWeekend'):
+        lines.append("WEEKEND (NY reference): equities CLOSED; crypto 24/7 but liquidity/spreads degraded.")
+    killzones = sessions_ctx.get('killzones') or {}
+    active_kz = killzones.get('active') or []
+    next_kz = killzones.get('next')
+    lines.append(
+        f"KILLZONES active: {', '.join(active_kz) if active_kz else 'none'} | "
+        f"next: {(next_kz or {}).get('label', 'N/A')} from {(next_kz or {}).get('startsUtc', 'N/A')}"
+    )
+    levels = sessions_ctx.get('sessionLevels') or {}
+    if levels:
+        lines.append("SESSION LEVELS (most recent window of each session, candle opens inside it):")
+        for name, lv in levels.items():
+            if not isinstance(lv, dict):
+                continue
+            high_s = f"${_fmt(lv.get('high'))}" if lv.get('high') is not None else "N/A"
+            low_s = f"${_fmt(lv.get('low'))}" if lv.get('low') is not None else "N/A"
+            state = 'complete' if lv.get('windowComplete') else 'in progress'
+            lines.append(
+                f"- {lv.get('label', name)}: High {high_s} / Low {low_s} "
+                f"({lv.get('candlesInWindow', 0)} candles, window {state})"
+            )
+        lines.append("Use these as session reference levels (Asia High/Low, London High/Low, NY High/Low, Sydney) "
+                     "for sweeps, retests and mean-reversion context. N/A = no candles in that window (absent, not zero).")
+    notes = sessions_ctx.get('liquidityNotes') or []
+    for note in notes:
+        lines.append(f"- {note}")
+    if sessions_ctx.get('holidayDisclaimer'):
+        lines.append(f"- {sessions_ctx['holidayDisclaimer']}")
+    return "\n".join(lines) + "\n"
+
+
+def _format_derivatives_context(indicator_data) -> str:
+    """Serializa derivados en vivo (OI/funding/mark-index) + mapa de liquidación ESTIMADO (solo perps)."""
+    market = indicator_data.get('market', 'crypto')
+    if market != 'crypto_perp':
+        return ""
+    lines = ["\n=== DERIVATIVES DATA (PERPETUALS — LIVE FROM EXCHANGE TICKER) ==="]
+
+    oi = indicator_data.get('openInterest')
+    funding = indicator_data.get('fundingRate')
+    mark = indicator_data.get('markPrice')
+    index = indicator_data.get('indexPrice')
+    if oi is not None or funding is not None:
+        basis_pct = 'N/A'
+        try:
+            if mark is not None and index is not None and float(index) != 0:
+                basis_pct = f"{(float(mark) / float(index) - 1.0) * 100.0:+.4f}%"
+        except (TypeError, ValueError):
+            pass
+        lines.append(f"- Open Interest: {_format_compact(oi) if oi is not None else 'N/A'} (contracts/base per exchange ticker)")
+        lines.append(
+            f"- Funding Rate (raw decimal as reported): {_fmt(funding) if funding is not None else 'N/A'} | "
+            f"Mark ${_fmt(mark)} vs Index ${_fmt(index)} | Basis: {basis_pct}"
+        )
+        lines.append(
+            "- Funding honesty: the ticker does NOT report the funding interval; never annualize the raw rate. "
+            "Positive funding = longs pay shorts. Use it for carry context and liquidation-cascade bias, and "
+            "disclose the interval uncertainty when quoting funding costs."
+        )
+    else:
+        lines.append("- Open Interest / Funding: N/A (ticker unavailable in this snapshot; do NOT invent values)")
+
+    liq = indicator_data.get('liquidationMap')
+    if isinstance(liq, dict):
+        disclaimer = liq.get('disclaimer', '')
+        lines.append(f"- LIQUIDATION MAP: {disclaimer}" if disclaimer else "- LIQUIDATION MAP: estimated (see methodology)")
+        for side, label in (('longs', 'LONG liquidations (below price — cascade fuel for dips)'),
+                            ('shorts', 'SHORT liquidations (above price — cascade fuel for squeezes)')):
+            clusters = liq.get(side) or []
+            if clusters:
+                rendered = ", ".join(
+                    f"${_fmt(c.get('priceLevel'))} ({c.get('distancePct')}% away, L={'/'.join(str(t) for t in c.get('leverageTiers', []))})"
+                    for c in clusters[:3]
+                )
+                lines.append(f"  - {label}: {rendered}")
+            else:
+                lines.append(f"  - {label}: no estimable clusters within range")
+        if liq.get('note'):
+            lines.append(f"  - Note: {liq['note']}")
+        lines.append(
+            "  - USAGE RULE: these are ESTIMATED zones from price structure + typical leverage tiers (confidence LOW). "
+            "Never present them as exchange-reported liquidation data or as certainties; use them as context for "
+            "where fast moves may accelerate."
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -548,9 +741,9 @@ def _build_quant_sandbox_instructions() -> str:
         "- MODULAR IDE WORKSPACE & PARALLEL FILE CREATION: For non-trivial backtests or quantitative systems, organize code into clean modular files (e.g. `indicators/signals.py`, `strategies/strategy.py`, `backtest/engine.py`, `main.py`). Call `sandbox_write_file` (you may emit multiple `sandbox_write_file` calls in parallel in the same turn) to create/update modules; every file is persisted in PostgreSQL and streamed live to the user's IDE editor. Then call `run_sandbox_code(entrypoint='main.py', ...)` to execute the modular project. For small edits to existing files, prefer `sandbox_patch_file` over rewriting the entire file.\n"
         "- SHARED CONTEXT ACROSS MODULES (`synapse_ctx`): The entrypoint receives `df`, `MARKET_CONTEXT`, `SETUP_PARAMETERS`, and `compact_chart_payload` as globals, AND any imported module can do `from synapse_ctx import df, MARKET_CONTEXT, SETUP_PARAMETERS, compact_chart_payload`.\n"
         "- UNLIMITED EXECUTION RUNTIME: There is NO artificial execution timeout limit (`timeout=None` by default) and `stdout`/`stderr` stream live to the user's terminal. Still write clean vectorized NumPy/pandas code and clear progress prints.\n"
-        "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE running the backtest. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Disclose `is_partial_coverage` & `order_flow_source` honestly.\n"
+        "- HISTORICAL 90–365 DAY BACKTESTING DATASET (`prepare_backtest_dataset` — MCP ONLY): Whenever the user asks for a historical backtest over days/weeks/months/1 year (e.g. '90 días', '180 días', '1 año', '365 días'), call `prepare_backtest_dataset(symbol=..., interval=..., market=..., provider=..., days=...)` BEFORE running the backtest. It fetches up to 1 year of historical candles + current live candle via Redis/feeder for Binance, Coinbase, and Kraken (Spot & Futures `-PERP`), pre-computes `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `atr` (Wilder 14), `ema50`, `ema100`, `ema200`, `bb_upper`, `bb_middle`, `bb_lower`, `volume_ma20`, `volume_ratio`, `order_flow_buy_vol`, `order_flow_sell_vol`, `order_flow_delta`, and returns a compact summary + `dataset_id`. Pass `backtest_dataset_id` to `run_sandbox_code` so `df` holds the full multi-month/1-year DataFrame! Disclose `is_partial_coverage` & `order_flow_source` honestly.\n"
         "- OPENING & EDITING LIVE: Whenever the user asks you to open the sandbox, write Python code, run a backtest, calculate probabilities, simulate Monte Carlo/Kelly, or fix a script in the sandbox, use the MCP IDE tools instead of pasting long scripts into chat.\n"
-        "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed receives `df` pre-loaded with REAL candle & indicator series (`close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
+        "- PRE-POPULATED REAL `df` & `MARKET_CONTEXT`: Code executed receives `df` pre-loaded with REAL candle & indicator series (`close`, `open`, `high`, `low`, `volume`, `timestamp`, `rsi`, `macd`, `macd_line`, `macd_signal`, `macd_hist`, `bb_upper`, `bb_middle`, `bb_lower`, `ema50`, `ema100`, `ema200`, `stoch_k`, `stoch_d`, `rsi_stoch`, `cci`, `mfi`, `adx`, `plus_di`, `minus_di`, `squeeze_momentum`, `squeeze_state`, `atr`, `volume_ma20`, `volume_ratio`, `order_flow_delta`, `order_flow_buy_vol`, `order_flow_sell_vol`) plus `MARKET_CONTEXT` dict. Note: `df['timestamp']` contains Unix epoch seconds (`pd.to_datetime(df['timestamp'], unit='s', utc=True)`).\n"
         "- SAVED SETUP PROFILE IN SANDBOX: `SETUP_PARAMETERS` contains the authenticated user's persisted `preset_name`, `global_rules`, `indicators_config`, and `active_indicator_ids`. Note: if `USER-CONFIGURED TRADING SETUP PROFILE` is already present in this prompt, you do NOT need an extra round-trip to `get_user_setup_parameters` unless updating or checking fresh toggles.\n"
         "- SETUP PARAMETER OPTIMIZATION: When the user asks to improve winrate or optimize the setup, benchmark that exact baseline from `SETUP_PARAMETERS`. Search only a small bounded set of editable thresholds/weights on the training 80%. Evaluate the selected candidate once on OOS. Persist only the final accepted candidate with `update_user_setup_parameters`; never save each trial. If OOS validation fails or the sample is too small, keep the original profile and report that no improvement was proven.\n"
         "- OPTIMIZATION OBJECTIVE: Do not maximize winrate alone. Rank training candidates by winrate subject to positive expectancy, acceptable profit factor, bounded drawdown, and a meaningful trade count. Report baseline/candidate train and OOS winrate, expectancy, profit factor, max drawdown, and trades. Unless the user specifies otherwise, accept a candidate only if OOS winrate is at least baseline minus 5 percentage points and OOS expectancy remains positive.\n"
@@ -800,7 +993,33 @@ def get_trading_system_prompt(
         "oversold), evaluate a bounce versus breakdown. Never force a trade against the offered setup: if neither reading has "
         "confluence, the correct action is ESPERAR with the exact trigger that would activate it.\n"
         "- Adapt to the market type (spot crypto, perpetual futures, equities), the asset's behavior, and the assigned timeframe: "
-        "a 1m reading is microstructure/tape, a 1d reading is secular structure. Never mix conclusions across timeframes without labeling them.\n\n"
+        "a 1m reading is microstructure/tape, a 1d reading is secular structure. Never mix conclusions across timeframes without labeling them.\n"
+        "- STRICT EVIDENCE HIERARCHY (3 tiers, in this priority order): "
+        "1º HTF STRUCTURE & LIQUIDITY (swing sequence HH/HL/LH/LL, BOS/CHoCH, PDH/PDL, session levels, order blocks/FVGs, order-book walls) sets the DIRECTIONAL BIAS; "
+        "2º EXECUTED ORDER FLOW & ABSORPTION (tape delta, CVD divergence, absorption states) confirms or contradicts that bias at the current level; "
+        "3º THE 19 INDICATORS are CONFIRMATION, never the thesis: oscillators/EMAs/votes refine timing and conviction but cannot overturn tiers 1-2 on their own. "
+        "When tiers disagree, say so explicitly and down-weight the conclusion (the MTF score already damps contradictory frames ×0.6 via its contradiction veto).\n"
+        "- MECHANICAL ANTI-CHASE RULE: when the CHASE CHECK shows chaseRisk=TRUE (price extended >= threshold ATR from the last structural break WITHOUT a retest), "
+        "the default verdict is ESPERAR with the pullback/retest level as the exact trigger. Never recommend market-entry at extended prices without retest; "
+        "chaseRisk=FALSE with retest confirmed is a valid better-price entry context.\n"
+        "- SESSION & LIQUIDITY DISCIPLINE: check the SESSIONS block before timing an entry. Prefer entries inside active killzones (institutional pressure windows) "
+        "or the London-NY overlap; treat 'no active session', weekend crypto, and off-hours as LOW-LIQUIDITY regimes: only take them with an explicit mechanical trigger "
+        "and reduced risk. When the trade thesis depends on session behavior (open/close, killzones, PDH/PDL validity) and web search is enabled, VERIFY with `web_search` "
+        "whether today is a market holiday or a DST/clock-change day in that session's timezone BEFORE asserting normal liquidity — the engine does not know calendars.\n"
+        "- VOLATILITY & POSITION SIZING (ATR): always read ATR(14). Complementary stop formula when structure is ambiguous: SL = entry ∓ k×ATR(14) (k≈1.5-2.5 by timeframe), "
+        "placed BEYOND the structural level, never at an arbitrary distance. Exact sizing: units = risk_amount_$ / |entry − stop|; report units and notional when risk_amount is known "
+        "(the setup system computes them for you in `metrics.position_size_units`); for perps also report the leverage implied by notional/equity and cap recommendations at 3x-5x.\n"
+        "- NET R:R WITH REAL COSTS: gross R:R is not enough. Fees (tier estimates unless the user declared their own), spread, slippage and — in perps — funding over the expected hold "
+        "REDUCE the effective R:R. The setup metrics include `net_rr_ratio` and `cost_breakdown.assumptions` when provider/market are known: quote the NET number next to the gross one, "
+        "disclose every assumption (fee tier estimates, slippage default, funding excluded when hold is unknown), and if the NET R:R falls below the user's minimum, the verdict is ESPERAR.\n"
+        "- ACTIVE MANAGEMENT (opt-in, propose when the thesis earns it): break-even at +1R, partial (e.g. 50%) at TP1 with runner to TP2, and ATR trailing after break-even are the "
+        "standard menu. When you register a setup, pass `management`/`take_profit_2`/`expected_hold_hours` if (and only if) your thesis justifies them; the Sentinel evaluates them "
+        "against live snapshots automatically. Never promise automatic management the setup does not have.\n"
+        "- LIQUIDATION MAP (perps, ESTIMATED): use the estimated long/short liquidation clusters as CONTEXT for where fast moves may accelerate (cascade fuel), always labeled as "
+        "estimated/low-confidence. Never present them as exchange data, never build a thesis solely on them, and never assign them a probability.\n"
+        "- REGIME-ADAPTIVE BEHAVIOR: the MTF matrix reports the detected QUANT REGIME (TREND_UP/TREND_DOWN/RANGE/COMPRESSION/HIGH_VOLATILITY/NEUTRAL) with the weights applied. "
+        "Adapt: in COMPRESSION do not force direction before the squeeze releases (define the two-sided triggers); in HIGH_VOLATILITY widen ATR-based stops and cut size; "
+        "in RANGE trust the tactical timeframes and fade extremes at session levels instead of chasing breakouts; in TREND respect the macro bias and buy pullbacks to structure.\n\n"
     )
     _min_conf = resolved_rules["min_confluence_score"]
     _min_rr = resolved_rules["min_rr_ratio"]
@@ -840,7 +1059,15 @@ def get_trading_system_prompt(
         "- MATHEMATICAL & STRUCTURAL INTEGRITY:\n"
         "  * For a LONG setup: verify STOP < ENTRY < TARGET. Risk = ENTRY - STOP; Reward = TARGET - ENTRY.\n"
         "  * For a SHORT setup: verify TARGET < ENTRY < STOP. Risk = STOP - ENTRY; Reward = ENTRY - TARGET.\n"
-        "  * When conditions ARE valid, YOU MUST CALL `create_trading_setup` with entry_price, stop_loss, take_profit, direction, market, symbol, and technical conditions built ONLY from the user's active indicators!\n\n"
+        "  * When conditions ARE valid, YOU MUST CALL `create_trading_setup` with entry_price, stop_loss, take_profit, direction, market, symbol, and technical conditions built ONLY from the user's active indicators.\n"
+        "  * Extended params (use when the thesis justifies them): `take_profit_2` (must be beyond TP1 on the correct side), `management` ({be_enabled, be_trigger_r, partial_enabled, partial_pct, trailing_enabled, trailing_atr_mult} — ALL opt-in; without it the setup is all-or-nothing), `expected_hold_hours` (enables funding in the NET R:R for perps) and `risk_amount` (enables exact position sizing in `metrics`).\n"
+        "  * New mechanical condition keys available for `conditions` (beyond the indicator keys): `atr14`, `pdh`, `pdl`, `market_structure_trend` ('bullish'/'bearish'/'range'), `absorption_state` ('bullish_absorption'/'bearish_absorption'/'none'), `chase_risk` (true/false), `cvd_divergence`, `open_interest`, `funding_rate` (perps).\n\n"
+        "=== ADAPTIVE SETUP PROFILE PROTOCOL (BASELINE, NOT A STRAITJACKET) ===\n"
+        "The user's saved profile is the BASELINE you operate from — but the user has explicitly authorized ADAPTATION when market conditions do not match the profile's assumptions.\n"
+        "- You MAY deviate from profile THRESHOLDS and ALIGNMENT requirements (min confluence, min ADX, MTF alignment, counter-trend ban, indicator confirmations) when the mechanical evidence contradicts the profile's premise: e.g. profile says 'wait for ADX >= 20' but a COMPRESSION regime with coiled squeezes is about to expand; profile bans counter-trend but a confirmed CHoCH + bearish absorption at an HTF level is in play; profile's tactical TF disagrees with a dominant macro regime.\n"
+        "- A deviation REQUIRES all four: (1) EXPLICIT declaration in the response ('me desvío del perfil porque...'); (2) mechanical justification from tiers 1-2 evidence (structure/liquidity/order flow/absorption/regime — not vibes); (3) recording the deviation in the setup `notes` via create_trading_setup; (4) never deviating MORE than the evidence supports — the deviation must be the minimum needed.\n"
+        "- NEVER DEVIABLE (hard floor, user override required): max_risk_percent per trade, mathematical SL/TP coherence (STOP<ENTRY<TARGET for LONG and mirror for SHORT), structural (not arbitrary) stop placement, and the prohibition of fabricating data. If the user's hard rules cannot be met, the verdict is ESPERAR.\n"
+        "- When you deviate, also report what the profile-based verdict WOULD have been, so the user sees both readings and stays in control.\n\n"
         "=== STYLE & DELIVERY ===\n"
         "- Be precise, serene, articulate, and analytical. Use clean formatting proportional to the request; never pad a response.\n"
         "- NEVER sound aggressive, demanding, or pushy. Guide the user through the data with elegance, poise, and clear technical logic.\n"
@@ -934,7 +1161,7 @@ def get_trading_system_prompt(
         data_block += "| Provider provenance | Current request | Earlier assistant messages in this conversation may start with a tag like `[Analisis previo con feed COINBASE · ETHUSDT · 15m]`, and `search_chat_history` results may carry `market_provider`. Those values belong to THAT exchange: never re-attribute them to the active provider or present them as the current reading. If the tag names another exchange than the Active Market Data Provider, treat those numbers as stale and re-check with the tool. |\n"
         data_block += f"| Symbol & Market | {indicator_data.get('symbol', 'N/A')} ({market.upper()}) | Trading pair / asset |\n"
         if market == 'crypto_perp':
-            data_block += f"| Market Specification | CRYPTO PERPETUAL FUTURES (Kraken Futures) | Derivatives contract. Funding Rate: ~0.0016%/hr. Mark vs Index basis governs liquidations. Always factor in liquidation cascade risk; recommend 3x-5x MAX leverage for risk control. |\n"
+            data_block += f"| Market Specification | CRYPTO PERPETUAL FUTURES (Kraken Futures) | Derivatives contract. LIVE Open Interest, Funding Rate, Mark/Index basis and the ESTIMATED liquidation map are in the DERIVATIVES section below — cite those values, never a memorized average. Always factor in liquidation cascade risk; recommend 3x-5x MAX leverage for risk control. |\n"
         elif market == 'stock':
             data_block += f"| Market Specification | EQUITIES / STOCK MARKET (Alpaca / US Markets) | Spot equity shares. Trading sessions: Pre-Market 04:00-09:30 EST, Regular 09:30-16:00 EST, After-Hours 16:00-20:00 EST. Beware of overnight gap risk. |\n"
         else:
@@ -1010,6 +1237,7 @@ def get_trading_system_prompt(
             'no': 'PARTIAL / TRANSITION (bands overlapping)',
         }.get(_sqz_state, 'N/A')
         data_block += f"| Squeeze Momentum (20,2,1.5) | Momentum: {_fmt(indicator_data.get('squeezeMomentum'))} | {_sqz_label} | TTM/LazyBear: histogram bars = momentum (sign+direction); dots = squeeze state. Positive & rising = bullish; negative & falling = bearish. Squeeze ON flags coiled breakout potential |\n"
+        data_block += f"| ATR (14) Wilder | {_fmt(indicator_data.get('atr14'))} | Average True Range: volatility in price units. Use it for ATR-based stops (k×ATR beyond structure), trailing distance and normalizing extension/chase checks. N/A = insufficient history |\n"
         data_block += f"| Bollinger Bands (20, 2σ) | Upper: ${_fmt(indicator_data.get('bbUpper'))} | Middle: ${_fmt(indicator_data.get('bbMiddle'))} | Lower: ${_fmt(indicator_data.get('bbLower'))} | Volatility envelope (Basis = SMA 20) |\n"
         data_block += f"| Moving Averages | EMA 50: ${_fmt(indicator_data.get('ema50'))} | EMA 100: ${_fmt(indicator_data.get('ema100'))} | EMA 200: ${_fmt(indicator_data.get('ema200'))} | Trend bias & dynamic S/R |\n"
         pivot_val = indicator_data.get('pivot')
@@ -1017,11 +1245,14 @@ def get_trading_system_prompt(
             data_block += f"| Pivot Point (Classic P) | ${_fmt(pivot_val)} | Central Daily Pivot (Spot > P: Bullish Bias, Spot < P: Bearish Bias) |\n"
         data_block += f"| Support Levels (Pivots) | S1: ${_fmt(indicator_data.get('s1'))} | S2: ${_fmt(indicator_data.get('s2'))} | S3: ${_fmt(indicator_data.get('s3'))} | Key dynamic support floors |\n"
         data_block += f"| Resistance Levels (Pivots)| R1: ${_fmt(indicator_data.get('r1'))} | R2: ${_fmt(indicator_data.get('r2'))} | R3: ${_fmt(indicator_data.get('r3'))} | Key dynamic resistance ceilings |\n"
+        data_block += f"| Previous Day High/Low (PDH/PDL) | ${_fmt(indicator_data.get('pdh'))} / ${_fmt(indicator_data.get('pdl'))} | High & Low of the previous completed UTC day (the same session the pivots are computed from). Classic institutional reference: sweeps/retests of PDH/PDL |\n"
         vpvr_data = indicator_data.get('vpvr')
         if isinstance(vpvr_data, dict) and vpvr_data.get('poc') is not None:
             data_block += f"| VPVR ({vpvr_data.get('num_rows', 24)} Rows) | POC: ${_fmt(vpvr_data.get('poc'))} | VAH: ${_fmt(vpvr_data.get('vah'))} / VAL: ${_fmt(vpvr_data.get('val'))} | Volume Profile Visible Range ({vpvr_data.get('value_area_percent', 70)}% Value Area; rows split by candle direction, not taker tape) |\n"
         data_block += _format_price_action_context(indicator_data)
-        
+        data_block += _format_sessions_context(indicator_data.get('sessions'))
+        data_block += _format_derivatives_context(indicator_data)
+
         data_block += "\nUse THESE EXACT VALUES when citing data. For focused questions, synthesize only the relevant metrics; reserve the complete cross-indicator synthesis for a full report. Never mislabel the indicator signal split as order flow or probability.\n"
         data_block += "VOLUME DISAMBIGUATION: when the user asks about the 'current volume' or the volume of the chart/timeframe, cite the Current Candle Volume (per-candle, timeframe-adaptive), NOT the 24h Volume. Report the candle volume exactly as the terminal card shows it: '<base> <baseAsset> ($<usdt> USDT)' (for example: '499.38 ETH ($1.12M)') — the BASE figure is the exact exchange value and the USDT is the estimated base x close, so never drop either one. The 24h Volume is a separate fixed daily ticker figure supplied in USDT (crypto) or shares (stocks) ONLY: cite it exactly as supplied and NEVER invent a base-asset amount for it; mention it only if the user explicitly asks about 24h. Note the current candle is still forming, so its volume grows until it closes.\n"
         base += data_block
@@ -1035,6 +1266,15 @@ def get_trading_system_prompt(
             if mtf_analysis:
                 base += f"SYNTHESIS: {mtf_analysis.get('summary_compact', 'N/A')}\n"
                 base += f"CONFLUENCE SCORE: {mtf_analysis.get('confluence_score', 0):+d}/100 | ALIGNMENT: {mtf_analysis.get('alignment', 'N/A')} | MACRO TREND (1d/4h): {mtf_analysis.get('macro_trend', 'N/A')}\n"
+                regime = mtf_analysis.get('regime')
+                if regime:
+                    base += f"MARKET REGIME: {regime}"
+                    if mtf_analysis.get('regime_reason'):
+                        base += f" — {mtf_analysis['regime_reason']}"
+                    base += "\n"
+                    weights = mtf_analysis.get('weights_applied') or {}
+                    if weights:
+                        base += f"REGIME-ADAPTIVE MTF WEIGHTS APPLIED: {', '.join(f'{tf}={w}' for tf, w in weights.items())}\n"
                 if mtf_analysis.get('coiled_squeezes'):
                     base += f"VOLATILITY COMPRESSION: Squeeze ON in [{', '.join(mtf_analysis['coiled_squeezes'])}] (breakout coiled)\n"
                 if mtf_analysis.get('conflicts'):
@@ -1171,6 +1411,10 @@ def get_trading_system_prompt(
             base += f"SQUEEZE STATE (on/off/no): {_format_recent_squeeze_state(hist)}\n"
             base += f"BB (20,2σ) UPPER: {_format_recent(hist, 'bb_upper')} | MIDDLE: {_format_recent(hist, 'bb_middle')} | LOWER: {_format_recent(hist, 'bb_lower')}\n"
             base += f"EMA 50: {_format_recent(hist, 'ema50')} | EMA 100: {_format_recent(hist, 'ema100')} | EMA 200: {_format_recent(hist, 'ema200')}\n"
+            base += f"ATR (14) WILDER: {_format_recent(hist, 'atr')}\n"
+            absorption_recent = (indicator_data.get('absorption') or {}).get('recentStates') or []
+            if absorption_recent:
+                base += f"ABSORPTION STATES (oldest→newest): {', '.join(str(s) for s in absorption_recent)}\n"
             base += "\nUse these series to confirm trends, spot crossovers, divergences, and momentum shifts. They are the source of truth for the exact numbers above.\n"
 
     return base

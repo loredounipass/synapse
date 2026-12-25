@@ -120,6 +120,8 @@ def evaluate_setup_lifecycle(
     post_mortem = setup.get("post_mortem") or {}
     invalidation_reason = setup.get("invalidation_reason")
     alert_triggered = False
+    # Estado de gestión activa (solo lo modifica la rama ACTIVATED)
+    mgmt_state: Optional[Dict[str, Any]] = None
 
     # 3. Lógica de máquina de estados según el estado actual
     if current_status == "PENDING":
@@ -180,69 +182,207 @@ def evaluate_setup_lifecycle(
                         invalidation_reason = None
 
     elif current_status == "ACTIVATED":
-        # Monitoreo de cierre o invalidación post-activación
-        if direction == "LONG":
-            risk_dist = max(0.000001, entry_price - stop_loss)
-            if current_price >= take_profit:
-                new_status = "CLOSED"
-                new_outcome = "WIN_T1"
-                actual_exit_price = current_price
-                realized_rr = round((current_price - entry_price) / risk_dist, 2)
-                pnl_percent = round(((current_price - entry_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
-                invalidation_reason = f"Take Profit completado en {current_price}"
-                post_mortem = {
-                    "result": "WIN",
-                    "target_reached": "take_profit",
-                    "actual_exit_price": current_price,
-                    "realized_rr": realized_rr,
-                    "pnl_percent": pnl_percent,
-                    "lesson": "Objetivo técnico completado con éxito.",
-                }
-            elif current_price <= stop_loss:
-                new_status = "CLOSED"
-                new_outcome = "STOPPED_OUT"
-                actual_exit_price = current_price
-                realized_rr = round((current_price - entry_price) / risk_dist, 2)
-                pnl_percent = round(((current_price - entry_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
+        # ── Monitoreo post-activación con GESTIÓN ACTIVA opt-in ──
+        # Con `management_rules` vacío (default) el comportamiento es 100%
+        # legacy: TP -> WIN_T1 cierre completo, SL -> STOPPED_OUT. Ninguna
+        # regla se aplica automáticamente: el modelo/usuario deben pedirla.
+        #
+        # Reglas (deterministas y documentadas):
+        #  1. Parcial en TP1 (`partial_enabled` + `partial_pct`%): se banca
+        #     R parcial y el resto continúa hacia TP2/SL. Solo se toma UNA vez.
+        #  2. Break-Even (`be_enabled` + `be_trigger_r`): al alcanzar +R
+        #     trigger, el stop efectivo pasa a la entrada (ratchet).
+        #  3. Trailing (`trailing_enabled` + `trailing_atr_mult`): solo con
+        #     beneficio abierto, el stop efectivo sigue al precio a k×ATR(14)
+        #     del payload vivo (`atr14`), nunca en contra (ratchet).
+        #  4. Salidas: stop efectivo primero (conservador: si el snapshot toca
+        #     stop y target a la vez, cuenta el stop) -> WIN_T1 solo si la R
+        #     total (bankeada + resto) es positiva, si no STOPPED_OUT;
+        #     TP2 -> WIN_T2.
+        mgmt_rules = setup.get("management_rules") or {}
+        mgmt_state = dict(setup.get("management_state") or {})
+
+        def _mgmt_float(key, default):
+            try:
+                return float(mgmt_rules.get(key, default))
+            except (TypeError, ValueError):
+                return float(default)
+
+        be_enabled = bool(mgmt_rules.get("be_enabled", False))
+        be_trigger_r = _mgmt_float("be_trigger_r", 1.0)
+        partial_enabled = bool(mgmt_rules.get("partial_enabled", False))
+        partial_pct = min(max(_mgmt_float("partial_pct", 50.0), 0.0), 100.0) / 100.0
+        trailing_enabled = bool(mgmt_rules.get("trailing_enabled", False))
+        trailing_atr_mult = max(0.0, _mgmt_float("trailing_atr_mult", 2.0))
+
+        try:
+            tp2 = float(setup.get("take_profit_2")) if setup.get("take_profit_2") is not None else None
+        except (TypeError, ValueError):
+            tp2 = None
+
+        direction_sign = 1.0 if direction == "LONG" else -1.0
+        risk_dist = max(0.000001, (entry_price - stop_loss) if direction == "LONG" else (stop_loss - entry_price))
+        realized_r = direction_sign * (current_price - entry_price) / risk_dist
+
+        try:
+            effective_stop = float(mgmt_state.get("effective_stop")) if mgmt_state.get("effective_stop") is not None else stop_loss
+        except (TypeError, ValueError):
+            effective_stop = stop_loss
+        partials = mgmt_state.get("partials_taken") if isinstance(mgmt_state.get("partials_taken"), list) else []
+        banked_r = 0.0
+        partial_frac_taken = 0.0
+        partial_pnl_pct = 0.0
+        for p in partials:
+            if not isinstance(p, dict):
+                continue
+            try:
+                pct = float(p.get("pct", 0.0)) / 100.0
+                banked_r += pct * float(p.get("r", 0.0))
+                partial_frac_taken += pct
+                if entry_price > 0:
+                    partial_pnl_pct += pct * direction_sign * (float(p.get("price", 0.0)) - entry_price) / entry_price * 100.0
+            except (TypeError, ValueError, ZeroDivisionError):
+                continue
+        partial_frac_taken = min(partial_frac_taken, 1.0)
+
+        management_events: List[str] = []
+        evaluated_at = (payload.get("history") or {}).get("times", [None])[-1] if isinstance(payload.get("history"), dict) else None
+
+        # 1) Parcial en TP1 (una sola vez)
+        tp1_reached = (current_price >= take_profit) if direction == "LONG" else (current_price <= take_profit)
+        if partial_enabled and tp1_reached and not partials:
+            r_tp1 = direction_sign * (take_profit - entry_price) / risk_dist
+            partials.append({
+                "pct": round(partial_pct * 100.0, 2),
+                "price": current_price,
+                "r": round(r_tp1, 2),
+                "at": evaluated_at,
+            })
+            banked_r += partial_pct * r_tp1
+            partial_frac_taken = min(partial_frac_taken + partial_pct, 1.0)
+            if entry_price > 0:
+                partial_pnl_pct += partial_pct * direction_sign * (current_price - entry_price) / entry_price * 100.0
+            management_events.append(
+                f"PARCIAL {round(partial_pct * 100.0)}% cerrado en TP1 {current_price} (bankea +{r_tp1:.2f}R)"
+            )
+
+        # 2) Break-Even al alcanzar el trigger de R
+        if be_enabled and not mgmt_state.get("be_moved") and realized_r >= be_trigger_r:
+            effective_stop = entry_price
+            mgmt_state["be_moved"] = True
+            management_events.append(
+                f"BREAK-EVEN: stop efectivo -> entrada {entry_price} (alcanzó +{realized_r:.2f}R >= +{be_trigger_r:.2f}R)"
+            )
+
+        # 3) Trailing por ATR (solo con beneficio abierto; ratchet a favor)
+        atr_now = payload.get("atr14")
+        if trailing_enabled and atr_now is not None and realized_r > 0:
+            try:
+                atr_val = float(atr_now)
+                if atr_val > 0:
+                    trail = current_price - direction_sign * trailing_atr_mult * atr_val
+                    if direction == "LONG" and trail > effective_stop:
+                        effective_stop = trail
+                        management_events.append(
+                            f"TRAILING: stop sigue a {trail:.2f} (-{trailing_atr_mult:g}xATR14)"
+                        )
+                    elif direction == "SHORT" and trail < effective_stop:
+                        effective_stop = trail
+                        management_events.append(
+                            f"TRAILING: stop sigue a {trail:.2f} (+{trailing_atr_mult:g}xATR14)"
+                        )
+            except (TypeError, ValueError):
+                pass
+
+        mgmt_state["effective_stop"] = effective_stop
+        mgmt_state["partials_taken"] = partials
+        mgmt_state["banked_r"] = round(banked_r, 2)
+        mgmt_state["last_realized_r"] = round(realized_r, 2)
+        if management_events:
+            mgmt_state["events"] = list(mgmt_state.get("events") or []) + management_events
+
+        # 4) Salidas: stop efectivo primero (conservador), luego TP2, luego legacy TP1.
+        stopped = (current_price <= effective_stop) if direction == "LONG" else (current_price >= effective_stop)
+        hit_tp2 = tp2 is not None and ((current_price >= tp2) if direction == "LONG" else (current_price <= tp2))
+
+        def _weighted_totals(exit_price):
+            exit_r = direction_sign * (exit_price - entry_price) / risk_dist
+            exit_pnl = direction_sign * (exit_price - entry_price) / entry_price * 100.0 if entry_price > 0 else 0.0
+            total_r = banked_r + (1.0 - partial_frac_taken) * exit_r
+            total_pnl = partial_pnl_pct + (1.0 - partial_frac_taken) * exit_pnl
+            return round(total_r, 2), round(total_pnl, 2)
+
+        if stopped:
+            # Convención legacy conservada: el precio de salida registrado es
+            # el snapshot OBSERVADO (no el nivel idealizado del stop); el
+            # nivel efectivo queda documentado en el post-mortem.
+            new_status = "CLOSED"
+            realized_rr, pnl_percent = _weighted_totals(current_price)
+            new_outcome = "WIN_T1" if realized_rr > 0 else "STOPPED_OUT"
+            actual_exit_price = current_price
+            if realized_rr > 0:
+                invalidation_reason = (
+                    f"Stop efectivo ({effective_stop}) alcanzado con beneficio bankeado "
+                    f"por gestión activa: R total {realized_rr:+.2f}"
+                )
+            else:
                 invalidation_reason = f"Stop Loss perforado en {current_price}"
-                post_mortem = {
-                    "result": "LOSS",
-                    "actual_exit_price": current_price,
-                    "realized_rr": realized_rr,
-                    "pnl_percent": pnl_percent,
-                    "lesson": "Stop Loss ejecutado. Riesgo contenido de acuerdo al plan.",
-                }
-        elif direction == "SHORT":
-            risk_dist = max(0.000001, stop_loss - entry_price)
-            if current_price <= take_profit:
-                new_status = "CLOSED"
-                new_outcome = "WIN_T1"
-                actual_exit_price = current_price
-                realized_rr = round((entry_price - current_price) / risk_dist, 2)
-                pnl_percent = round(((entry_price - current_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
-                invalidation_reason = f"Take Profit completado en {current_price}"
-                post_mortem = {
-                    "result": "WIN",
-                    "target_reached": "take_profit",
-                    "actual_exit_price": current_price,
-                    "realized_rr": realized_rr,
-                    "pnl_percent": pnl_percent,
-                    "lesson": "Objetivo técnico en venta completado con éxito.",
-                }
-            elif current_price >= stop_loss:
-                new_status = "CLOSED"
-                new_outcome = "STOPPED_OUT"
-                actual_exit_price = current_price
-                realized_rr = round((entry_price - current_price) / risk_dist, 2)
-                pnl_percent = round(((entry_price - current_price) / entry_price) * 100.0, 2) if entry_price > 0 else 0.0
-                invalidation_reason = f"Stop Loss perforado en {current_price}"
-                post_mortem = {
-                    "result": "LOSS",
-                    "actual_exit_price": current_price,
-                    "realized_rr": realized_rr,
-                    "pnl_percent": pnl_percent,
-                    "lesson": "Stop Loss ejecutado en venta. Riesgo acotado.",
-                }
+            post_mortem = {
+                "result": "WIN" if realized_rr > 0 else "LOSS",
+                "target_reached": "effective_stop",
+                "actual_exit_price": current_price,
+                "effective_stop": effective_stop,
+                "realized_rr": realized_rr,
+                "pnl_percent": pnl_percent,
+                "banked_r": round(banked_r, 2),
+                "partials_taken": partials,
+                "management_events": management_events,
+                "lesson": (
+                    "Gestión activa cerró la posición con resultado neto positivo."
+                    if realized_rr > 0
+                    else "Stop Loss ejecutado. Riesgo contenido de acuerdo al plan."
+                ),
+            }
+        elif hit_tp2:
+            new_status = "CLOSED"
+            new_outcome = "WIN_T2"
+            actual_exit_price = tp2
+            realized_rr, pnl_percent = _weighted_totals(tp2)
+            invalidation_reason = f"Take Profit 2 completado en {tp2}"
+            post_mortem = {
+                "result": "WIN",
+                "target_reached": "take_profit_2",
+                "actual_exit_price": tp2,
+                "realized_rr": realized_rr,
+                "pnl_percent": pnl_percent,
+                "banked_r": round(banked_r, 2),
+                "partials_taken": partials,
+                "management_events": management_events,
+                "lesson": "Objetivo extendido (TP2) completado con parcial bankeado.",
+            }
+        elif tp2 is None and not partial_enabled and tp1_reached:
+            # Legacy exacto: cierre completo en TP1 a precio del snapshot.
+            new_status = "CLOSED"
+            new_outcome = "WIN_T1"
+            actual_exit_price = current_price
+            realized_rr = round(direction_sign * (current_price - entry_price) / risk_dist, 2)
+            pnl_percent = round(direction_sign * (current_price - entry_price) / entry_price * 100.0, 2) if entry_price > 0 else 0.0
+            invalidation_reason = f"Take Profit completado en {current_price}"
+            lesson = (
+                "Objetivo técnico completado con éxito."
+                if direction == "LONG"
+                else "Objetivo técnico en venta completado con éxito."
+            )
+            post_mortem = {
+                "result": "WIN",
+                "target_reached": "take_profit",
+                "actual_exit_price": current_price,
+                "realized_rr": realized_rr,
+                "pnl_percent": pnl_percent,
+                "lesson": lesson,
+            }
+        # Si no hay cierre: el setup permanece ACTIVATED (parcial bankeado,
+        # resto corriendo con stop efectivo / BE / trailing actualizados).
 
     state_changed = new_status != current_status
 
@@ -260,6 +400,15 @@ def evaluate_setup_lifecycle(
         "alert_triggered": alert_triggered,
         "evaluated_at": payload.get("history", {}).get("times", [None])[-1] or None,
     }
+    if mgmt_state is not None:
+        evaluation_details["management"] = {
+            "effective_stop": mgmt_state.get("effective_stop"),
+            "be_moved": bool(mgmt_state.get("be_moved", False)),
+            "banked_r": mgmt_state.get("banked_r"),
+            "last_realized_r": mgmt_state.get("last_realized_r"),
+            "partials_taken": mgmt_state.get("partials_taken") or [],
+            "events": mgmt_state.get("events") or [],
+        }
 
     # 4. Actualizar base de datos con los resultados y estado
     updated_setup = setups_store.update_setup_status(
@@ -272,6 +421,7 @@ def evaluate_setup_lifecycle(
         realized_rr=realized_rr,
         pnl_percent=pnl_percent,
         post_mortem=post_mortem,
+        management_state=mgmt_state,
     )
 
     return {

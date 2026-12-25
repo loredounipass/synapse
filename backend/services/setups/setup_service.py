@@ -20,8 +20,26 @@ def calculate_setup_metrics(
     take_profit: float,
     risk_amount: float = 0.0,
     risk_percent: float = 0.0,
-) -> Dict[str, float]:
-    """Calcula R:R y métricas de riesgo y ganancia para una operación."""
+    provider: Optional[str] = None,
+    market: Optional[str] = None,
+    funding_rate: Optional[float] = None,
+    expected_hold_hours: Optional[float] = None,
+    slippage_bps: Optional[float] = None,
+    taker_fee_pct: Optional[float] = None,
+    maker_fee_pct: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Calcula R:R, riesgo, tamaño de posición y costo neto opcional.
+
+    Clásicos (backward-compatible): risk_amount, risk_percent, reward_amount,
+    rr_ratio (BRUTO). Nuevos:
+      - position_size_units / position_notional: sizing exacto cuando el
+        riesgo está dado en dinero (`unidades = riesgo_$ / |entrada - stop|`).
+        Sin capital conocido quedan en None (no se inventa el tamaño).
+      - net_rr_ratio / cost_breakdown: R:R NETO de fees+slippage(+funding en
+        perps) vía services.trading_costs, solo cuando se pasa
+        provider+market. Las fees por defecto son estimaciones del tier base
+        del proveedor (ver trading_costs.py: override por env/parámetros).
+    """
     direction = (direction or "LONG").upper()
     entry = float(entry_price)
     sl = float(stop_loss)
@@ -33,6 +51,10 @@ def calculate_setup_metrics(
             "risk_percent": 0.0,
             "reward_amount": 0.0,
             "rr_ratio": 0.0,
+            "position_size_units": None,
+            "position_notional": None,
+            "net_rr_ratio": None,
+            "cost_breakdown": None,
         }
 
     if direction == "LONG":
@@ -58,12 +80,103 @@ def calculate_setup_metrics(
         else 0.0
     )
 
+    # ── Position sizing exacto (unidades + nocional) ──
+    position_size_units = None
+    position_notional = None
+    if final_risk_amount > 0 and risk_per_unit > 0:
+        position_size_units = round(final_risk_amount / risk_per_unit, 8)
+        position_notional = round(position_size_units * entry, 2)
+
+    # ── Costos reales -> R:R neto (opt-in: requiere provider+market) ──
+    net_rr_ratio = None
+    cost_breakdown = None
+    if provider and market:
+        try:
+            from services.trading_costs import estimate_trade_costs
+            cost_breakdown = estimate_trade_costs(
+                direction=direction,
+                entry=entry,
+                stop=sl,
+                take_profit=tp,
+                provider=str(provider),
+                market=str(market),
+                funding_rate=funding_rate,
+                expected_hold_hours=expected_hold_hours,
+                slippage_bps=slippage_bps,
+                taker_fee_pct=taker_fee_pct,
+                maker_fee_pct=maker_fee_pct,
+            )
+            net_rr_ratio = cost_breakdown.get("net_rr_ratio")
+        except Exception as exc:  # nunca romper la creación por el costo
+            logger.warning(f"[SetupService] Costos netos no calculables: {exc}")
+
     return {
         "risk_amount": final_risk_amount,
         "risk_percent": final_risk_percent,
         "reward_amount": reward_amount,
         "rr_ratio": rr_ratio,
+        "position_size_units": position_size_units,
+        "position_notional": position_notional,
+        "net_rr_ratio": net_rr_ratio,
+        "cost_breakdown": cost_breakdown,
     }
+
+
+# Claves conocidas de gestión activa (el resto se descarta: sin sorpresas).
+MANAGEMENT_RULE_KEYS = {
+    "be_enabled": bool,
+    "be_trigger_r": float,
+    "partial_enabled": bool,
+    "partial_pct": float,
+    "trailing_enabled": bool,
+    "trailing_atr_mult": float,
+}
+
+
+def normalize_management_rules(rules: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Normaliza y acota las reglas de gestión activa (tipos + rangos).
+
+    Defaults conservadores cuando el valor es inválido: BE trigger +1.0R,
+    parcial 50%, trailing 2.0xATR. No se aceptan claves desconocidas.
+    """
+    if not isinstance(rules, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    for key, caster in MANAGEMENT_RULE_KEYS.items():
+        if key not in rules or rules[key] is None:
+            continue
+        try:
+            value = caster(rules[key])
+        except (TypeError, ValueError):
+            logger.warning(f"[SetupService] Regla de gestión {key}={rules[key]!r} inválida; se ignora")
+            continue
+        if key == "be_trigger_r":
+            value = max(0.1, min(10.0, value))
+        elif key == "partial_pct":
+            value = max(1.0, min(100.0, value))
+        elif key == "trailing_atr_mult":
+            value = max(0.1, min(20.0, value))
+        out[key] = value
+    return out
+
+
+def validate_take_profit_2(direction: str, take_profit: float, take_profit_2: Optional[float]) -> Tuple[bool, Optional[str]]:
+    """TP2 debe estar DEL LADO CORRECTO más allá de TP1 (extensión del trade)."""
+    if take_profit_2 is None:
+        return True, None
+    try:
+        tp1 = float(take_profit)
+        tp2 = float(take_profit_2)
+    except (TypeError, ValueError):
+        return False, "take_profit_2 debe ser numérico."
+    if tp2 <= 0:
+        return False, "take_profit_2 debe ser positivo."
+    direction = (direction or "LONG").upper()
+    if direction == "LONG" and tp2 <= tp1:
+        return False, "En LONG, take_profit_2 debe ser MAYOR que take_profit (TP1)."
+    if direction == "SHORT" and tp2 >= tp1:
+        return False, "En SHORT, take_profit_2 debe ser MENOR que take_profit (TP1)."
+    return True, None
 
 
 def validate_setup_levels(
@@ -110,11 +223,31 @@ def create_trading_setup(
     notes: Optional[str] = None,
     auto_evaluate: bool = True,
     fetch_fn: Optional[Callable] = None,
+    take_profit_2: Optional[float] = None,
+    management_rules: Optional[Dict[str, Any]] = None,
+    funding_rate: Optional[float] = None,
+    expected_hold_hours: Optional[float] = None,
+    slippage_bps: Optional[float] = None,
+    taker_fee_pct: Optional[float] = None,
+    maker_fee_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Crea un nuevo setup, calcula métricas y ejecuta evaluación inmediata opcional."""
+    """Crea un nuevo setup, calcula métricas y ejecuta evaluación inmediata opcional.
+
+    Extendido con TP2 (`take_profit_2`, debe estar más allá de TP1 del lado
+    correcto) y reglas de gestión activa opt-in (`management_rules`:
+    be_enabled/be_trigger_r, partial_enabled/partial_pct,
+    trailing_enabled/trailing_atr_mult). Los parámetros de costo
+    (funding_rate/expected_hold_hours/slippage/fees) alimentan el R:R NETO
+    devuelto en las métricas; sin ellos el neto se calcula con los defaults
+    documentados del proveedor (fees estimadas del tier base).
+    """
     valid, error_msg = validate_setup_levels(direction, entry_price, stop_loss, take_profit)
     if not valid:
         raise ValueError(error_msg)
+
+    tp2_valid, tp2_error = validate_take_profit_2(direction, take_profit, take_profit_2)
+    if not tp2_valid:
+        raise ValueError(tp2_error)
 
     metrics = calculate_setup_metrics(
         direction=direction,
@@ -123,6 +256,13 @@ def create_trading_setup(
         take_profit=take_profit,
         risk_amount=risk_amount,
         risk_percent=risk_percent,
+        provider=provider,
+        market=market,
+        funding_rate=funding_rate,
+        expected_hold_hours=expected_hold_hours,
+        slippage_bps=slippage_bps,
+        taker_fee_pct=taker_fee_pct,
+        maker_fee_pct=maker_fee_pct,
     )
 
     setup = setups_store.create_setup(
@@ -141,12 +281,18 @@ def create_trading_setup(
         rr_ratio=metrics["rr_ratio"],
         conditions=conditions,
         notes=notes,
+        take_profit_2=take_profit_2,
+        management_rules=normalize_management_rules(management_rules),
     )
+    # Las métricas enriquecidas (sizing + costo neto) viajan al caller sin
+    # pisar las columnas persistidas del store.
+    setup = {**(setup or {}), "metrics": metrics}
 
     if auto_evaluate:
         try:
             eval_result = evaluate_setup_lifecycle(setup, fetch_fn=fetch_fn)
-            return eval_result.get("setup") or setup
+            final_setup = eval_result.get("setup") or setup
+            return {**final_setup, "metrics": metrics}
         except Exception as exc:
             logger.warning(f"[SetupService] Auto-evaluación inicial falló: {exc}")
 
@@ -180,14 +326,21 @@ def modify_trading_setup(
     entry_price = float(updates.get("entry_price", current.get("entry_price")))
     stop_loss = float(updates.get("stop_loss", current.get("stop_loss")))
     take_profit = float(updates.get("take_profit", current.get("take_profit")))
+    take_profit_2 = updates.get("take_profit_2", current.get("take_profit_2"))
 
     valid, error_msg = validate_setup_levels(direction, entry_price, stop_loss, take_profit)
     if not valid:
         raise ValueError(error_msg)
 
+    tp2_valid, tp2_error = validate_take_profit_2(direction, take_profit, take_profit_2)
+    if not tp2_valid:
+        raise ValueError(tp2_error)
+
     risk_amt = updates.get("risk_amount", current.get("risk_amount"))
     risk_pct = updates.get("risk_percent", current.get("risk_percent"))
 
+    market = current.get("market", "crypto")
+    provider = current.get("provider", "coinbase")
     metrics = calculate_setup_metrics(
         direction=direction,
         entry_price=entry_price,
@@ -195,10 +348,19 @@ def modify_trading_setup(
         take_profit=take_profit,
         risk_amount=risk_amt,
         risk_percent=risk_pct,
+        provider=provider,
+        market=market,
     )
 
     merged_updates = dict(updates)
-    merged_updates.update(metrics)
+    # Las métricas persistibles (las no-persistibles como cost_breakdown las
+    # filtra el store por allowed_fields).
+    merged_updates.update({
+        k: v for k, v in metrics.items()
+        if k in ("risk_amount", "risk_percent", "reward_amount", "rr_ratio")
+    })
+    if "management_rules" in merged_updates:
+        merged_updates["management_rules"] = normalize_management_rules(merged_updates["management_rules"])
 
     updated = setups_store.update_setup(setup_id, owner_id, merged_updates)
     if updated and updated.get("status") == "PENDING":

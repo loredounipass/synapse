@@ -3,18 +3,35 @@
 Ejecuta el análisis cuantitativo de múltiples temporalidades en paralelo mediante
 ThreadPoolExecutor, sintetizando una Matriz de Confluencia (-100 a +100),
 alineación de tendencia macro vs micro-timing y detección de compresión de volatilidad.
+
+Scoring por timeframe con JERARQUÍA DE 3 CAPAS (pesos totales -20..+20):
+  T1 Estructura y liquidez HTF (±8):  posición vs EMA50 y EMA50 vs EMA200.
+  T2 Order Flow + absorción (±5):     delta % del tape (umbral y peso del
+     usuario) + estado de absorción (bullish/bearish) del precio.
+  T3 Indicadores como confirmación (±7): RSI, MACD hist, ADX/DMI y votación.
+VETO POR CONTRADICCIÓN: si T1 y T2 apuntan en direcciones opuestas con
+|componente| >= 2.5, el score total se amortigua ×0.6 y se marca
+`contradiction` (la jerarquía manda: estructura y flujo antes que indicadores).
+
+Los pesos de temporalidad se adaptan al RÉGIMEN cuantitativo detectado
+(services/chat/regime.py): tendencia → macro-dominante; rango → táctico;
+compresión → balanceado; alta volatilidad → rápido-reactivo.
 """
 
 import concurrent.futures
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from services.chat.regime import REGIME_WEIGHT_PROFILES, detect_market_regime
+
 logger = logging.getLogger(__name__)
 
 # Temporalidades estándar para el análisis cuantitativo multitemporal
 ALL_MTF_TIMEFRAMES = ("1d", "4h", "1h", "15m", "5m", "1m")
 
-# Ponderaciones por jerarquía temporal en la matriz de confluencia
+# Ponderaciones por jerarquía temporal en la matriz de confluencia.
+# Conservado por compatibilidad: el peso EFECTIVO lo fija el régimen
+# (REGIME_WEIGHT_PROFILES['NEUTRAL'] replica estos valores como default).
 TIMEFRAME_WEIGHTS = {
     "1d": 0.25,   # Macro secular
     "4h": 0.20,   # Estructura institucional
@@ -23,6 +40,13 @@ TIMEFRAME_WEIGHTS = {
     "5m": 0.10,   # Micro liquidez y absorción
     "1m": 0.05,   # Micro tape / gatillo inmediato
 }
+
+# Umbrales del scoring de 3 capas (documentados).
+TIER1_MAX = 8.0
+TIER2_MAX = 5.0
+TIER3_MAX = 7.0
+CONTRADICTION_MIN_COMPONENT = 2.5
+CONTRADICTION_DAMPING = 0.6
 
 
 def _policy_lookup(setup_policy: Optional[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Dict[str, Any]]], Dict[str, Any]]:
@@ -40,7 +64,13 @@ def _evaluate_timeframe_quant(
     data: Dict[str, Any],
     setup_policy: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Evalúa cuantitativamente un snapshot de mercado y calcula su sesgo direccional."""
+    """Evalúa cuantitativamente un snapshot con la jerarquía de 3 capas.
+
+    T1 (±8) Estructura/liquidez HTF -> T2 (±5) Order Flow + absorción ->
+    T3 (±7) Indicadores como confirmación. Veto por contradicción T1×T2.
+    Cada capa respeta los toggles/pesos del perfil del usuario; si un dato
+    no existe, su capa puntúa 0 (no se inventa señal).
+    """
     active_map, _ = _policy_lookup(setup_policy)
 
     def _is_on(ind_id: str) -> bool:
@@ -65,29 +95,55 @@ def _evaluate_timeframe_quant(
     buy_sig = int(data.get("buySignals") or 0)
     sell_sig = int(data.get("sellSignals") or 0)
 
-    score = 0.0  # -20 a +20 por marco
-
-    # 1. Estructura y Medias Móviles (peso: 8 puntos)
+    # ── CAPA 1: Estructura y liquidez HTF (±8) — posición vs EMA50/EMA200 ──
+    tier1 = 0.0
     if _is_on("moving_averages") and price is not None and ema50 is not None:
         try:
             ma_w = float(_cfg("moving_averages", "weight", 1.5)) / 1.5
             p_val = float(price)
             e50_val = float(ema50)
             if p_val > e50_val:
-                score += 4.0 * ma_w
+                tier1 += 4.0 * ma_w
             elif p_val < e50_val:
-                score -= 4.0 * ma_w
+                tier1 -= 4.0 * ma_w
 
             if ema200 is not None:
                 e200_val = float(ema200)
                 if e50_val > e200_val:
-                    score += 4.0 * ma_w
+                    tier1 += 4.0 * ma_w
                 elif e50_val < e200_val:
-                    score -= 4.0 * ma_w
+                    tier1 -= 4.0 * ma_w
         except (ValueError, TypeError):
             pass
+    tier1 = max(-TIER1_MAX, min(TIER1_MAX, tier1))
 
-    # 2. Momentum y Osciladores (peso: 6 puntos)
+    # ── CAPA 2: Order Flow ejecutado + absorción (±5) ──
+    # Respeta el toggle `order_flow` del usuario y su `min_abs_delta_pct`/`weight`.
+    tier2 = 0.0
+    if _is_on("order_flow"):
+        of_w = float(_cfg("order_flow", "weight", 1.5)) / 1.5
+        min_abs_delta = float(_cfg("order_flow", "min_abs_delta_pct", 5.0))
+        order_flow = data.get("orderFlow")
+        if isinstance(order_flow, dict) and order_flow.get("deltaPercent") is not None:
+            try:
+                delta_pct = float(order_flow["deltaPercent"])
+                if delta_pct > min_abs_delta:
+                    tier2 += 3.0 * of_w
+                elif delta_pct < -min_abs_delta:
+                    tier2 -= 3.0 * of_w
+            except (ValueError, TypeError):
+                pass
+        absorption = data.get("absorption")
+        if isinstance(absorption, dict):
+            abs_state = absorption.get("state")
+            if abs_state == "bullish_absorption":
+                tier2 += 2.0
+            elif abs_state == "bearish_absorption":
+                tier2 -= 2.0
+        tier2 = max(-TIER2_MAX, min(TIER2_MAX, tier2))
+
+    # ── CAPA 3: Indicadores como confirmación (±7) ──
+    tier3 = 0.0
     if _is_on("rsi") and rsi is not None:
         try:
             r_val = float(rsi)
@@ -95,11 +151,13 @@ def _evaluate_timeframe_quant(
             rsi_high = float(_cfg("rsi", "overbought", 70.0))
             rsi_w = float(_cfg("rsi", "weight", 1.0))
             if r_val > 55.0:
-                score += 2.0 * rsi_w
+                tier3 += 1.5 * rsi_w
             elif r_val < 45.0:
-                score -= 2.0 * rsi_w
+                tier3 -= 1.5 * rsi_w
+            # Amortiguación por extremo: sobrecompra/sobreventa extrema NO
+            # suma más conviction (frequentemente es agotamiento).
             if r_val > max(rsi_high, 75.0) or r_val < min(rsi_low, 25.0):
-                score *= 0.85
+                tier3 *= 0.85
         except (ValueError, TypeError):
             pass
 
@@ -108,13 +166,12 @@ def _evaluate_timeframe_quant(
             m_val = float(macd_hist)
             macd_w = float(_cfg("macd", "weight", 1.2)) / 1.2
             if m_val > 0:
-                score += 4.0 * macd_w
+                tier3 += 2.5 * macd_w
             elif m_val < 0:
-                score -= 4.0 * macd_w
+                tier3 -= 2.5 * macd_w
         except (ValueError, TypeError):
             pass
 
-    # 3. Fuerza de Tendencia / Expansión (peso: 4 puntos)
     if _is_on("adx") and adx is not None:
         try:
             adx_val = float(adx)
@@ -122,21 +179,32 @@ def _evaluate_timeframe_quant(
             if adx_val >= min_adx:
                 if _is_on("dmi") and plus_di is not None and minus_di is not None:
                     if float(plus_di) > float(minus_di):
-                        score += 4.0
+                        tier3 += 2.0
                     else:
-                        score -= 4.0
+                        tier3 -= 2.0
                 else:
-                    score *= 1.15
+                    tier3 *= 1.15
             else:
-                score *= 0.7
+                tier3 *= 0.7  # chop: la convicción indicativa se comprime
         except (ValueError, TypeError):
             pass
 
-    # 4. Señales de Indicadores (peso: 2 puntos)
     if buy_sig > sell_sig:
-        score += 2.0
+        tier3 += 1.0
     elif sell_sig > buy_sig:
-        score -= 2.0
+        tier3 -= 1.0
+    tier3 = max(-TIER3_MAX, min(TIER3_MAX, tier3))
+
+    # ── Veto por contradicción: T1 y T2 en direcciones opuestas fuertes ──
+    score = tier1 + tier2 + tier3
+    contradiction = False
+    if (
+        tier1 * tier2 < 0
+        and abs(tier1) >= CONTRADICTION_MIN_COMPONENT
+        and abs(tier2) >= CONTRADICTION_MIN_COMPONENT
+    ):
+        score *= CONTRADICTION_DAMPING
+        contradiction = True
 
     score = max(-20.0, min(20.0, score))
 
@@ -151,6 +219,10 @@ def _evaluate_timeframe_quant(
         "timeframe": tf,
         "score": round(score, 1),
         "bias": bias,
+        "tier1": round(tier1, 2),
+        "tier2": round(tier2, 2),
+        "tier3": round(tier3, 2),
+        "contradiction": contradiction,
         "price": price,
         "rsi": rsi,
         "macdHistogram": macd_hist,
@@ -174,6 +246,7 @@ def analyze_multi_timeframe_concurrently(
     provider: str = "coinbase",
     timeout: float = 3.5,
     setup_policy: Optional[Dict[str, Any]] = None,
+    regime_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Orquesta en paralelo las solicitudes de todas las temporalidades y sintetiza la confluencia.
 
@@ -183,6 +256,8 @@ def analyze_multi_timeframe_concurrently(
       - macro_trend: "BULLISH" | "BEARISH" | "NEUTRAL"
       - coiled_squeezes: list de TFs con compresión de volatilidad
       - conflicts: string describiendo contradicciones entre marcos
+      - regime / regime_reason / weights_applied: régimen cuantitativo detectado
+        (o forzado vía `regime_override`) y pesos MTF que se le aplicaron
       - summary_compact: resumen en una línea para prompt denso
       - snapshots: lista compatible con el formato anterior
     """
@@ -193,6 +268,10 @@ def analyze_multi_timeframe_concurrently(
             "macro_trend": "N/A",
             "coiled_squeezes": [],
             "conflicts": "Sin función de datos disponible",
+            "regime": "NEUTRAL",
+            "regime_reason": "Sin función de datos disponible",
+            "regime_dominant_tf": None,
+            "weights_applied": dict(TIMEFRAME_WEIGHTS),
             "summary_compact": "MTF: N/A",
             "snapshots": [],
         }
@@ -220,6 +299,25 @@ def analyze_multi_timeframe_concurrently(
             except Exception as e:
                 logger.debug(f"[MTF-Worker] Exception en future: {e}")
 
+    # ── Régimen cuantitativo + pesos adaptativos ──
+    # Se detecta sobre los snapshots CRUDOS ya fetchados (ADX/DI/squeeze/BB/EMA
+    # viajan en el payload del feed; no se pide nada extra al exchange).
+    raw_snapshots = [
+        {**fetched_results[tf], "timeframe": tf}
+        for tf in ALL_MTF_TIMEFRAMES if tf in fetched_results
+    ]
+    if regime_override:
+        regime_name = str(regime_override).strip().upper()
+        regime_res = {
+            "regime": regime_name,
+            "reason": "régimen forzado vía regime_override",
+            "dominantTimeframe": None,
+            "weights": dict(REGIME_WEIGHT_PROFILES.get(regime_name, REGIME_WEIGHT_PROFILES["NEUTRAL"])),
+        }
+    else:
+        regime_res = detect_market_regime(raw_snapshots)
+    regime_weights = regime_res["weights"]
+
     tf_evaluations: List[Dict[str, Any]] = []
     snapshots: List[Dict[str, Any]] = []
     weighted_score = 0.0
@@ -239,7 +337,7 @@ def analyze_multi_timeframe_concurrently(
         eval_item = _evaluate_timeframe_quant(raw, setup_policy=setup_policy)
         tf_evaluations.append(eval_item)
 
-        w = TIMEFRAME_WEIGHTS.get(tf, 0.15)
+        w = regime_weights.get(tf, 0.15)
         # Normalizar score (-20..+20) a (-100..+100)
         norm_score = (eval_item["score"] / 20.0) * 100.0
         weighted_score += norm_score * w
@@ -303,11 +401,15 @@ def analyze_multi_timeframe_concurrently(
         f"MTF_CONFLUENCE_SCORE: {final_confluence:+d}/100 | "
         f"ALIGNMENT: {alignment_str} | "
         f"MACRO_STRUCTURE: {macro_trend} | "
+        f"REGIME: {regime_res['regime']} | "
         f"VOLATILITY_COIL: {sqz_str} | "
         f"CONFLICTS: {conflicts_str}"
     )
 
-    logger.info(f"[MTF-Orchestrator] {symbol} ({market}) -> Score: {final_confluence:+d} ({alignment_str}) en {len(snapshots)} TFs")
+    logger.info(
+        f"[MTF-Orchestrator] {symbol} ({market}) -> Score: {final_confluence:+d} "
+        f"({alignment_str}) en {len(snapshots)} TFs | Régimen: {regime_res['regime']}"
+    )
 
     return {
         "confluence_score": final_confluence,
@@ -315,6 +417,10 @@ def analyze_multi_timeframe_concurrently(
         "macro_trend": macro_trend,
         "coiled_squeezes": coiled_squeezes,
         "conflicts": conflicts_str,
+        "regime": regime_res["regime"],
+        "regime_reason": regime_res["reason"],
+        "regime_dominant_tf": regime_res.get("dominantTimeframe"),
+        "weights_applied": dict(regime_weights),
         "summary_compact": summary_compact,
         "evaluations": tf_evaluations,
         "snapshots": snapshots,

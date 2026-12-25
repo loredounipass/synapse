@@ -27,6 +27,9 @@ def _ensure_setup_columns(conn):
             cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS pnl_percent DOUBLE PRECISION")
             cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ")
             cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS post_mortem JSONB NOT NULL DEFAULT '{}'::jsonb")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS take_profit_2 DOUBLE PRECISION")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS management_rules JSONB NOT NULL DEFAULT '{}'::jsonb")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS management_state JSONB NOT NULL DEFAULT '{}'::jsonb")
         conn.commit()
         _columns_checked = True
     except Exception as exc:
@@ -99,6 +102,15 @@ def serialize_setup(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     elif not isinstance(data.get("post_mortem"), dict):
         data["post_mortem"] = {}
 
+    for json_field in ("management_rules", "management_state"):
+        if isinstance(data.get(json_field), str):
+            try:
+                data[json_field] = json.loads(data[json_field])
+            except Exception:
+                data[json_field] = {}
+        elif not isinstance(data.get(json_field), dict):
+            data[json_field] = {}
+
     return data
 
 
@@ -119,10 +131,13 @@ def create_setup(
     rr_ratio: float = 0.0,
     conditions: Optional[List[Dict[str, Any]]] = None,
     notes: Optional[str] = None,
+    take_profit_2: Optional[float] = None,
+    management_rules: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     owner_uuid = normalize_uuid(owner_id)
     setup_id = uuid4()
     conditions_json = json.dumps(conditions or [])
+    management_json = json.dumps(management_rules or {})
     direction_normalized = direction.upper()
 
     with _get_connection() as connection, connection.cursor() as cursor:
@@ -132,13 +147,15 @@ def create_setup(
                 id, owner_id, symbol, market, provider, timeframe, direction,
                 entry_price, stop_loss, take_profit,
                 risk_amount, risk_percent, reward_amount, rr_ratio,
-                conditions, status, outcome, notes
+                conditions, status, outcome, notes,
+                take_profit_2, management_rules
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s,
                 %s, %s, %s, %s,
-                %s::jsonb, 'PENDING', 'PENDING', %s
+                %s::jsonb, 'PENDING', 'PENDING', %s,
+                %s, %s::jsonb
             )
             RETURNING *
             """,
@@ -159,6 +176,8 @@ def create_setup(
                 float(rr_ratio or 0.0),
                 conditions_json,
                 notes,
+                float(take_profit_2) if take_profit_2 is not None else None,
+                management_json,
             ),
         )
         row = cursor.fetchone()
@@ -236,6 +255,7 @@ def update_setup(
         "entry_price",
         "stop_loss",
         "take_profit",
+        "take_profit_2",
         "risk_amount",
         "risk_percent",
         "reward_amount",
@@ -251,6 +271,8 @@ def update_setup(
         "invalidation_reason",
         "evaluation_details",
         "notes",
+        "management_rules",
+        "management_state",
     }
 
     set_clauses = []
@@ -259,15 +281,15 @@ def update_setup(
     for key, value in updates.items():
         if key not in allowed_fields:
             continue
-        if key in ("conditions", "evaluation_details", "post_mortem"):
+        if key in ("conditions", "evaluation_details", "post_mortem", "management_rules", "management_state"):
             set_clauses.append(f"{key} = %s::jsonb")
-            params.append(
-                json.dumps(
-                    value
-                    if value is not None
-                    else ({} if key in ("evaluation_details", "post_mortem") else [])
-                )
-            )
+            if value is not None:
+                serialized = value
+            elif key in ("evaluation_details", "post_mortem", "management_rules", "management_state"):
+                serialized = {}
+            else:
+                serialized = []
+            params.append(json.dumps(serialized))
         else:
             set_clauses.append(f"{key} = %s")
             params.append(value)
@@ -303,6 +325,7 @@ def update_setup_status(
     pnl_percent: Optional[float] = None,
     closed_at: Optional[Any] = None,
     post_mortem: Optional[Dict[str, Any]] = None,
+    management_state: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     setup_uuid = normalize_uuid(setup_id)
     status_normalized = status.upper()
@@ -337,6 +360,9 @@ def update_setup_status(
     if post_mortem is not None:
         set_clauses.append("post_mortem = %s::jsonb")
         params.append(json.dumps(post_mortem))
+    if management_state is not None:
+        set_clauses.append("management_state = %s::jsonb")
+        params.append(json.dumps(management_state))
 
     params.append(setup_uuid)
     query = f"""

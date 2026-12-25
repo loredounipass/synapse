@@ -2,8 +2,8 @@
 
 Combina velas históricas paginadas con la vela actual en vivo (cuando está
 disponible en el snapshot) y calcula las series técnicas estándar de Synapse
-(RSI, MACD, ADX/+DI/-DI, Squeeze Momentum, EMAs 50/100/200, Bollinger, Volume MA20
-y Order Flow Delta real o proxy transparente).
+(RSI, MACD, ADX/+DI/-DI, Squeeze Momentum, ATR Wilder 14, EMAs 9/20/50/100/200,
+Bollinger, Volume MA20 y Order Flow Delta real o proxy transparente).
 """
 
 from datetime import datetime, timezone
@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from services.indicators import (
     compute_adx_series,
+    compute_atr_series,
     compute_bollinger_series,
     compute_cci_series,
     compute_ema_series,
@@ -168,6 +169,7 @@ def build_backtest_dataset(
     ]
     adx, plus_di, minus_di = compute_adx_series(highs, lows, closes)
     squeeze_momentum, squeeze_state = compute_squeeze_momentum_series(highs, lows, closes)
+    atr = compute_atr_series(highs, lows, closes, 14)
     ema9 = compute_ema_series(closes, 9)
     ema20 = compute_ema_series(closes, 20)
     ema50 = compute_ema_series(closes, 50)
@@ -206,6 +208,7 @@ def build_backtest_dataset(
         "minus_di": minus_di,
         "squeeze_momentum": squeeze_momentum,
         "squeeze_state": squeeze_state,
+        "atr": atr,
         "ema9": ema9,
         "ema20": ema20,
         "ema50": ema50,

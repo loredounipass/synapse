@@ -704,6 +704,7 @@ def execute_python_code(
                     "minus_di": hist.get("minusDi") or [],
                     "squeeze_momentum": hist.get("squeezeMomentum") or [],
                     "squeeze_state": hist.get("squeezeState") or [],
+                    "atr": hist.get("atr") or [],
                 }
                 history_data["close"] = closes
                 for col_name, col_vals in candidate_cols.items():

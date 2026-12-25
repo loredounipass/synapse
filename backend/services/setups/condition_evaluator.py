@@ -211,6 +211,33 @@ def _extract_indicator_value(indicator_name: str, payload: Dict[str, Any]) -> An
         ]
         return swings[-1] if swings else None
 
+    # Capa microestructural (payload nuevo del builder): ATR, PDH/PDL,
+    # estructura mecánica, absorción, anti-FOMO, CVD y derivados perps.
+    # (El fallback por dot-path también las resuelve, pero los aliases
+    # explícitos son auto-documentados y a prueba de typos.)
+    if key in ("atr14", "atr", "average_true_range"):
+        return payload.get("atr14")
+    if key in ("pdh", "previous_day_high", "prev_day_high"):
+        return payload.get("pdh")
+    if key in ("pdl", "previous_day_low", "prev_day_low"):
+        return payload.get("pdl")
+    if key in ("market_structure_trend", "structure_trend", "market_structure"):
+        ms = payload.get("marketStructure")
+        return ms.get("trend") if isinstance(ms, dict) else None
+    if key in ("absorption_state", "absorption"):
+        ab = payload.get("absorption")
+        return ab.get("state") if isinstance(ab, dict) else None
+    if key in ("chase_risk", "anti_fomo", "chase_analysis"):
+        ca = payload.get("chaseAnalysis")
+        return ca.get("chaseRisk") if isinstance(ca, dict) else None
+    if key in ("cvd_divergence", "cvd"):
+        cvd = payload.get("cvdDivergence")
+        return cvd.get("divergence") if isinstance(cvd, dict) else None
+    if key in ("open_interest", "oi"):
+        return payload.get("openInterest")
+    if key in ("funding_rate", "funding"):
+        return payload.get("fundingRate")
+
     # Señales agregadas
     if key in ("buy_signals", "buysignals", "buy_signal_count"):
         return payload.get("buySignals")

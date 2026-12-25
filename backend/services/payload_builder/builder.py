@@ -20,8 +20,13 @@ from services.indicators import (
     compute_cci_series, compute_mfi_series, compute_adx_series, compute_pivots,
     compute_squeeze_momentum_series, compute_vpvr,
     compute_signal_summary, last_non_none, price_decimals, forex_decimals,
+    compute_atr_series, compute_market_structure, compute_chase_analysis,
+    bucket_trades_into_candles, compute_candle_deltas_proxy,
+    compute_absorption, compute_cvd_divergence, estimate_liquidation_map,
 )
-from services.data_fetchers import fetch_last_price, interval_seconds
+from services.data_fetchers import fetch_last_price, interval_seconds, get_order_flow_trades
+from services.data_fetchers.kraken_futures import fetch_perp_derivatives
+from services.sessions import get_session_context
 
 from services.payload_builder.kline_parser import parse_klines
 from services.payload_builder.price_action import compute_price_action
@@ -210,6 +215,84 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
         quote_volumes, provider
     )
 
+    # ── Capa microestructural: ATR, estructura mecánica, absorción/CVD,
+    #    anti-FOMO, sesiones de liquidez y derivados (perps). Todo se calcula
+    #    sobre las series YA resueltas (ruta real o sintética) y degrada a
+    #    defaults honestos ('none'/None) si un dato falta: nunca se inventa.
+    times_arr = timestamps if timestamps else (history.get('times') or [])
+    atr_series: list = []
+    market_structure: dict = {
+        'trend': 'range', 'labels': [], 'events': [], 'lastEvent': None,
+        'swingCount': 0, 'dataSufficient': False,
+    }
+    chase_analysis: dict = {'chaseRisk': None, 'reason': 'unavailable'}
+    absorption: dict = {'state': 'none', 'dataSufficient': False, 'source': 'unavailable'}
+    cvd_divergence: dict = {'divergence': 'none', 'note': 'unavailable'}
+    delta_source = 'unavailable'
+    sessions_ctx: dict = {}
+    derivatives: dict = {}
+    liquidation_map: dict = {}
+    try:
+        atr_series = compute_atr_series(highs, lows, closes, 14)
+        if history:
+            history['atr'] = atr_series
+        market_structure = compute_market_structure(highs, lows, closes, times_arr)
+        chase_analysis = compute_chase_analysis(
+            closes, highs, lows, atr_series, market_structure, times=times_arr
+        )
+
+        # Delta por vela: TAPE REAL para crypto (trades ejecutados agrupados
+        # por vela de apertura) o PROXY direccional etiquetado para stocks.
+        n_candles = len(closes)
+        candle_deltas = [None] * n_candles
+        if market in ('crypto', 'crypto_perp') and klines:
+            try:
+                tape = get_order_flow_trades(symbol, limit=500, provider=provider)
+                interval_ms = max(1, secs) * 1000
+                candle_deltas = bucket_trades_into_candles(tape, times_arr, interval_ms)
+                delta_source = 'executed_trades'
+            except Exception as e_tape:
+                logger.warning(f"[TradingData] tape no disponible para absorción {symbol}: {e_tape}")
+                delta_source = 'unavailable'
+        elif klines and closes:
+            candle_deltas = compute_candle_deltas_proxy(opens, closes, quote_volumes)
+            delta_source = 'candle_volume_direction_proxy'
+
+        absorption = compute_absorption(
+            candle_deltas, opens, closes, atr_series,
+            times_ms=times_arr, source=delta_source,
+        )
+        cvd_divergence = compute_cvd_divergence(closes, candle_deltas)
+
+        # Sesiones bursátiles + killzones + niveles de sesión (DST-correcto).
+        sessions_ctx = get_session_context(
+            now_utc=None, times_ms=times_arr, highs=highs, lows=lows
+        )
+
+        # Derivados en vivo + mapa de liquidación ESTIMADO (solo perps).
+        if market == 'crypto_perp':
+            try:
+                derivatives = fetch_perp_derivatives(symbol)
+            except Exception as e_deriv:
+                logger.warning(f"[TradingData] derivados no disponibles para {symbol}: {e_deriv}")
+            swing_highs = [
+                float(s['price']) for s in liquidity_swings
+                if isinstance(s, dict) and s.get('price') is not None
+                and (s.get('kind') == 'swing_high' or s.get('side') == 'buy_side')
+            ]
+            swing_lows = [
+                float(s['price']) for s in liquidity_swings
+                if isinstance(s, dict) and s.get('price') is not None
+                and (s.get('kind') == 'swing_low' or s.get('side') == 'sell_side')
+            ]
+            liquidation_map = estimate_liquidation_map(
+                precio, swing_highs, swing_lows,
+                open_interest=derivatives.get('openInterest'),
+                funding_rate=derivatives.get('fundingRate'),
+            )
+    except Exception as e_micro:
+        logger.error(f"[TradingData] capa microestructural falló para {symbol}: {e_micro}")
+
     # Los indicadores se calculan con toda la historia (convergencia exacta);
     # el historial que se envia al frontend se recorta a 500 velas para navegacion profunda
     if history:
@@ -321,9 +404,29 @@ def build_payload(symbol, interval_str, market, klines, vol_24h=None,
         'fairValueGaps': fair_value_gaps,
         'liquiditySwings': liquidity_swings,
         'orderFlow': order_flow,
+        # Capa microestructural (ATR, estructura mecánica, absorción, sesiones)
+        'atr14': last_non_none(atr_series),
+        'marketStructure': market_structure,
+        'chaseAnalysis': chase_analysis,
+        'absorption': absorption,
+        'cvdDivergence': cvd_divergence,
+        'deltaSource': delta_source,
+        'sessions': sessions_ctx,
+        # PDH/PDL explícitos (el día UTC previo del que salen los pivotes)
+        'pdh': getattr(pivots, 'h', None),
+        'pdl': getattr(pivots, 'l', None),
         'timeframe': interval_str,
         'history': history
     }
+    if derivatives:
+        result['openInterest'] = derivatives.get('openInterest')
+        result['fundingRate'] = derivatives.get('fundingRate')
+        result['markPrice'] = derivatives.get('markPrice')
+        result['indexPrice'] = derivatives.get('indexPrice')
+        result['derivativesSource'] = derivatives.get('source')
+        result['fundingNote'] = derivatives.get('fundingNote')
+    if market == 'crypto_perp':
+        result['liquidationMap'] = liquidation_map
     if is_synthetic:
         result['synthetic'] = True
     return result

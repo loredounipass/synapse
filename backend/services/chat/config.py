@@ -282,7 +282,7 @@ CHAT_TOOLS = [
                             "properties": {
                                 "indicator": {
                                     "type": "string",
-                                    "description": "Indicador técnico o nivel a evaluar (soporta TODOS los indicadores del sistema sin restricción): soportes y resistencias ('s1', 's2', 's3', 'r1', 'r2', 'r3', 'soporte', 'resistencia'), medias móviles ('ema50', 'ema100', 'ema200'), Bollinger ('bb_upper', 'bb_middle', 'bb_lower'), osciladores ('rsi', 'adx', 'macd_hist', 'squeeze_state', 'stoch_k', 'mfi'), order flow ('order_flow_delta', 'order_flow_delta_percent', 'order_flow_buy_volume', 'order_flow_sell_volume'), volumen ('volCandle', 'volumen', 'buyer_percent'), velas ('candle_close', 'candle_high', 'candle_low'), price action ('nearest_order_block_top', 'fvg_top', 'swing_high'), etc."
+                                    "description": "Indicador técnico o nivel a evaluar (soporta TODOS los indicadores del sistema sin restricción): soportes y resistencias ('s1', 's2', 's3', 'r1', 'r2', 'r3', 'soporte', 'resistencia'), medias móviles ('ema50', 'ema100', 'ema200'), Bollinger ('bb_upper', 'bb_middle', 'bb_lower'), osciladores ('rsi', 'adx', 'macd_hist', 'squeeze_state', 'stoch_k', 'mfi'), order flow ('order_flow_delta', 'order_flow_delta_percent', 'order_flow_buy_volume', 'order_flow_sell_volume'), volumen ('volCandle', 'volumen', 'buyer_percent'), velas ('candle_close', 'candle_high', 'candle_low'), price action ('nearest_order_block_top', 'fvg_top', 'swing_high'), microestructura ('atr14', 'pdh', 'pdl', 'market_structure_trend', 'absorption_state', 'chase_risk', 'cvd_divergence', 'open_interest', 'funding_rate'), etc."
                                 },
                                 "operator": {
                                     "type": "string",
@@ -303,6 +303,48 @@ CHAT_TOOLS = [
                     "notes": {
                         "type": "string",
                         "description": "Tesis o justificación técnica detallada del setup"
+                    },
+                    "take_profit_2": {
+                        "type": "number",
+                        "description": "Objetivo extendido TP2 (opcional). DEBE estar más allá de TP1 del lado correcto (LONG: TP2 > TP1; SHORT: TP2 < TP1). Solo tiene efecto con gestión de parciales activa."
+                    },
+                    "management": {
+                        "type": "object",
+                        "description": "Reglas de GESTIÓN ACTIVA (todo opt-in; sin este objeto el setup es todo-o-nada legacy). Úsalo cuando la tesis justifique gestión activa (break-even, parciales, trailing).",
+                        "properties": {
+                            "be_enabled": {
+                                "type": "boolean",
+                                "description": "Mover el stop a Break-Even (entrada) al alcanzar be_trigger_r de beneficio"
+                            },
+                            "be_trigger_r": {
+                                "type": "number",
+                                "description": "Beneficio en R que activa el Break-Even (default 1.0)"
+                            },
+                            "partial_enabled": {
+                                "type": "boolean",
+                                "description": "Cerrar un parcial en TP1 y dejar correr el resto hacia TP2/SL"
+                            },
+                            "partial_pct": {
+                                "type": "number",
+                                "description": "Porcentaje a cerrar en TP1 (1-100, default 50)"
+                            },
+                            "trailing_enabled": {
+                                "type": "boolean",
+                                "description": "Stop trailing por ATR(14) del feed vivo (solo con beneficio abierto)"
+                            },
+                            "trailing_atr_mult": {
+                                "type": "number",
+                                "description": "Multiplicador de ATR para la distancia del trailing (default 2.0)"
+                            }
+                        }
+                    },
+                    "expected_hold_hours": {
+                        "type": "number",
+                        "description": "Horas de tenencia ESPERADAS del trade. Solo en crypto_perp: permite incluir el costo/beneficio de FUNDING en el R:R neto. Sin este dato el funding NO se estima (se declara)."
+                    },
+                    "funding_rate": {
+                        "type": "number",
+                        "description": "Funding rate decimal por intervalo (ej: 0.0001 = 0.01%). Si se omite en crypto_perp, se lee del feed vivo del contrato."
                     }
                 },
                 "required": ["symbol", "direction", "entry_price", "stop_loss", "take_profit"]

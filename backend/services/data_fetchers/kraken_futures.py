@@ -5,6 +5,7 @@ Soporta contratos perpetuos lineales cotizados en USD (PF_XBTUSD, PF_ETHUSD, etc
 """
 
 import time
+import threading
 import logging
 from typing import Any, Dict, List, Optional
 import requests
@@ -210,6 +211,51 @@ def fetch_kraken_futures_last_price(symbol: str) -> float:
     """Obtiene el último precio spot/mark del contrato perpetuo."""
     ticker = fetch_kraken_futures_ticker(symbol)
     return ticker['price']
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Derivados en vivo (Open Interest, Funding, Mark/Index) con caché corta.
+# El ticker de Kraken Futures YA reporta estos campos; antes se descartaban
+# (solo se usaba el volumen 24h). Se cachean 30 s para no martillar el API
+# en cada recálculo de payload.
+# ─────────────────────────────────────────────────────────────────────────────
+DERIVATIVES_CACHE_TTL_SECONDS = 30.0
+_derivatives_cache: Dict[str, Dict[str, Any]] = {}
+_derivatives_lock = threading.Lock()
+
+
+def fetch_perp_derivatives(symbol: str) -> Dict[str, Any]:
+    """OI + funding + mark/index del contrato perpetuo (dato crudo del ticker).
+
+    Honestidad de unidades: `fundingRate` es el decimal TAL CUAL lo reporta el
+    ticker del exchange. La API NO informa el intervalo de funding de este
+    endpoint, por lo que NO se anualiza ni se convierte: quien lo consuma
+    para costos debe conocer el intervalo real del contrato y declararlo.
+    """
+    instrument_id = to_kraken_futures_symbol(symbol)
+    now = time.time()
+    with _derivatives_lock:
+        cached = _derivatives_cache.get(instrument_id)
+        if cached and (now - float(cached.get('_fetchedAt', 0))) <= DERIVATIVES_CACHE_TTL_SECONDS:
+            return {k: v for k, v in cached.items() if not k.startswith('_')}
+
+    ticker = fetch_kraken_futures_ticker(symbol)
+    payload = {
+        'openInterest': ticker.get('open_interest'),
+        'fundingRate': ticker.get('funding_rate'),
+        'markPrice': ticker.get('mark_price'),
+        'indexPrice': ticker.get('index_price'),
+        'source': 'kraken_futures_ticker',
+        'fundingNote': (
+            'Tasa decimal CRUDA tal cual la reporta el ticker del exchange; el '
+            'endpoint no informa el intervalo de funding (comúnmente 8h): no '
+            'anualizar ni convertir sin verificar el intervalo del contrato.'
+        ),
+        'fetchedAt': now,
+    }
+    with _derivatives_lock:
+        _derivatives_cache[instrument_id] = {**payload, '_fetchedAt': now}
+    return payload
 
 
 def fetch_kraken_futures_order_book(symbol: str, limit: int = 100) -> Dict[str, Any]:

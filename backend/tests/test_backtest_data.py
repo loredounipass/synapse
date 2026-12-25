@@ -538,8 +538,14 @@ def test_mcp_stream_prepare_backtest_then_run_sandbox_inherits_dataset():
             f'data: {json.dumps({"choices": [{"delta": {"content": "Backtest completado con 240 velas históricas."}, "finish_reason": "stop"}]})}\n'.encode("utf-8")
         ])
 
+    # Hermeticidad: un test anterior de este archivo importa `app`, lo que
+    # (a) arranca el Sentinel Daemon y (b) fija `_market_data_source` al feed
+    # real. Sin este patch, `prepare_backtest_dataset` haría un fetch EN VIVO
+    # de Kraken (red + locks de cache ajenos al test). El test verifica la
+    # herencia del dataset vía MCP, no el fetch vivo: se neutraliza el feed.
     with patch("services.chat.context.get_api_key", return_value="test-key"), \
          patch("services.chat.stream.urlopen", side_effect=fake_urlopen), \
+         patch("services.chat.tools._market_data_source", None), \
          patch("services.backtest_data.service.redis_active", return_value=False), \
          patch("services.backtest_data.service.fetch_historical_candles_range", return_value={"candles": fake_candles, "order_flow_mode": "candle_proxy"}):
         events = list(nvidia_chat_stream(

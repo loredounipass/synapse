@@ -179,6 +179,10 @@ def handle_create_trading_setup(
     entry_price = args.get("entry_price")
     stop_loss = args.get("stop_loss")
     take_profit = args.get("take_profit")
+    take_profit_2 = args.get("take_profit_2")
+    management = args.get("management")
+    expected_hold_hours = args.get("expected_hold_hours")
+    funding_rate = args.get("funding_rate")
     market = args.get("market", "crypto")
     provider = "kraken" if market == "crypto_perp" else args.get("provider", "coinbase")
     timeframe = args.get("timeframe", "15m")
@@ -196,6 +200,18 @@ def handle_create_trading_setup(
             {"tool": "create_trading_setup", "success": False},
         )
 
+    # Funding en vivo para perps cuando el modelo no lo declaró: se lee del
+    # feed del contrato (el payload ya incluye fundingRate del ticker).
+    funding_source = "caller" if funding_rate is not None else None
+    if funding_rate is None and market == "crypto_perp" and fetch_fn is not None:
+        try:
+            feed_payload = fetch_fn(str(symbol).strip().upper(), timeframe, market, provider=provider)
+            if isinstance(feed_payload, dict) and feed_payload.get("fundingRate") is not None:
+                funding_rate = feed_payload.get("fundingRate")
+                funding_source = "live_feed"
+        except Exception as e_feed:
+            logger.debug(f"[ToolsSetups] Funding en vivo no disponible: {e_feed}")
+
     try:
         preview_metrics = calculate_setup_metrics(
             direction=direction,
@@ -204,6 +220,10 @@ def handle_create_trading_setup(
             take_profit=float(take_profit),
             risk_amount=float(risk_amount or 0.0),
             risk_percent=float(risk_percent or 0.0),
+            provider=provider,
+            market=market,
+            funding_rate=(float(funding_rate) if funding_rate is not None else None),
+            expected_hold_hours=(float(expected_hold_hours) if expected_hold_hours is not None else None),
         )
         policy_ok, policy_err, policy_warnings = validate_setup_against_user_policy(
             owner_id=owner_id,
@@ -232,14 +252,21 @@ def handle_create_trading_setup(
             notes=notes,
             auto_evaluate=True,
             fetch_fn=fetch_fn,
+            take_profit_2=(float(take_profit_2) if take_profit_2 is not None else None),
+            management_rules=(management if isinstance(management, dict) else None),
+            funding_rate=(float(funding_rate) if funding_rate is not None else None),
+            expected_hold_hours=(float(expected_hold_hours) if expected_hold_hours is not None else None),
         )
 
+        metrics = (setup or {}).get("metrics") or {}
         meta = {
             "tool": "create_trading_setup",
             "setup_id": setup.get("id"),
             "symbol": setup.get("symbol"),
             "direction": setup.get("direction"),
             "status": setup.get("status"),
+            "net_rr_ratio": metrics.get("net_rr_ratio"),
+            "position_size_units": metrics.get("position_size_units"),
             "success": True,
         }
 
@@ -248,6 +275,11 @@ def handle_create_trading_setup(
             "message": f"Setup {setup.get('direction')} creado para {setup.get('symbol')} en {setup.get('entry_price')}.",
             "setup": setup,
         }
+        if funding_source:
+            result["funding_source"] = (
+                "funding_rate declarado por el caller" if funding_source == "caller"
+                else "funding_rate leído del feed vivo del contrato (tasa cruda; el intervalo de funding NO lo reporta el endpoint: divulgar)"
+            )
         if policy_warnings:
             result["policy_warnings"] = policy_warnings
         return result, meta
