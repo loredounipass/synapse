@@ -14,7 +14,10 @@ DEFAULT_PRESET_NAME = "Estándar Institucional"
 GLOBAL_RULES_SCHEMA: List[Dict[str, Any]] = [
     {
         "key": "min_rr_ratio",
-        "label": "Ratio Riesgo/Beneficio Mínimo (R:R)",
+        # La etiqueta decía "Riesgo/Beneficio" pero el valor es Reward:Risk
+        # (default 2.0 con unidad ":1" = ganar 2 por cada 1 arriesgado), como
+        # dice su propia description. El orden estaba invertido.
+        "label": "Ratio Beneficio/Riesgo Mínimo (R:R)",
         "description": "Relación mínima Reward/Risk exigida para validar un setup.",
         "control": "slider_number",
         "type": "float",
@@ -116,9 +119,11 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "stoch_rsi",
-        "name": "Stochastic RSI (%K/%D)",
+        # Notación completa (14,14,3,3): RSI(14) -> Estocástico(14) con
+        # K=SMA(3) y D=SMA(3). Consistente con el dashboard y el prompt.
+        "name": "Stochastic RSI (14, 14, 3, 3)",
         "category": "Osciladores",
-        "description": "Sensibilidad estocástica aplicada sobre el RSI.",
+        "description": "RSI(14) estocasticizado: %K = SMA(3) del estocástico crudo del RSI, %D = SMA(3) del %K.",
         "feed_keys": ["rsi_stoch", "rsi_stoch_d"],
         "default_enabled": False,
         "fields": [
@@ -206,7 +211,9 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
         "id": "squeeze_momentum",
         "name": "Squeeze Momentum (20, 2, 1.5)",
         "category": "Volatilidad",
-        "description": "Compresión Bollinger/Keltner y dirección del momentum TTM.",
+        # El backend implementa la variante LazyBear (SMA(close) + SMA(True
+        # Range)), NO el TTM oficial de TradingView (EMA + ATR Wilder).
+        "description": "Compresión Bollinger(20,2) dentro/fuera de Keltner(20,1.5) y momentum LazyBear (regresión lineal).",
         "feed_keys": ["squeeze_state", "squeeze_momentum"],
         "default_enabled": True,
         "fields": [
@@ -219,6 +226,9 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
                     {"value": "any", "label": "Cualquiera (Contextual)"},
                     {"value": "on", "label": "Squeeze ON (Compresión Activa)"},
                     {"value": "off", "label": "Squeeze OFF (Expansión / Release)"},
+                    # El backend emite un tercer estado real ('no' = bandas
+                    # parcialmente solapadas); el select debía ofrecerlo.
+                    {"value": "no", "label": "Squeeze Parcial (Bandas Solapadas)"},
                 ],
                 "default": "any",
             },
@@ -283,7 +293,8 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
         "feed_keys": ["volCandle", "volCandleBase", "volumen"],
         "default_enabled": True,
         "fields": [
-            {"key": "min_candle_volume_usdt", "label": "Volumen Mínimo Vela (USDT)", "control": "slider_number", "type": "int", "min": 0, "max": 10000000, "step": 50000, "default": 0},
+            # En crypto el notional va en USDT; en acciones el quote es USD.
+            {"key": "min_candle_volume_usdt", "label": "Volumen Mínimo Vela (USDT/USD)", "control": "slider_number", "type": "int", "min": 0, "max": 10000000, "step": 50000, "default": 0},
             {"key": "volume_multiplier", "label": "Multiplicador vs Promedio (x)", "control": "slider_number", "type": "float", "min": 1.0, "max": 4.0, "step": 0.1, "default": 1.2},
             {"key": "weight", "label": "Peso en Confluencia", "control": "slider_number", "type": "float", "min": 0.5, "max": 3.0, "step": 0.1, "default": 1.0},
         ],
@@ -292,7 +303,9 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
         "id": "liquidity_book",
         "name": "Liquidity Bubble Map (Libro L2)",
         "category": "Volumen y Liquidez",
-        "description": "Dominancia de bids/asks descansando en el order book.",
+        # En acciones Yahoo no expone depth público: el mapa cae a proxy de
+        # volumen de velas. La etiqueta debe declararlo.
+        "description": "Dominancia de bids/asks descansando en el order book (crypto). En acciones no hay L2 público: usa proxy de volumen de velas.",
         "feed_keys": ["buyer_percent", "bid_volume", "ask_volume", "spread"],
         "default_enabled": True,
         "fields": [
@@ -303,9 +316,12 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "order_flow",
-        "name": "Executed Order Flow & Delta (CVD)",
+        # El nombre viejo decía "Executed" y "(CVD)": el backend (order_flow.py)
+        # explicita que el delta es de la MUESTRA y "no se etiqueta como CVD de
+        # sesión", y en acciones no hay tape ejecutado (proxy de velas).
+        "name": "Order Flow: Delta Agresor (Tape / Proxy)",
         "category": "Order Flow",
-        "description": "Flujo neto de órdenes ejecutadas a mercado (agresores).",
+        "description": "Delta de volumen comprador − vendedor (agresores). Crypto: tape ejecutado real; acciones: proxy por dirección de vela. No es CVD de sesión.",
         "feed_keys": ["order_flow_delta", "order_flow_delta_percent", "order_flow_buy_volume", "order_flow_sell_volume"],
         "default_enabled": True,
         "fields": [
@@ -318,7 +334,9 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
         "id": "order_blocks",
         "name": "Smart Money: Order Blocks",
         "category": "Smart Money",
-        "description": "Bloques institucionales candidatos detectados por desplazamiento.",
+        # Honestidad del backend: detecta configuración OHLC de desplazamiento,
+        # NO afirma la existencia de órdenes institucionales.
+        "description": "Zonas candidatas de price action detectadas por desplazamiento ≥1.2× ATR con cuerpo ≥55%. No afirman órdenes institucionales reales.",
         "feed_keys": ["nearest_order_block_top", "nearest_order_block_bottom"],
         "default_enabled": True,
         "fields": [
@@ -384,7 +402,9 @@ INDICATORS_CATALOG: List[Dict[str, Any]] = [
                 ],
                 "default": "poc",
             },
-            {"key": "max_distance_pct", "label": "Proximidad máxima al POC (%)", "control": "slider_number", "type": "float", "min": 0.1, "max": 5.0, "step": 0.1, "default": 1.5},
+            # La distancia se mide contra el `reference_level` elegido arriba
+            # (POC / VAH-VAL / Value Area), no siempre contra el POC.
+            {"key": "max_distance_pct", "label": "Proximidad máxima al nivel de referencia (%)", "control": "slider_number", "type": "float", "min": 0.1, "max": 5.0, "step": 0.1, "default": 1.5},
             {"key": "weight", "label": "Peso en Confluencia", "control": "slider_number", "type": "float", "min": 0.5, "max": 3.0, "step": 0.1, "default": 1.2},
         ],
     },

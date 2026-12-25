@@ -153,9 +153,18 @@ def _extract_indicator_value(indicator_name: str, payload: Dict[str, Any]) -> An
             return min(above) if above else min(resistances)
         return resistances[0] if resistances else None
 
-    # Zonas de Price Action (Order Blocks, FVG, Swings)
+    # Zonas de Price Action (Order Blocks, FVG, Swings).
+    # Contratos REALES del backend (services/indicators/price_action_zones.py):
+    #  - Order Blocks: status 'active' | 'tested' | 'invalidated'. Un bloque
+    #    'tested' sigue siendo zona viva (el dashboard lo cuenta como activo);
+    #    solo 'invalidated' se excluye.
+    #  - FVG: status 'open' | 'partial' | 'filled'. NUNCA existe 'active':
+    #    filtrar por ese valor devolvía None con datos reales (bug).
+    #  - Swings: side 'buy_side' (swing high) | 'sell_side' (swing low), con
+    #    kind 'swing_high'/'swing_low'. Los valores 'high'/'low' nunca vinieron
+    #    del backend: se aceptan solo como legado tolerante.
     if key in ("nearest_order_block_top", "ob_top", "order_block_top"):
-        obs = [ob for ob in payload.get("orderBlocks", []) if isinstance(ob, dict) and ob.get("status") == "active"]
+        obs = [ob for ob in payload.get("orderBlocks", []) if isinstance(ob, dict) and ob.get("status") in ("active", "tested")]
         price = payload.get("precio") or 0
         if obs:
             closest = min(obs, key=lambda ob: abs(ob.get("top", 0) - price))
@@ -163,7 +172,7 @@ def _extract_indicator_value(indicator_name: str, payload: Dict[str, Any]) -> An
         return None
 
     if key in ("nearest_order_block_bottom", "ob_bottom", "order_block_bottom"):
-        obs = [ob for ob in payload.get("orderBlocks", []) if isinstance(ob, dict) and ob.get("status") == "active"]
+        obs = [ob for ob in payload.get("orderBlocks", []) if isinstance(ob, dict) and ob.get("status") in ("active", "tested")]
         price = payload.get("precio") or 0
         if obs:
             closest = min(obs, key=lambda ob: abs(ob.get("bottom", 0) - price))
@@ -171,7 +180,7 @@ def _extract_indicator_value(indicator_name: str, payload: Dict[str, Any]) -> An
         return None
 
     if key in ("fvg_top", "fair_value_gap_top"):
-        fvgs = [f for f in payload.get("fairValueGaps", []) if isinstance(f, dict) and f.get("status") == "active"]
+        fvgs = [f for f in payload.get("fairValueGaps", []) if isinstance(f, dict) and f.get("status") in ("open", "partial")]
         price = payload.get("precio") or 0
         if fvgs:
             closest = min(fvgs, key=lambda f: abs(f.get("top", 0) - price))
@@ -179,7 +188,7 @@ def _extract_indicator_value(indicator_name: str, payload: Dict[str, Any]) -> An
         return None
 
     if key in ("fvg_bottom", "fair_value_gap_bottom"):
-        fvgs = [f for f in payload.get("fairValueGaps", []) if isinstance(f, dict) and f.get("status") == "active"]
+        fvgs = [f for f in payload.get("fairValueGaps", []) if isinstance(f, dict) and f.get("status") in ("open", "partial")]
         price = payload.get("precio") or 0
         if fvgs:
             closest = min(fvgs, key=lambda f: abs(f.get("bottom", 0) - price))
@@ -187,11 +196,19 @@ def _extract_indicator_value(indicator_name: str, payload: Dict[str, Any]) -> An
         return None
 
     if key in ("swing_high", "liquidity_swing_high"):
-        swings = [s.get("price") for s in payload.get("liquiditySwings", []) if isinstance(s, dict) and s.get("side") == "high" and "price" in s]
+        swings = [
+            s.get("price") for s in payload.get("liquiditySwings", [])
+            if isinstance(s, dict) and "price" in s
+            and (s.get("kind") == "swing_high" or s.get("side") in ("buy_side", "high"))
+        ]
         return swings[-1] if swings else None
 
     if key in ("swing_low", "liquidity_swing_low"):
-        swings = [s.get("price") for s in payload.get("liquiditySwings", []) if isinstance(s, dict) and s.get("side") == "low" and "price" in s]
+        swings = [
+            s.get("price") for s in payload.get("liquiditySwings", [])
+            if isinstance(s, dict) and "price" in s
+            and (s.get("kind") == "swing_low" or s.get("side") in ("sell_side", "low"))
+        ]
         return swings[-1] if swings else None
 
     # Señales agregadas

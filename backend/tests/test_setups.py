@@ -57,15 +57,18 @@ class TestConditionEvaluator(unittest.TestCase):
                 "lows": [103700.0, 103900.0],
                 "closes": [104000.0, 104200.0],
             },
+            # Contrato REAL del backend (price_action_zones.py):
+            # OB: active|tested|invalidated · FVG: open|partial|filled ·
+            # Swings: side buy_side/sell_side + kind swing_high/swing_low.
             "orderBlocks": [
                 {"side": "bullish", "top": 103600.0, "bottom": 103200.0, "status": "active"}
             ],
             "fairValueGaps": [
-                {"side": "bullish", "top": 103900.0, "bottom": 103700.0, "status": "active"}
+                {"side": "bullish", "top": 103900.0, "bottom": 103700.0, "status": "open"}
             ],
             "liquiditySwings": [
-                {"side": "high", "price": 104800.0},
-                {"side": "low", "price": 103100.0}
+                {"side": "buy_side", "kind": "swing_high", "price": 104800.0},
+                {"side": "sell_side", "kind": "swing_low", "price": 103100.0}
             ],
         }
 
@@ -140,6 +143,56 @@ class TestConditionEvaluator(unittest.TestCase):
         cond_ob = {"indicator": "nearest_order_block_top", "operator": "==", "value": 103600.0}
         res_ob = evaluate_single_condition(cond_ob, self.mock_payload)
         self.assertTrue(res_ob["passed"])
+
+    def test_fvg_keys_use_real_backend_contract(self):
+        # Los FVG reales vienen como 'open'/'partial'/'filled' (nunca 'active'):
+        # el evaluador debe encontrar la zona sin llenar más cercana al precio.
+        cond_top = {"indicator": "fvg_top", "operator": "==", "value": 103900.0}
+        res_top = evaluate_single_condition(cond_top, self.mock_payload)
+        self.assertTrue(res_top["passed"])
+        self.assertEqual(res_top["actual_value"], 103900.0)
+
+        cond_bottom = {"indicator": "fvg_bottom", "operator": "==", "value": 103700.0}
+        res_bottom = evaluate_single_condition(cond_bottom, self.mock_payload)
+        self.assertTrue(res_bottom["passed"])
+
+    def test_filled_fvg_excluded(self):
+        # Un FVG 'filled' ya no es zona utilizable: no debe devolverse.
+        payload = {
+            "precio": 104200.0,
+            "fairValueGaps": [
+                {"side": "bullish", "top": 103900.0, "bottom": 103700.0, "status": "filled"}
+            ],
+        }
+        res = evaluate_single_condition({"indicator": "fvg_top", "operator": ">", "value": 0}, payload)
+        self.assertFalse(res["passed"])
+        self.assertIn("no disponible", res["reason"])
+
+    def test_swing_keys_use_real_backend_contract(self):
+        # Los swings reales usan side='buy_side'/'sell_side' + kind.
+        cond_high = {"indicator": "swing_high", "operator": "==", "value": 104800.0}
+        res_high = evaluate_single_condition(cond_high, self.mock_payload)
+        self.assertTrue(res_high["passed"])
+        self.assertEqual(res_high["actual_value"], 104800.0)
+
+        cond_low = {"indicator": "swing_low", "operator": "==", "value": 103100.0}
+        res_low = evaluate_single_condition(cond_low, self.mock_payload)
+        self.assertTrue(res_low["passed"])
+
+    def test_tested_order_block_still_valid(self):
+        # Un OB 'tested' sigue siendo zona viva (el dashboard lo cuenta como
+        # activo); solo 'invalidated' se excluye de las feed keys.
+        payload = {
+            "precio": 104200.0,
+            "orderBlocks": [
+                {"side": "bullish", "top": 103600.0, "bottom": 103200.0, "status": "tested"},
+                {"side": "bearish", "top": 105000.0, "bottom": 104700.0, "status": "invalidated"},
+            ],
+        }
+        res = evaluate_single_condition(
+            {"indicator": "nearest_order_block_top", "operator": "==", "value": 103600.0}, payload
+        )
+        self.assertTrue(res["passed"])
 
     def test_all_conditions_pass(self):
         conditions = [
