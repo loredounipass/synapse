@@ -104,7 +104,7 @@ export default function CoinSelector({ monedas, perpetuos, acciones, indices, on
 
       {/* Main content */}
       <div
-        className={`relative z-10 w-full max-w-2xl transition-all duration-700 ${mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
+        className={`relative z-10 w-full max-w-2xl xl:max-w-4xl 2xl:max-w-5xl transition-all duration-700 ${mounted ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
           }`}
       >
         {/* Top status bar */}
@@ -192,7 +192,7 @@ export default function CoinSelector({ monedas, perpetuos, acciones, indices, on
         </div>
 
         {/* Asset cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {Object.entries(activeList).map(([key, moneda]) => {
             const colors = getDynamicCoinColor(moneda.symbol)
             const isHovered = hoveredKey === key

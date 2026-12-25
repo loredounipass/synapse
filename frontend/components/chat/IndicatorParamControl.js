@@ -15,9 +15,9 @@ export default function IndicatorParamControl({ field, value, disabled = false, 
     return (
       <div className="flex items-center justify-between gap-3 py-1">
         <div className="min-w-0">
-          <div className="text-[11px] font-mono text-slate-300 leading-snug">{field.label}</div>
+          <div className="text-[11px] xl:text-[12.5px] font-mono text-slate-300 leading-snug">{field.label}</div>
           {field.description && (
-            <div className="text-[10px] text-slate-500 leading-tight mt-0.5">{field.description}</div>
+            <div className="text-[10px] xl:text-[11px] text-slate-500 leading-tight mt-0.5">{field.description}</div>
           )}
         </div>
         <Switch
@@ -33,12 +33,12 @@ export default function IndicatorParamControl({ field, value, disabled = false, 
   if (field.control === "select") {
     return (
       <div className="space-y-1">
-        <label className="block text-[11px] font-mono text-slate-300">{field.label}</label>
+        <label className="block text-[11px] xl:text-[12.5px] font-mono text-slate-300">{field.label}</label>
         <select
           value={String(effectiveVal)}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full bg-[#071018] border border-emerald-500/25 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-100 focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
+          className="w-full bg-[#071018] border border-emerald-500/25 rounded-lg px-2.5 py-1.5 text-[11px] xl:text-[12.5px] font-mono text-slate-100 focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
         >
           {(field.options || []).map((opt) => (
             <option key={opt.value} value={opt.value} className="bg-[#071018] text-slate-100">
@@ -68,11 +68,11 @@ export default function IndicatorParamControl({ field, value, disabled = false, 
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <span className="text-[11px] font-mono text-slate-300 block truncate" title={field.label}>
+          <span className="text-[11px] xl:text-[12.5px] font-mono text-slate-300 block truncate" title={field.label}>
             {field.label}
           </span>
           {field.description && (
-            <span className="text-[10px] text-slate-500 block truncate" title={field.description}>
+            <span className="text-[10px] xl:text-[11px] text-slate-500 block truncate" title={field.description}>
               {field.description}
             </span>
           )}
@@ -86,7 +86,7 @@ export default function IndicatorParamControl({ field, value, disabled = false, 
             disabled={disabled}
             value={numVal}
             onChange={(e) => handleNumericChange(e.target.value)}
-            className="w-20 bg-[#071018] border border-emerald-500/30 rounded-md px-2 py-0.5 text-right text-[11px] font-mono font-semibold text-[#00f5c4] focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
+            className="w-20 xl:w-24 bg-[#071018] border border-emerald-500/30 rounded-md px-2 py-0.5 text-right text-[11px] xl:text-[12.5px] font-mono font-semibold text-[#00f5c4] focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
           />
           {field.unit && (
             <span className="text-[10px] font-mono text-slate-400">{field.unit}</span>

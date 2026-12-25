@@ -77,7 +77,7 @@ export function SetupsModal({
   return (
     <>
       <div className="fixed inset-0 z-[105] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-        <div className="w-full max-w-6xl h-[88vh] min-h-[620px] max-h-[94vh] bg-[#0c1420] border border-[#1b2b3d] rounded-2xl shadow-2xl overflow-hidden font-mono text-slate-200 flex flex-col">
+        <div className="w-full max-w-6xl h-[88dvh] max-h-[94dvh] bg-[#0c1420] border border-[#1b2b3d] rounded-2xl shadow-2xl overflow-hidden font-mono text-slate-200 flex flex-col">
           {/* 1. Header */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-[#142335] bg-[#070c14]">
             <div className="flex items-center gap-2.5">

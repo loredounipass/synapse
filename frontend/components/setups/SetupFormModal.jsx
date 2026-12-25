@@ -101,8 +101,8 @@ export function SetupFormModal({
     calcMetrics && calcMetrics.isValid && Number(entryPrice) > 0 && Number(stopLoss) > 0 && Number(takeProfit) > 0
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-3xl h-[88vh] min-h-[620px] max-h-[94vh] bg-[#0c1420] border border-[#1b2b3d] rounded-2xl shadow-2xl overflow-hidden font-mono text-slate-200 flex flex-col">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="w-full sm:max-w-xl md:max-w-2xl lg:max-w-3xl xl:max-w-4xl 2xl:max-w-5xl h-[88dvh] max-h-[94dvh] bg-[#0c1420] border border-[#1b2b3d] rounded-2xl shadow-2xl overflow-hidden font-mono text-slate-200 flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#142335] bg-[#070c14]">
           <div className="flex items-center gap-2 text-[#00f5c4] font-bold text-sm">
@@ -119,9 +119,9 @@ export function SetupFormModal({
         </div>
 
         {/* Formulario scrollable */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
           {/* Fila 1: Activo, Dirección, Temporalidad */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">Activo</label>
               <input
@@ -248,9 +248,9 @@ export function SetupFormModal({
 
           {/* Panel de Cálculo de Riesgo y Ganancia en Vivo */}
           <div className="p-3.5 rounded-xl bg-[#070c14] border border-[#142335] text-xs">
-            <div className="flex items-center justify-between mb-2 pb-2 border-b border-[#142335]">
-              <span className="font-bold text-slate-300 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#00f5c4]" />
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[#142335]">
+              <span className="font-bold text-slate-300 flex items-center gap-1.5 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-[#00f5c4] flex-shrink-0" />
                 <span>Gestión de Riesgo Cuantitativa</span>
               </span>
               <div className="flex items-center gap-2">
@@ -306,7 +306,7 @@ export function SetupFormModal({
           </div>
 
           {/* Footer del Formulario */}
-          <div className="pt-3 border-t border-[#142335] flex items-center justify-end gap-2">
+          <div className="pt-3 border-t border-[#142335] flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}

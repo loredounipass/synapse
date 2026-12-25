@@ -213,7 +213,7 @@ export default function ChatMessageList({
           return (
             <div key={idx} className="w-full">
               <div className="flex flex-col items-end gap-1.5 my-2">
-                <div className="relative group max-w-[95%] sm:max-w-[85%] md:max-w-[78%]">
+                <div className="relative group max-w-[95%] sm:max-w-[85%] md:max-w-[78%] xl:max-w-[88%]">
                   {/* Punto verde de acento en la esquina superior derecha */}
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981] z-10" />
 

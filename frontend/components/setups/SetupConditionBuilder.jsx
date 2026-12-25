@@ -62,12 +62,12 @@ export function SetupConditionBuilder({ conditions, onChange }) {
 
   return (
     <div className="space-y-3 p-3.5 rounded-xl bg-[#070c14] border border-[#142335]">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
-          <Sliders className="w-4 h-4 text-[#00f5c4]" />
-          <span>Condiciones Técnicas del Setup (Multi-Indicador Dinámico)</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-bold text-slate-200 min-w-0">
+          <Sliders className="w-4 h-4 text-[#00f5c4] flex-shrink-0" />
+          <span className="min-w-0">Condiciones Técnicas del Setup (Multi-Indicador Dinámico)</span>
         </div>
-        <span className="text-[10px] text-[#00f5c4] bg-[#00f5c4]/10 border border-[#00f5c4]/20 px-2 py-0.5 rounded-full font-mono">
+        <span className="text-[10px] text-[#00f5c4] bg-[#00f5c4]/10 border border-[#00f5c4]/20 px-2 py-0.5 rounded-full font-mono flex-shrink-0">
           Todos los indicadores disponibles
         </span>
       </div>
@@ -80,7 +80,7 @@ export function SetupConditionBuilder({ conditions, onChange }) {
       <div className="space-y-2 text-xs">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
           {/* Indicador / Categorías */}
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-4">
             <select
               value={selectedIndicator}
               onChange={(e) => handleIndicatorChange(e.target.value)}
@@ -114,7 +114,7 @@ export function SetupConditionBuilder({ conditions, onChange }) {
           </div>
 
           {/* Valor Umbral o Indicador de Referencia */}
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-4">
             <input
               type="text"
               placeholder="Umbral o nivel (ej: 35, s1, ema50)"
@@ -165,20 +165,20 @@ export function SetupConditionBuilder({ conditions, onChange }) {
           {conditions.map((cond, idx) => (
             <div
               key={cond.id || idx}
-              className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0c1420] border border-[#1b2b3d] text-xs"
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0c1420] border border-[#1b2b3d] text-xs"
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <span className="font-bold text-[#00f5c4]">{cond.indicator}</span>
                 <span className="text-yellow-400 font-mono font-bold">{cond.operator}</span>
                 <span className="text-slate-100 font-mono font-semibold">{String(cond.value)}</span>
                 {cond.label && cond.label !== `${cond.indicator} ${cond.operator} ${cond.value}` && (
-                  <span className="text-[10px] text-slate-400">({cond.label})</span>
+                  <span className="text-[10px] text-slate-400 min-w-0 break-words">({cond.label})</span>
                 )}
               </div>
               <button
                 type="button"
                 onClick={() => handleRemoveCondition(idx)}
-                className="text-slate-500 hover:text-rose-400 p-1 transition-colors"
+                className="text-slate-500 hover:text-rose-400 p-1 transition-colors flex-shrink-0"
                 title="Eliminar regla"
               >
                 <Trash2 className="w-3.5 h-3.5" />

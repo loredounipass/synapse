@@ -102,7 +102,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
       aria-modal="true"
       aria-label="Configuración de Parámetros de Setup"
     >
-      <div className="w-full max-w-5xl h-[92vh] max-h-[920px] rounded-2xl border border-emerald-500/30 bg-[#071116]/95 backdrop-blur-xl shadow-[0_25px_70px_-15px_rgba(0,0,0,0.9),0_0_35px_rgba(0,245,196,0.12)] flex flex-col overflow-hidden text-slate-200">
+      <div className="w-full max-w-5xl xl:max-w-6xl 2xl:max-w-[1400px] h-[92dvh] max-h-[920px] rounded-2xl border border-emerald-500/30 bg-[#071116]/95 backdrop-blur-xl shadow-[0_25px_70px_-15px_rgba(0,0,0,0.9),0_0_35px_rgba(0,245,196,0.12)] flex flex-col overflow-hidden text-slate-200">
         {/* Header */}
         <div className="px-4 py-3.5 sm:px-6 border-b border-emerald-500/20 bg-[#050d11]/90 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -123,7 +123,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-[11px] xl:text-[12.5px] text-slate-400 truncate">
                 Woody consulta estos parámetros vía MCP en cada análisis y creación de setup. Los indicadores apagados se ignoran por completo.
               </p>
             </div>
@@ -140,7 +140,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto cyber-scrollbar p-4 sm:p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto cyber-scrollbar p-4 sm:p-6 xl:p-8 space-y-5 xl:space-y-6">
           {loading && !indicatorsCatalog.length ? (
             <div className="py-16 text-center text-xs font-mono text-slate-400 animate-pulse">
               Cargando configuración de parámetros desde PostgreSQL...
@@ -152,7 +152,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-500/15">
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-[#00f5c4]" />
-                    <span className="text-xs font-mono font-bold tracking-wider text-white uppercase">
+                    <span className="text-xs xl:text-sm font-mono font-bold tracking-wider text-white uppercase">
                       Reglas Globales de Riesgo & Estrategia
                     </span>
                   </div>
@@ -189,7 +189,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
               <section className="space-y-3">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-mono font-bold tracking-wider text-white uppercase flex items-center gap-1.5">
+                    <span className="text-xs xl:text-sm font-mono font-bold tracking-wider text-white uppercase flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-[#00f5c4]" />
                       Los {totalCount} Indicadores de Synapse
                     </span>
@@ -250,7 +250,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
                 </div>
 
                 {/* Grid de tarjetas de indicadores */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3.5 xl:gap-4">
                   {filteredIndicators.map((ind) => {
                     const cfg = indicatorsConfig?.[ind.id] || {}
                     const isEnabled = Boolean(cfg.enabled)
@@ -266,7 +266,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-mono font-bold text-white">
+                              <span className="text-xs xl:text-sm font-mono font-bold text-white">
                                 {ind.name}
                               </span>
                               <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 border border-slate-700/70">
@@ -281,7 +281,7 @@ export default function SetupParametersDialog({ isOpen, onClose, setupParams }) 
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                            <p className="text-[11px] xl:text-[12.5px] text-slate-400 mt-1 leading-snug">
                               {ind.description}
                             </p>
                           </div>
