@@ -39,12 +39,17 @@ function writeLocalDraft(sessionId, text) {
 
 /**
  * Barra de comandos inferior:
- * Símbolo de prompt verde '>', campo de entrada de texto, botón de micrófono/TTS,
+ * Símbolo de prompt verde '>', campo de entrada de texto, iconos de acciones
+ * rápidas (slot `children`, a la par del micrófono), botón de micrófono/TTS
  * y botón de envío o detención de respuesta.
  *
  * El texto del campo es ESTADO LOCAL con persistencia instantánea en localStorage
  * por sesión (y respaldo debounced en PostgreSQL) para que refrescar la página
  * nunca borre el texto escrito sin provocar re-renders en el árbol del chat.
+ *
+ * `children` permite inyectar los controles de acciones rápidas (estrategias,
+ * enjambre, búsqueda web y selector de modelo) dentro de la propia fila del
+ * input, sin acoplar esta barra a ningún componente concreto.
  */
 export default function ChatCommandBar({
   inputRef,
@@ -57,6 +62,7 @@ export default function ChatCommandBar({
   isTyping,
   ttsEnabled,
   onToggleTTS,
+  children,
 }) {
   const [value, setValue] = useState(() => readLocalDraft(sessionId) || serverDraft || "")
   const dbSyncTimerRef = useRef(null)
@@ -148,6 +154,10 @@ export default function ChatCommandBar({
           className="flex-1 bg-transparent text-emerald-100 placeholder-slate-500 font-mono text-xs sm:text-sm xl:text-[15px] outline-none resize-none py-1 min-h-[22px] max-h-[84px] overflow-y-auto overscroll-contain scrollbar-hidden"
           style={{ lineHeight: "1.4" }}
         />
+
+        {/* Iconos de acciones rápidas (slot): estrategias, enjambre, búsqueda
+            web y selector de modelo, a la par del micrófono */}
+        {children}
 
         {/* Botón de Micrófono / TTS */}
         <button

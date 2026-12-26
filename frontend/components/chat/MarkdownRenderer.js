@@ -26,6 +26,61 @@ function accentFor(str) {
   return HEADING_COLORS[h % HEADING_COLORS.length]
 }
 
+/**
+ * ESTABILIZACIÓN DE LA COLA (anti-parpadeo en streaming):
+ * La ÚLTIMA línea de un bloque activo puede contener marcadores AÚN INCOMPLETOS
+ * (`**negrita` sin cerrar, `` `código `` sin cerrar, `[link](url` sin paréntesis).
+ * Sin esta limpieza, el renderer muestra los asteriscos/backticks LITERALES y al
+ * completarse el marcador los formatea: asteriscos que aparecen/desaparecen y
+ * saltos de ancho en cada frame del pacer (60fps) = parpadeo y temblor.
+ *
+ * Aquí se eliminan SOLO los openers colgantes de la cola: el texto se lee limpio
+ * mientras se escribe y el formato entra de forma natural cuando el marcador se
+ * completa (transición sin reflow). Las líneas SELLADAS nunca se tocan.
+ *
+ * Reglas de paridad (conteo no superposto):
+ *  - backticks impares  -> se elimina el último backtick (opener sin cerrar)
+ *  - '**' impares       -> se eliminan las dos asteriscas del último opener
+ *  - enlaces '[txt](url' sin ')' final -> se deja solo el texto del enlace
+ *  - '*' sueltos impares (siempre que el carácter anterior sea inicio/espacio,
+ *    para no romper multiplicaciones tipo "2*3") -> se elimina el último
+ */
+export function stabilizeTailLine(line) {
+  if (!line) return line
+  let out = line
+
+  // Inline code: paridad de backticks.
+  const btCount = (out.match(/`/g) || []).length
+  if (btCount % 2 === 1) {
+    const idx = out.lastIndexOf("`")
+    out = out.slice(0, idx) + out.slice(idx + 1)
+  }
+
+  // Enlace incompleto al final: [texto](url sin paréntesis de cierre.
+  const linkTail = out.match(/\[([^\]\[]*)\]\([^)\s]*$/)
+  if (linkTail) {
+    out = out.slice(0, linkTail.index) + linkTail[1]
+  }
+
+  // Negrita '**': paridad de ocurrencias no superpuestas.
+  const boldMatches = out.match(/\*\*/g)
+  if (boldMatches && boldMatches.length % 2 === 1) {
+    const idx = out.lastIndexOf("**")
+    out = out.slice(0, idx) + out.slice(idx + 2)
+  }
+
+  // Italics '*' sueltos: solo si el opener va precedido de inicio/espacio
+  // (regla de enumeración de Markdown; protege "2*3" y similares).
+  const starCount = (out.match(/\*/g) || []).length
+  if (starCount % 2 === 1) {
+    const idx = out.lastIndexOf("*")
+    if (idx === 0 || /\s/.test(out[idx - 1])) {
+      out = out.slice(0, idx) + out.slice(idx + 1)
+    }
+  }
+  return out
+}
+
 // Convierte enlaces markdown [texto](http...) en <a> clicables (nueva pestana).
 const LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g
 
@@ -60,9 +115,23 @@ function withLinks(str, key) {
  * Procesa encabezados, tablas, bloques de código, listas y citas con tipografía
  * de alta legibilidad, espaciado refinado y acentos cyan neón.
  */
-export function renderMarkdown(text, currentSymbol, currentInterval) {
+export function renderMarkdown(text, currentSymbol, currentInterval, options = {}) {
   if (!text) return null
   const lines = text.split("\n")
+
+  // Estabilización de cola SOLO para el bloque activo del streaming: la última
+  // línea puede traer marcadores incompletos que parpadearían en cada frame.
+  // Nunca se aplica dentro de un code fence abierto (el código va literal).
+  if (options.stabilizeTail && lines.length > 0) {
+    let fences = 0
+    for (const ln of lines) {
+      if (ln.trim().startsWith("```")) fences++
+    }
+    if (fences % 2 === 0) {
+      lines[lines.length - 1] = stabilizeTailLine(lines[lines.length - 1])
+    }
+  }
+
   const elements = []
   let listItems = []
   let tableRows = []
@@ -70,6 +139,7 @@ export function renderMarkdown(text, currentSymbol, currentInterval) {
   let inCodeBlock = false
   let codeBlockLines = []
   let codeBlockLang = ""
+  let codeBlockKey = "code"
 
   const flushList = () => {
     if (listItems.length > 0) {
@@ -208,11 +278,14 @@ export function renderMarkdown(text, currentSymbol, currentInterval) {
   lines.forEach((line, i) => {
     const trimmed = line.trim()
 
-    // Code blocks
+    // Code blocks. La key es la del APERTURA (estable entre frames): al cerrarse
+    // el fence el elemento se actualiza en su sitio en vez de remontarse (sin
+    // flash). La cabecera de idioma se renderiza también en el fence ABIERTO
+    // para que no "aparezca" de golpe al cerrarse (salto de altura).
     if (trimmed.startsWith("```")) {
       if (inCodeBlock) {
         elements.push(
-          <div key={`code-${i}`} className="my-3 rounded-lg bg-[#04080c] border border-[#16283d] overflow-hidden">
+          <div key={codeBlockKey} className="my-3 rounded-lg bg-[#04080c] border border-[#16283d] overflow-hidden">
             {codeBlockLang && (
               <div className="px-3 py-1 bg-[#0b1622] border-b border-[#16283d] text-[10px] text-[#00f5c4] font-mono uppercase tracking-wider">
                 {codeBlockLang}
@@ -230,6 +303,7 @@ export function renderMarkdown(text, currentSymbol, currentInterval) {
         flushList()
         flushTable()
         inCodeBlock = true
+        codeBlockKey = `code-open-${i}`
         codeBlockLang = trimmed.slice(3).trim()
       }
       return
@@ -240,22 +314,30 @@ export function renderMarkdown(text, currentSymbol, currentInterval) {
       return
     }
 
-    // Table parsing
-    if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+    // Table parsing: una línea que EMPIEZA por '|' pertenece a la tabla aunque
+    // aún esté streameando (falta el pipe final). Antes exigía ambos pipes y la
+    // fila parpadeaba como párrafo hasta que llegaba el pipe de cierre y
+    // saltaba de golpe a tabla (el temblor más grande en informes tabulares).
+    if (trimmed.startsWith("|")) {
       flushList()
       inTable = true
-      const cells = trimmed.split("|").slice(1, -1)
+      let cells = trimmed.split("|")
+      if (cells.length && cells[0].trim() === "") cells.shift()
+      if (cells.length && cells[cells.length - 1].trim() === "") cells.pop()
       tableRows.push(cells)
       return
     } else if (inTable) {
       flushTable()
     }
 
-    // Headings
+    // Headings. El acento se hashea sobre un PREFIJO FIJO (primeros 6 chars) en
+    // vez del texto completo: mientras el heading se escribe, el prefijo se
+    // estabiliza a los ~3 tokens y el color queda LOCKED hasta el sellado del
+    // bloque (hashear el texto creciente hacía cambiar el color en cada frame).
     if (trimmed.startsWith("### ")) {
       flushList()
       elements.push(
-        <h4 key={i} style={{ color: accentFor(trimmed) }} className="font-semibold text-[16px] mt-4 mb-2 flex items-center gap-2 font-sans tracking-tight">
+        <h4 key={i} style={{ color: accentFor(trimmed.slice(0, 6)) }} className="font-semibold text-[16px] mt-4 mb-2 flex items-center gap-2 font-sans tracking-tight">
           <span className="inline-block w-1 h-3.5 rounded-sm bg-current opacity-70" />
           {formatInline(trimmed.slice(4), i)}
         </h4>
@@ -263,21 +345,23 @@ export function renderMarkdown(text, currentSymbol, currentInterval) {
     } else if (trimmed.startsWith("## ")) {
       flushList()
       elements.push(
-        <h3 key={i} style={{ color: accentFor(trimmed) }} className="font-bold text-[17px] mt-5 mb-2.5 border-b border-[#16283d] pb-1.5 tracking-tight font-sans">
+        <h3 key={i} style={{ color: accentFor(trimmed.slice(0, 6)) }} className="font-bold text-[17px] mt-5 mb-2.5 border-b border-[#16283d] pb-1.5 tracking-tight font-sans">
           {formatInline(trimmed.slice(3), i)}
         </h3>
       )
     } else if (trimmed.startsWith("# ")) {
       flushList()
       elements.push(
-        <h2 key={i} style={{ color: accentFor(trimmed) }} className="font-bold text-[19px] mt-6 mb-3 tracking-tight font-sans">
+        <h2 key={i} style={{ color: accentFor(trimmed.slice(0, 6)) }} className="font-bold text-[19px] mt-6 mb-3 tracking-tight font-sans">
           {formatInline(trimmed.slice(2), i)}
         </h2>
       )
-    } else if (/^[-*•]\s/.test(trimmed)) {
+    } else if (/^[-*•](\s|$)/.test(trimmed)) {
+      // El marcador solo ("-" a medio escribir) ya cuenta como ítem de lista:
+      // antes parpadeaba párrafo->lista cuando llegaba el espacio.
       listItems.push(
         <li key={i} className="text-slate-300">
-          {formatInline(trimmed.replace(/^[-*•]\s/, ""), i)}
+          {formatInline(trimmed.replace(/^[-*•]\s*/, ""), i)}
         </li>
       )
     } else if (/^\d+\.\s/.test(trimmed)) {
@@ -310,7 +394,12 @@ export function renderMarkdown(text, currentSymbol, currentInterval) {
 
   if (inCodeBlock) {
     elements.push(
-      <div key="code-unclosed" className="my-3 rounded-lg bg-[#04080c] border border-[#16283d] overflow-hidden">
+      <div key={codeBlockKey} className="my-3 rounded-lg bg-[#04080c] border border-[#16283d] overflow-hidden">
+        {codeBlockLang && (
+          <div className="px-3 py-1 bg-[#0b1622] border-b border-[#16283d] text-[10px] text-[#00f5c4] font-mono uppercase tracking-wider">
+            {codeBlockLang}
+          </div>
+        )}
         <pre className="p-3 overflow-x-auto text-[12px] text-slate-200 font-mono leading-relaxed">
           <code>{codeBlockLines.join("\n")}</code>
         </pre>
@@ -358,8 +447,11 @@ export function splitMarkdownBlocks(text) {
 // Un bloque ya sellado: React.memo evita re-parsearlo/re-renderizarlo cuando
 // cambia solo el bloque activo, de modo que el DOM dibujado queda estable y no
 // 'tiembla'. El costo por frame pasa a ser O(bloque activo), no O(documento).
-const MemoBlock = React.memo(function MemoBlock({ text, currentSymbol, currentInterval }) {
-  return <>{renderMarkdown(text, currentSymbol, currentInterval)}</>
+// `stabilizeTail` limpia los marcadores incompletos de la última línea: se pasa
+// SOLO al bloque activo (el último), y también al último bloque de mensajes ya
+// completos para que la transición typing->commit sea idéntica píxel a píxel.
+const MemoBlock = React.memo(function MemoBlock({ text, currentSymbol, currentInterval, stabilizeTail }) {
+  return <>{renderMarkdown(text, currentSymbol, currentInterval, { stabilizeTail })}</>
 })
 
 /**
@@ -372,7 +464,13 @@ export const StreamingMarkdown = React.memo(function StreamingMarkdown({ text, c
   return (
     <>
       {blocks.map((block, i) => (
-        <MemoBlock key={i} text={block} currentSymbol={currentSymbol} currentInterval={currentInterval} />
+        <MemoBlock
+          key={i}
+          text={block}
+          currentSymbol={currentSymbol}
+          currentInterval={currentInterval}
+          stabilizeTail={i === blocks.length - 1}
+        />
       ))}
     </>
   )

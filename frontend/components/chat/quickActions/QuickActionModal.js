@@ -1,6 +1,7 @@
 "use client"
 
 import React from "react"
+import { createPortal } from "react-dom"
 import { X } from "lucide-react"
 
 /**
@@ -8,6 +9,12 @@ import { X } from "lucide-react"
  * cuerpo y botón de cierre). Reutilizado por el drawer de acciones rápidas y
  * el selector de modelos, para que ambos compartan el mismo patrón de cierre
  * (clic en el overlay o tecla X) y el mismo esqueleto visual.
+ *
+ * El overlay se monta vía PORTAL en document.body: los modales ahora se
+ * disparan desde la barra de entrada del chat (ChatCommandBar), cuyo wrapper
+ * tiene `backdrop-blur-md` — un ancestro con backdrop-filter crea un
+ * containing block que anularía el `position: fixed` del overlay. El portal
+ * lo ancla siempre al viewport sin importar dónde se renderice el árbol.
  */
 export default function QuickActionModal({
   title,
@@ -35,7 +42,9 @@ export default function QuickActionModal({
   }
   const a = accents[accent] || accents.emerald
 
-  return (
+  if (typeof document === "undefined") return null
+
+  return createPortal(
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={onClose}
@@ -75,6 +84,7 @@ export default function QuickActionModal({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

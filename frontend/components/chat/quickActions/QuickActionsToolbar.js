@@ -4,11 +4,15 @@ import React from "react"
 import { Layers, Globe, Cpu, ChevronDown, Bug } from "lucide-react"
 
 /**
- * Barra inferior del compositor de acciones: controles SOLO ICONO en botones
+ * Grupo de iconos de acciones rápidas: controles SOLO ICONO en botones
  * circulares compactos (sin texto). El significado de cada uno vive en el
  * tooltip/aria-label; los toggles ON/OFF se indican con color, glow y un LED
  * de estado. Presentación pura — recibe el estado y despacha intenciones
  * (onOpenActions / onToggleSwarm / onToggleWebSearch / onOpenModels).
+ *
+ * Se renderiza INLINE dentro de la barra de entrada del chat (ChatCommandBar),
+ * a la par del botón de micrófono, por lo que su contenedor es un grupo flex
+ * compacto sin chrome de barra propia (sin fondo, borde superior ni paddings).
  */
 
 // Base común de todos los controles: círculo compacto con micro-interacción
@@ -30,7 +34,7 @@ export default function QuickActionsToolbar({
   onOpenModels,
 }) {
   return (
-    <div className="px-2 py-1 sm:px-4 sm:py-1.5 bg-[#050d12]/40 backdrop-blur-sm border-t border-emerald-500/10 flex flex-nowrap items-center gap-1 sm:gap-1.5 z-10">
+    <div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 flex-shrink-0">
       {/* Estrategias y Análisis: abre la ventana de comandos rápidos.
           El contador vive como insignia sobre el icono. */}
       <button
@@ -101,7 +105,7 @@ export default function QuickActionsToolbar({
         aria-haspopup="dialog"
         aria-label={`Modelo actual: ${currentModelName}. Cambiar modelo`}
         title={`Modelo actual: ${currentModelName} · clic para cambiar`}
-        className="relative flex-shrink-0 ml-auto w-9 h-7 sm:w-10 sm:h-8 rounded-full border border-cyan-500/30 bg-[#09151d] hover:border-cyan-400/70 hover:bg-cyan-950/50 hover:shadow-[0_0_10px_rgba(34,211,238,0.3)] transition-all duration-200 cursor-pointer flex items-center justify-center gap-0.5 active:scale-90 shadow-sm group"
+        className="relative flex-shrink-0 w-9 h-7 sm:w-10 sm:h-8 rounded-full border border-cyan-500/30 bg-[#09151d] hover:border-cyan-400/70 hover:bg-cyan-950/50 hover:shadow-[0_0_10px_rgba(34,211,238,0.3)] transition-all duration-200 cursor-pointer flex items-center justify-center gap-0.5 active:scale-90 shadow-sm group"
       >
         <Cpu className="w-3.5 h-3.5 text-cyan-400 group-hover:text-cyan-300 transition-colors" />
         <ChevronDown className="w-2.5 h-2.5 text-cyan-500/80 group-hover:text-cyan-300 transition-colors" />

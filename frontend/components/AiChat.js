@@ -26,8 +26,8 @@ const SANDBOX_OPEN_KEY = "trading_sandbox_open"
  * - useChatSession: Estado, API, sesiones y telemetría
  * - ChatHeader: Encabezado superior y controles
  * - ChatMessageList: Mensajes, diagnósticos y streaming
- * - ChatQuickActions: Barra de píldoras de acción rápida
  * - ChatCommandBar: Entrada de comandos, voz y pie de página
+ * - ChatQuickActions: Iconos de acción rápida (dentro de la barra de entrada)
  * - ChatSessionsDrawer: Historial deslizable de sesiones
  * - ChatSplitLayout: División Chat + Code Sandbox
  */
@@ -246,25 +246,9 @@ export default function AiChat({
             onDeclineSwarm={chat.declineSwarm}
           />
 
-          {/* 4. Barra de Acciones Rápidas */}
-          <ChatQuickActions
-            symbol={symbol}
-            interval={interval}
-            onSendQuickAction={chat.sendMessage}
-            disabled={chat.loading || !chat.chatReady}
-            models={chat.models}
-            selectedModel={chat.selectedModel}
-            setSelectedModel={chat.setSelectedModel}
-            agentModels={chat.agentModels}
-            setAgentModels={chat.setAgentModels}
-            currentModelName={chat.currentModelName}
-            swarmEnabled={chat.swarmEnabled}
-            onToggleSwarm={chat.toggleSwarm}
-            webSearchEnabled={chat.webSearchEnabled}
-            onToggleWebSearch={chat.toggleWebSearch}
-          />
-
-          {/* 5. Barra de Entrada de Comandos */}
+          {/* 4. Barra de Entrada de Comandos — los iconos de acciones rápidas
+              (estrategias/análisis, enjambre, búsqueda web y selector de
+              modelo) viven DENTRO de esta barra, a la par del micrófono */}
           <ChatCommandBar
             inputRef={chat.inputRef}
             sessionId={chat.activeSessionId}
@@ -276,7 +260,24 @@ export default function AiChat({
             isTyping={chat.isTyping}
             ttsEnabled={chat.ttsEnabled}
             onToggleTTS={chat.toggleTTS}
-          />
+          >
+            <ChatQuickActions
+              symbol={symbol}
+              interval={interval}
+              onSendQuickAction={chat.sendMessage}
+              disabled={chat.loading || !chat.chatReady}
+              models={chat.models}
+              selectedModel={chat.selectedModel}
+              setSelectedModel={chat.setSelectedModel}
+              agentModels={chat.agentModels}
+              setAgentModels={chat.setAgentModels}
+              currentModelName={chat.currentModelName}
+              swarmEnabled={chat.swarmEnabled}
+              onToggleSwarm={chat.toggleSwarm}
+              webSearchEnabled={chat.webSearchEnabled}
+              onToggleWebSearch={chat.toggleWebSearch}
+            />
+          </ChatCommandBar>
         </ChatSplitLayout>
       </div>
 

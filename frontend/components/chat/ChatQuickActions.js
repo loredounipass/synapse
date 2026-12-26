@@ -9,10 +9,12 @@ import { buildTradingStrategyPresets } from "./quickActions/tradingStrategyPrese
 import { buildTechnicalAnalysisPresets } from "./quickActions/technicalAnalysisPresets"
 
 /**
- * Orquestador de la barra inferior del chat. Mantiene el estado de apertura de
- * las dos ventanas emergentes (acciones rápidas y selector de modelo) y la
- * Escape-to-close, y compone tres piezas extraídas a ./quickActions/*:
- *   - QuickActionsToolbar:   la barra con los tres botones de acceso.
+ * Orquestador de los iconos de acción rápida del chat. Se renderiza INLINE
+ * dentro de la barra de entrada (ChatCommandBar), a la par del micrófono, como
+ * slot `children`. Mantiene el estado de apertura de las dos ventanas
+ * emergentes (acciones rápidas y selector de modelo) y la Escape-to-close, y
+ * compone tres piezas extraídas a ./quickActions/*:
+ *   - QuickActionsToolbar:   el grupo inline con los botones de acceso.
  *   - QuickActionsDrawer:    ventana de Estrategias + Análisis.
  *   - ModelSelectorModal:    ventana del modelo de IA.
  * Los prompts viven en los módulos de presets (puras derivaciones de symbol e
