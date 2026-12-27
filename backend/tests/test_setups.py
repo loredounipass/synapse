@@ -10,6 +10,7 @@ from services.setups.condition_evaluator import (
 )
 from services.setups.setup_service import (
     calculate_setup_metrics,
+    resolve_setup_market_context,
     validate_setup_levels,
 )
 from services.setups.setup_engine import (
@@ -536,6 +537,64 @@ class TestSetupRoutes(unittest.TestCase):
         res = self.client.post("/api/setups", json=payload, headers=self.auth_headers)
         self.assertEqual(res.status_code, 400)
         self.assertIn("Stop Loss debe ser menor", res.get_json()["error"])
+
+    def test_resolve_setup_market_context(self):
+        self.assertEqual(
+            resolve_setup_market_context("AAPL", market="crypto", provider="coinbase", timeframe="1h"),
+            ("stock", "alpaca", "1h"),
+        )
+        self.assertEqual(
+            resolve_setup_market_context("^NDX", market="stock", provider="coinbase", timeframe="4h"),
+            ("stock", "yahoo", "4h"),
+        )
+        self.assertEqual(
+            resolve_setup_market_context("BTC-PERP", market="crypto", provider="coinbase", timeframe="15m"),
+            ("crypto_perp", "kraken", "15m"),
+        )
+        self.assertEqual(
+            resolve_setup_market_context("BTCUSDT", market="crypto", provider="binance", timeframe="1h"),
+            ("crypto", "binance", "1h"),
+        )
+
+    @patch("services.setups.setup_service.setups_store.create_setup")
+    def test_mcp_create_setup_inherits_active_context(self, mock_store_create):
+        fake_id = str(uuid4())
+        mock_store_create.return_value = {
+            "id": fake_id,
+            "symbol": "AAPL",
+            "market": "stock",
+            "provider": "alpaca",
+            "timeframe": "1h",
+            "direction": "LONG",
+            "entry_price": 220.0,
+            "stop_loss": 215.0,
+            "take_profit": 235.0,
+            "status": "PENDING",
+            "rr_ratio": 3.0,
+            "conditions": [],
+        }
+        args = {
+            "symbol": "AAPL",
+            "direction": "LONG",
+            "entry_price": 220.0,
+            "stop_loss": 215.0,
+            "take_profit": 235.0,
+        }
+        ctx = {
+            "symbol": "AAPL",
+            "market": "stock",
+            "provider": "alpaca",
+            "timeframe": "1h",
+        }
+        result, meta = handle_create_trading_setup(args, owner_id=uuid4(), fetch_fn=None, context_data=ctx)
+        self.assertTrue(result["success"])
+        self.assertEqual(meta["market"], "stock")
+        self.assertEqual(meta["provider"], "alpaca")
+        self.assertEqual(meta["timeframe"], "1h")
+        _, kwargs = mock_store_create.call_args
+        self.assertEqual(kwargs["market"], "stock")
+        self.assertEqual(kwargs["provider"], "alpaca")
+        self.assertEqual(kwargs["timeframe"], "1h")
 
 
 if __name__ == "__main__":

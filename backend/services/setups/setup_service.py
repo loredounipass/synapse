@@ -7,10 +7,55 @@ valida coherencia matemática y coordina operaciones CRUD y de evaluación.
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from common.cache import (
+    CRYPTO_PERP_SYMBOLS,
+    CRYPTO_SYMBOLS,
+    STOCK_SYMBOLS,
+    get_stock_provider,
+)
 from database import setups_store
 from services.setups.setup_engine import evaluate_setup_lifecycle
 
 logger = logging.getLogger(__name__)
+
+VALID_MARKETS = ("crypto", "crypto_perp", "stock")
+VALID_CRYPTO_PROVIDERS = ("coinbase", "binance", "kraken")
+
+
+def resolve_setup_market_context(
+    symbol: str,
+    market: Optional[str] = None,
+    provider: Optional[str] = None,
+    timeframe: Optional[str] = None,
+) -> Tuple[str, str, str]:
+    """Resuelve (market, provider, timeframe) coherentes para el activo.
+
+    Evita que activos de acciones/índices o perpetuos queden registrados con
+    `market='crypto'` o `provider='coinbase'` por defecto.
+    """
+    norm_symbol = str(symbol or "").strip().upper()
+    norm_tf = str(timeframe or "15m").strip() or "15m"
+    norm_market = str(market or "").strip().lower()
+    norm_provider = str(provider or "").strip().lower()
+
+    if norm_symbol in STOCK_SYMBOLS:
+        norm_market = "stock"
+    elif norm_symbol in CRYPTO_PERP_SYMBOLS:
+        norm_market = "crypto_perp"
+    elif norm_symbol in CRYPTO_SYMBOLS:
+        norm_market = "crypto"
+    elif norm_market not in VALID_MARKETS:
+        norm_market = "crypto"
+
+    if norm_market == "stock":
+        norm_provider = get_stock_provider(norm_symbol)
+    elif norm_market == "crypto_perp":
+        norm_provider = "kraken"
+    else:
+        if norm_provider not in VALID_CRYPTO_PROVIDERS:
+            norm_provider = "coinbase"
+
+    return norm_market, norm_provider, norm_tf
 
 
 def calculate_setup_metrics(
@@ -249,6 +294,13 @@ def create_trading_setup(
     if not tp2_valid:
         raise ValueError(tp2_error)
 
+    market, provider, timeframe = resolve_setup_market_context(
+        symbol=symbol,
+        market=market,
+        provider=provider,
+        timeframe=timeframe,
+    )
+
     metrics = calculate_setup_metrics(
         direction=direction,
         entry_price=entry_price,
@@ -336,11 +388,23 @@ def modify_trading_setup(
     if not tp2_valid:
         raise ValueError(tp2_error)
 
+    market, provider, timeframe = resolve_setup_market_context(
+        symbol=symbol,
+        market=market,
+        provider=provider,
+        timeframe=timeframe,
+    )
+
     risk_amt = updates.get("risk_amount", current.get("risk_amount"))
     risk_pct = updates.get("risk_percent", current.get("risk_percent"))
 
-    market = current.get("market", "crypto")
-    provider = current.get("provider", "coinbase")
+    next_symbol = str(updates.get("symbol", current.get("symbol")) or "").strip().upper()
+    market, provider, timeframe = resolve_setup_market_context(
+        symbol=next_symbol,
+        market=updates.get("market", current.get("market", "crypto")),
+        provider=updates.get("provider", current.get("provider", "coinbase")),
+        timeframe=updates.get("timeframe", current.get("timeframe", "15m")),
+    )
     metrics = calculate_setup_metrics(
         direction=direction,
         entry_price=entry_price,
@@ -353,6 +417,10 @@ def modify_trading_setup(
     )
 
     merged_updates = dict(updates)
+    merged_updates["symbol"] = next_symbol
+    merged_updates["market"] = market
+    merged_updates["provider"] = provider
+    merged_updates["timeframe"] = timeframe
     # Las métricas persistibles (las no-persistibles como cost_breakdown las
     # filtra el store por allowed_fields).
     merged_updates.update({

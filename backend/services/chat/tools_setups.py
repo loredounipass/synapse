@@ -5,7 +5,7 @@ con validación de niveles y reglas condicionales multi-indicador.
 """
 
 import logging
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from services.setups.setup_service import (
     create_trading_setup,
@@ -15,6 +15,7 @@ from services.setups.setup_service import (
     remove_trading_setup,
     get_performance_summary,
     calculate_setup_metrics,
+    resolve_setup_market_context,
 )
 from services.setups.parameters_catalog import INDICATORS_BY_ID
 from services.setups.parameters_service import (
@@ -171,10 +172,18 @@ def handle_update_user_setup_parameters(
 
 
 def handle_create_trading_setup(
-    args: Dict[str, Any], owner_id: Any, fetch_fn=None
+    args: Dict[str, Any],
+    owner_id: Any,
+    fetch_fn=None,
+    context_data: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Ejecuta la tool create_trading_setup invocada por el modelo."""
-    symbol = args.get("symbol")
+    ctx = context_data if isinstance(context_data, dict) else {}
+    ctx_symbol = str(ctx.get("symbol") or "").strip().upper()
+    raw_symbol = args.get("symbol") or ctx.get("symbol")
+    symbol = str(raw_symbol).strip().upper() if raw_symbol else None
+    same_symbol = bool(symbol and ctx_symbol and symbol == ctx_symbol)
+
     direction = (args.get("direction") or "LONG").upper()
     entry_price = args.get("entry_price")
     stop_loss = args.get("stop_loss")
@@ -183,9 +192,15 @@ def handle_create_trading_setup(
     management = args.get("management")
     expected_hold_hours = args.get("expected_hold_hours")
     funding_rate = args.get("funding_rate")
-    market = args.get("market", "crypto")
-    provider = "kraken" if market == "crypto_perp" else args.get("provider", "coinbase")
-    timeframe = args.get("timeframe", "15m")
+    raw_market = args.get("market") or (ctx.get("market") if same_symbol else None)
+    raw_provider = args.get("provider") or (ctx.get("provider") if same_symbol else None)
+    raw_timeframe = args.get("timeframe") or ctx.get("timeframe") or ctx.get("interval") or "15m"
+    market, provider, timeframe = resolve_setup_market_context(
+        symbol=symbol or "",
+        market=raw_market,
+        provider=raw_provider,
+        timeframe=raw_timeframe,
+    )
     conditions = args.get("conditions") or []
     notes = args.get("notes") or "Setup formulado por Woody AI Agent"
     risk_amount = args.get("risk_amount", 0.0)
@@ -263,6 +278,9 @@ def handle_create_trading_setup(
             "tool": "create_trading_setup",
             "setup_id": setup.get("id"),
             "symbol": setup.get("symbol"),
+            "market": setup.get("market"),
+            "provider": setup.get("provider"),
+            "timeframe": setup.get("timeframe"),
             "direction": setup.get("direction"),
             "status": setup.get("status"),
             "net_rr_ratio": metrics.get("net_rr_ratio"),
@@ -272,7 +290,11 @@ def handle_create_trading_setup(
 
         result = {
             "success": True,
-            "message": f"Setup {setup.get('direction')} creado para {setup.get('symbol')} en {setup.get('entry_price')}.",
+            "message": (
+                f"Setup {setup.get('direction')} creado para {setup.get('symbol')} "
+                f"({setup.get('market')}/{setup.get('provider')} {setup.get('timeframe')}) "
+                f"en {setup.get('entry_price')}."
+            ),
             "setup": setup,
         }
         if funding_source:

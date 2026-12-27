@@ -5,6 +5,10 @@ import {
   getStatusBadgeConfig,
   AVAILABLE_INDICATORS,
 } from "@/components/setups/setupUtils"
+import {
+  inferMarketFromSymbol,
+  resolveMarketProvider,
+} from "@/services/api/tradingApi"
 
 describe("Setups Math & Utilities", () => {
   it("calculates accurate R:R for LONG position", () => {
@@ -103,6 +107,19 @@ describe("Setups Math & Utilities", () => {
     expect(indicatorKeys).toContain("ema200")
     expect(indicatorKeys).toContain("nearest_order_block_top")
     expect(indicatorKeys).toContain("custom")
+  })
+
+  it("infers market and resolves the right data provider per market", () => {
+    expect(inferMarketFromSymbol("AAPL")).toBe("stock")
+    expect(inferMarketFromSymbol("^NDX")).toBe("stock")
+    expect(inferMarketFromSymbol("BTC-PERP")).toBe("crypto_perp")
+    expect(inferMarketFromSymbol("ETHUSDT")).toBe("crypto")
+
+    expect(resolveMarketProvider("AAPL", "stock", "coinbase")).toBe("alpaca")
+    expect(resolveMarketProvider("^NDX", "stock", "coinbase")).toBe("yahoo")
+    expect(resolveMarketProvider("BTC-PERP", "crypto_perp", "coinbase")).toBe("kraken")
+    expect(resolveMarketProvider("BTCUSDT", "crypto", "binance")).toBe("binance")
+    expect(resolveMarketProvider("BTCUSDT", "crypto", "alpaca")).toBe("coinbase")
   })
 })
 

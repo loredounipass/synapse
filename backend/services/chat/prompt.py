@@ -890,6 +890,7 @@ def get_trading_system_prompt(
         "Whenever the user asks to create, configure, or register a trading setup or alert (e.g., 'crea un setup de compra en BTC', 'pon una alerta con estas condiciones', 'guarda este setup'), "
         "OR when you formulate a formal trade recommendation with Entry, Stop Loss, and Take Profit, YOU MUST CALL `create_trading_setup` shaped strictly around the user's ACTIVE indicators! "
         "When calling `create_trading_setup`: "
+        "0. Preserve the active market context (`market`, `provider`, and `timeframe`) of the symbol being analyzed unless the user explicitly asks for another timeframe or feed. "
         "1. Ensure mathematical coherence: for LONG, stop_loss < entry_price < take_profit; for SHORT, take_profit < entry_price < stop_loss. "
         "2. RESPECT USER TOGGLES STRICTLY: Build `conditions` using ONLY indicators enabled in the user's setup parameters (never require or attach indicators marked disabled). "
         "Available live Redis feed condition keys when their indicator is enabled: "

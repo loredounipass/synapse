@@ -206,7 +206,9 @@ def run_tool_call(
     elif fn_name == "update_user_setup_parameters":
         result, meta = handle_update_user_setup_parameters(args, owner_id=owner_id)
     elif fn_name == "create_trading_setup":
-        result, meta = handle_create_trading_setup(args, owner_id=owner_id, fetch_fn=_market_data_source)
+        result, meta = handle_create_trading_setup(
+            args, owner_id=owner_id, fetch_fn=_market_data_source, context_data=indicator_data
+        )
     elif fn_name == "list_trading_setups":
         result, meta = handle_list_trading_setups(args, owner_id=owner_id)
     elif fn_name == "update_trading_setup":

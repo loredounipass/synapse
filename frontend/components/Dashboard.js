@@ -11,6 +11,7 @@ import {
   fetchTradingData,
   fetchTradingProviderPreference,
   getStockDataProvider,
+  resolveMarketProvider,
   saveTradingProviderPreference,
 } from "@/services/api/tradingApi"
 import { getApiErrorMessage } from "@/services/api/errorMessages"
@@ -72,11 +73,12 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
   // 'join' registra un lease y el feeder empieza a calcular esa sala, asi que
   // conectarse con el default (coinbase) para luego cambiarse a binance costaba
   // un seed y un leave inutil.
+  const resolvedProvider = resolveMarketProvider(moneda.symbol, market, provider)
   const activeSocketProvider =
     market === "crypto_perp"
       ? "kraken"
       : market === "stock" || providerReady
-      ? provider
+      ? resolvedProvider
       : null
   const { liveData } = useTradingSocket(
     moneda.symbol,
@@ -102,6 +104,11 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
       setProviderReady(true)
       return
     }
+    if (market === "stock") {
+      setProvider(getStockDataProvider(moneda.symbol))
+      setProviderReady(true)
+      return
+    }
     let cancelled = false
     fetchTradingProviderPreference()
       .then((preference) => {
@@ -123,7 +130,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
     return () => {
       cancelled = true
     }
-  }, [market])
+  }, [market, moneda.symbol])
 
   const fetchData = async (
     selectedTimeframe = timeframe,
@@ -309,7 +316,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
         moneda={moneda}
         market={market}
         timeframe={timeframe}
-        provider={provider}
+        provider={resolvedProvider}
         onCambiarMoneda={onCambiarMoneda}
         isOpenMobile={sidebarOpenMobile}
         setIsOpenMobile={setSidebarOpenMobile}
@@ -327,7 +334,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
           timeframe={timeframe}
           onTimeframeChange={handleTimeframeChange}
           market={market}
-          provider={provider}
+          provider={resolvedProvider}
           providerReady={providerReady}
           onProviderChange={handleProviderChange}
           providerPreferenceError={providerPreferenceError}
@@ -344,7 +351,7 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
               datos={datos}
               interval={timeframe}
               market={market}
-              provider={provider}
+              provider={resolvedProvider}
               onAnalysisChange={setWoodyScanning}
               geoContext={geoContext}
             />

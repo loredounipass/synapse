@@ -4,6 +4,28 @@ import React, { useState, useEffect } from "react"
 import { X, TrendingUp, TrendingDown, Calculator, ShieldCheck } from "lucide-react"
 import { SetupConditionBuilder } from "./SetupConditionBuilder"
 import { calculateRiskReward } from "./setupUtils"
+import { inferMarketFromSymbol, resolveMarketProvider } from "@/services/api/tradingApi"
+
+const MARKET_OPTIONS = [
+  { value: "crypto", label: "Cripto Spot" },
+  { value: "crypto_perp", label: "Cripto Perps" },
+  { value: "stock", label: "Acciones / Índices" },
+]
+
+const PROVIDERS_BY_MARKET = {
+  crypto: [
+    { value: "coinbase", label: "COINBASE" },
+    { value: "binance", label: "BINANCE" },
+    { value: "kraken", label: "KRAKEN" },
+  ],
+  crypto_perp: [{ value: "kraken", label: "KRAKEN" }],
+  stock: [
+    { value: "alpaca", label: "ALPACA" },
+    { value: "yahoo", label: "YAHOO" },
+  ],
+}
+
+const TIMEFRAME_OPTIONS = ["1m", "5m", "15m", "1h", "4h", "6h", "1d"]
 
 export function SetupFormModal({
   isOpen,
@@ -32,9 +54,16 @@ export function SetupFormModal({
 
   useEffect(() => {
     if (initialData) {
-      setSymbol(initialData.symbol || activeSymbol)
-      setMarket(initialData.market || activeMarket)
-      setProvider(initialData.provider || activeProvider)
+      const nextSymbol = initialData.symbol || activeSymbol
+      const nextMarket = initialData.market || inferMarketFromSymbol(nextSymbol, activeMarket)
+      const nextProvider = resolveMarketProvider(
+        nextSymbol,
+        nextMarket,
+        initialData.provider || activeProvider,
+      )
+      setSymbol(nextSymbol)
+      setMarket(nextMarket)
+      setProvider(nextProvider)
       setTimeframe(initialData.timeframe || activeTimeframe)
       setDirection(initialData.direction || "LONG")
       setEntryPrice(String(initialData.entry_price || ""))
@@ -45,9 +74,11 @@ export function SetupFormModal({
       setConditions(initialData.conditions || [])
       setNotes(initialData.notes || "")
     } else {
+      const nextMarket = inferMarketFromSymbol(activeSymbol, activeMarket)
+      const nextProvider = resolveMarketProvider(activeSymbol, nextMarket, activeProvider)
       setSymbol(activeSymbol)
-      setMarket(activeMarket)
-      setProvider(activeProvider)
+      setMarket(nextMarket)
+      setProvider(nextProvider)
       setTimeframe(activeTimeframe)
       setDirection("LONG")
       const curr = currentPrice ? String(currentPrice) : ""
@@ -60,6 +91,24 @@ export function SetupFormModal({
       setNotes("")
     }
   }, [initialData, activeSymbol, activeMarket, activeProvider, activeTimeframe, currentPrice, isOpen])
+
+  const handleSymbolChange = (rawValue) => {
+    setSymbol(rawValue)
+    if (!initialData) {
+      const inferredMarket = inferMarketFromSymbol(rawValue, market)
+      if (inferredMarket !== market) {
+        setMarket(inferredMarket)
+      }
+      setProvider((prev) => resolveMarketProvider(rawValue, inferredMarket, prev))
+    }
+  }
+
+  const handleMarketChange = (nextMarket) => {
+    setMarket(nextMarket)
+    setProvider((prev) => resolveMarketProvider(symbol, nextMarket, prev))
+  }
+
+  const availableProviders = PROVIDERS_BY_MARKET[market] || PROVIDERS_BY_MARKET.crypto
 
   // Recalcular métricas de riesgo en vivo
   useEffect(() => {
@@ -120,17 +169,33 @@ export function SetupFormModal({
 
         {/* Formulario scrollable */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-          {/* Fila 1: Activo, Dirección, Temporalidad */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          {/* Fila 1: Activo, Mercado, Dirección, Temporalidad, Feed de Datos */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">Activo</label>
               <input
                 type="text"
                 value={symbol}
-                onChange={(e) => setSymbol(e.target.value)}
+                onChange={(e) => handleSymbolChange(e.target.value)}
                 className="w-full bg-[#070c14] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 uppercase focus:outline-none focus:border-[#00f5c4]"
                 required
               />
+            </div>
+
+            <div>
+              <label className="block text-slate-400 mb-1 font-semibold">Mercado</label>
+              <select
+                aria-label="Mercado"
+                value={market}
+                onChange={(e) => handleMarketChange(e.target.value)}
+                className="w-full bg-[#070c14] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-[#00f5c4]"
+              >
+                {MARKET_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -166,11 +231,12 @@ export function SetupFormModal({
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">Temporalidad</label>
               <select
+                aria-label="Temporalidad"
                 value={timeframe}
                 onChange={(e) => setTimeframe(e.target.value)}
                 className="w-full bg-[#070c14] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-[#00f5c4]"
               >
-                {["1m", "5m", "15m", "1h", "4h", "1d"].map((tf) => (
+                {TIMEFRAME_OPTIONS.map((tf) => (
                   <option key={tf} value={tf}>
                     {tf}
                   </option>
@@ -180,12 +246,18 @@ export function SetupFormModal({
 
             <div>
               <label className="block text-slate-400 mb-1 font-semibold">Feed de Datos</label>
-              <input
-                type="text"
-                value={provider.toUpperCase()}
-                disabled
-                className="w-full bg-[#070c14]/50 border border-[#142335] rounded-lg px-3 py-2 text-slate-400 uppercase cursor-not-allowed"
-              />
+              <select
+                aria-label="Feed de Datos"
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                className="w-full bg-[#070c14] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 uppercase focus:outline-none focus:border-[#00f5c4]"
+              >
+                {availableProviders.map((prov) => (
+                  <option key={prov.value} value={prov.value}>
+                    {prov.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

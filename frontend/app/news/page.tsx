@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import Header from "@/components/Header"
 import DashboardSidebar from "@/components/DashboardSidebar"
 import { PrivateRoute } from "@/components/guards/PrivateRoute"
+import { resolveMarketProvider } from "@/services/api/tradingApi"
 import {
   Moneda,
   useNewsFeed,
@@ -106,6 +107,7 @@ export default function NewsPage() {
         <DashboardSidebar
           moneda={moneda}
           market={moneda.market || "crypto"}
+          provider={resolveMarketProvider(moneda.symbol, moneda.market || "crypto")}
           isOpenMobile={sidebarOpenMobile}
           setIsOpenMobile={setSidebarOpenMobile}
           isCollapsed={sidebarCollapsed}

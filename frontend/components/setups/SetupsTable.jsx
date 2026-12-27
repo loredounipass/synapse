@@ -92,7 +92,10 @@ export function SetupsTable({
                         <span>{setup.symbol}</span>
                         <span className="text-[10px] text-slate-400 font-normal">({setup.timeframe})</span>
                       </div>
-                      <div className="text-[10px] text-slate-500 uppercase">{setup.provider}</div>
+                      <div className="text-[10px] text-slate-500 uppercase">
+                        {setup.provider}
+                        {setup.market ? ` • ${setup.market}` : ""}
+                      </div>
                     </div>
                   </div>
                 </td>
