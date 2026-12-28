@@ -113,7 +113,7 @@ def normalize_agent_models(raw_models=None, base_models=None) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # MCP-style Tool Definitions
 # ---------------------------------------------------------------------------
-CHAT_TOOLS = [
+BASE_CHAT_TOOLS = [
     {
         "type": "function",
         "function": {
@@ -725,6 +725,154 @@ CHAT_TOOLS = [
         }
     }
 ]
+
+
+# ---------------------------------------------------------------------------
+# MCP Tools de la Capa de Ejecución Kraken (cuenta privada del usuario)
+# ---------------------------------------------------------------------------
+KRAKEN_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_balances",
+            "description": "Consulta los saldos de la cuenta de Kraken del usuario (Query Funds): balance por activo. Úsala cuando el usuario pregunte por sus saldos, fondos o disponibilidad de activos en Kraken.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_portfolio",
+            "description": "Consulta la cartera consolidada en Kraken: equity, balance neto de trading, margen y P&L no realizado, además de los saldos por activo. Úsala cuando el usuario pregunte por su portafolio, equity o rendimiento de la cuenta.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_open_orders",
+            "description": "Lista las órdenes abiertas en Kraken del usuario. Permite filtrar por símbolo. Úsala cuando el usuario pregunte por sus órdenes activas/abiertas.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Opcional. Filtrar por símbolo (ej: 'BTCUSDT')."},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_closed_orders",
+            "description": "Lista las órdenes cerradas/históricas en Kraken del usuario (OrdersInfo). Úsala cuando el usuario pregunte por órdenes ejecutadas, canceladas o expiradas Previously.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_trades",
+            "description": "Consulta las operaciones ejecutadas (TradeHistory) en Kraken: fills con precio, volumen, comisión y par. Úsala cuando el usuario pregunte por sus operaciones/trades ejecutados.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Opcional. Filtrar por símbolo."},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_ledger",
+            "description": "Consulta las entradas del libro mayor de Kraken (Ledgers): depósitos, retiros, trades, fees y ajustes. Úsala cuando el usuario pregunte por movimientos de cuenta/ledger.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "asset": {"type": "string", "description": "Opcional. Filtrar por activo (ej: 'USDT')."},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_bots",
+            "description": "Lista los bots de ejecución automática del usuario (automatizaciones creadas desde setups con ejecución habilitada) con su estado ACTIVE/PAUSED/STOPPED. Úsala cuando el usuario pregunte por sus bots o automatizaciones.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_executions",
+            "description": "Lista las órdenes registradas por Synapse en la capa de ejecución (enviadas a Kraken spot o futuros) con su estado, identificador y enlace al setup. Úsala para dar seguimiento a los trades automáticos de los setups.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "description": "Opcional. Filtrar por estado (PENDING, OPEN, PARTIALLY_FILLED, FILLED, CANCELED, EXPIRED, ERROR)."},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_cancel_order",
+            "description": "Cancela una orden abierta en Kraken por su txid. LLÁMALA SOLO si el usuario pide explícitamente cancelar esa orden en esta conversación.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "txid": {"type": "string", "description": "ID de la orden a cancelar."},
+                },
+                "required": ["txid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_edit_order",
+            "description": "Modifica el precio (y price2) de una orden abierta en Kraken. LLÁMALA SOLO si el usuario pide explícitamente modificar esa orden en esta conversación.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "txid": {"type": "string", "description": "ID de la orden a modificar."},
+                    "pair": {"type": "string", "description": "Par Kraken de la orden (ej: 'XBTUSDT')."},
+                    "price": {"type": "number", "description": "Nuevo precio (órdenes límite)."},
+                    "price2": {"type": "number", "description": "Nuevo precio2 (limit/stop-limit)."},
+                },
+                "required": ["txid", "pair"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_place_order",
+            "description": "Coloca una orden manual en Kraken (limit o market). REQUIERE dos pasos: primero explica la orden y pide confirmación al usuario; solo cuando el usuario confirme explícitamente, vuelve a llamar con confirm=true. Nunca la llames sin confirmación previa del usuario. La ejecución automática de setups NO pasa por esta tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Símbolo de la app (ej: 'BTCUSDT'). Solo activos de la whitelist."},
+                    "direction": {"type": "string", "enum": ["LONG", "SHORT"], "description": "LONG = compra, SHORT = venta."},
+                    "order_type": {"type": "string", "enum": ["limit", "market"], "description": "Tipo de orden."},
+                    "quantity": {"type": "number", "description": "Cantidad en unidades del activo base."},
+                    "price": {"type": "number", "description": "Precio límite (obligatorio si order_type='limit')."},
+                    "confirm": {"type": "boolean", "description": "Debe ser true SOLO después de que el usuario haya confirmado explícitamente."},
+                },
+                "required": ["symbol", "direction", "order_type", "quantity"],
+            },
+        },
+    },
+]
+
+# Composición final expuesta al modelo: tools base + capa de ejecución Kraken.
+CHAT_TOOLS = BASE_CHAT_TOOLS + KRAKEN_TOOLS
 
 
 # Herramienta de busqueda web (solo se expone al modelo cuando el usuario la

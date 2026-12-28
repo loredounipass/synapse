@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect } from "react"
-import { X, TrendingUp, TrendingDown, Calculator, ShieldCheck } from "lucide-react"
+import { X, TrendingUp, TrendingDown, Calculator, ShieldCheck, Bot } from "lucide-react"
 import { SetupConditionBuilder } from "./SetupConditionBuilder"
 import { calculateRiskReward } from "./setupUtils"
 import { inferMarketFromSymbol, resolveMarketProvider } from "@/services/api/tradingApi"
@@ -51,6 +51,12 @@ export function SetupFormModal({
   const [conditions, setConditions] = useState([])
   const [notes, setNotes] = useState("")
   const [calcMetrics, setCalcMetrics] = useState(null)
+  // Capa de ejecución Kraken (solo mercados cripto)
+  const [orderType, setOrderType] = useState("limit")
+  const [quantity, setQuantity] = useState("")
+  const [executionEnabled, setExecutionEnabled] = useState(false)
+  const [leverage, setLeverage] = useState("")
+  const [marginUsd, setMarginUsd] = useState("")
 
   useEffect(() => {
     if (initialData) {
@@ -73,6 +79,11 @@ export function SetupFormModal({
       setRiskPercent(String(initialData.risk_percent || "1.0"))
       setConditions(initialData.conditions || [])
       setNotes(initialData.notes || "")
+      setOrderType(initialData.order_type || "limit")
+      setQuantity(initialData.quantity != null ? String(initialData.quantity) : "")
+      setExecutionEnabled(Boolean(initialData.execution_enabled))
+      setLeverage(initialData.leverage != null ? String(initialData.leverage) : "")
+      setMarginUsd(initialData.margin_usd != null ? String(initialData.margin_usd) : "")
     } else {
       const nextMarket = inferMarketFromSymbol(activeSymbol, activeMarket)
       const nextProvider = resolveMarketProvider(activeSymbol, nextMarket, activeProvider)
@@ -89,6 +100,11 @@ export function SetupFormModal({
       setRiskPercent("1.0")
       setConditions([])
       setNotes("")
+      setOrderType("limit")
+      setQuantity("")
+      setExecutionEnabled(false)
+      setLeverage("")
+      setMarginUsd("")
     }
   }, [initialData, activeSymbol, activeMarket, activeProvider, activeTimeframe, currentPrice, isOpen])
 
@@ -128,6 +144,7 @@ export function SetupFormModal({
     e.preventDefault()
     if (!calcMetrics || !calcMetrics.isValid) return
 
+    const isCryptoMarket = market === "crypto" || market === "crypto_perp"
     const payload = {
       symbol: symbol.trim().toUpperCase(),
       market,
@@ -141,6 +158,12 @@ export function SetupFormModal({
       risk_percent: Number(riskPercent) || calcMetrics.riskPercent,
       conditions,
       notes: notes.trim(),
+      // Capa de ejecución Kraken (solo mercados cripto)
+      order_type: isCryptoMarket ? orderType : "limit",
+      quantity: isCryptoMarket && quantity.trim() !== "" ? Number(quantity) : null,
+      execution_enabled: isCryptoMarket ? executionEnabled : false,
+      leverage: isCryptoMarket && leverage.trim() !== "" ? Number(leverage) : null,
+      margin_usd: isCryptoMarket && marginUsd.trim() !== "" ? Number(marginUsd) : null,
     }
 
     onSubmit(payload)
@@ -361,6 +384,127 @@ export function SetupFormModal({
               </div>
             )}
           </div>
+
+          {/* Capa de Ejecución Kraken (solo mercados cripto) */}
+          {(market === "crypto" || market === "crypto_perp") && (
+            <div className="p-3.5 rounded-xl bg-[#070c14] border border-[#142335] text-xs space-y-3">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#142335]">
+                <span className="font-bold text-slate-300 flex items-center gap-1.5 min-w-0">
+                  <Bot className="w-4 h-4 text-violet-400 flex-shrink-0" />
+                  <span>Ejecución en Kraken</span>
+                </span>
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={executionEnabled}
+                    onChange={(e) => setExecutionEnabled(e.target.checked)}
+                    className="rounded bg-[#0c1420] border-slate-700 text-[#00f5c4] focus:ring-0"
+                  />
+                  <span className={`font-bold ${executionEnabled ? "text-[#00f5c4]" : "text-slate-400"}`}>
+                    {executionEnabled ? "AUTO-EJECUTAR AL ACTIVARSE" : "SOLO ALERTA"}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1 font-semibold">Tipo de Orden</label>
+                  <select
+                    aria-label="Tipo de Orden"
+                    value={orderType}
+                    onChange={(e) => setOrderType(e.target.value)}
+                    disabled={!executionEnabled}
+                    className="w-full bg-[#0c1420] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
+                  >
+                    <option value="limit">Límite (entrada + SL + TP)</option>
+                    <option value="market">Mercado (entrada inmediata)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1 font-semibold">
+                    Cantidad del Trade {market === "crypto_perp" ? "(contratos)" : "(unidades base)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder={market === "crypto_perp" ? "Vacío = margen × apalancamiento" : "Vacío = sizing por Riesgo en $"}
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    disabled={!executionEnabled}
+                    className="w-full bg-[#0c1420] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {/* Margen + apalancamiento: solo perpetuos (Kraken Futures) */}
+              {market === "crypto_perp" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-400 mb-1 font-semibold">
+                      Margen (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="Ej: 100"
+                      value={marginUsd}
+                      onChange={(e) => setMarginUsd(e.target.value)}
+                      disabled={!executionEnabled}
+                      className="w-full bg-[#0c1420] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1 font-semibold">
+                      Apalancamiento (x)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="1"
+                      placeholder="Ej: 10"
+                      value={leverage}
+                      onChange={(e) => setLeverage(e.target.value)}
+                      disabled={!executionEnabled}
+                      className="w-full bg-[#0c1420] border border-[#1b2b3d] rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-[#00f5c4] disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="text-[10px] text-slate-500 leading-relaxed">
+                {executionEnabled ? (
+                  market === "crypto_perp" ? (
+                    <span>
+                      🤖 Al <b className="text-emerald-400">ACTIVARSE</b> el setup, la orden se envía a{" "}
+                      <b className="text-slate-300">Kraken Futures</b> (requiere clave de Derivatives
+                      aparte: <code className="text-violet-300">KRAKENAPIPFUTUROS</code>). El tamaño se
+                      calcula como <b>margen × apalancamiento / entrada</b> (o la cantidad explícita).
+                      Se colocan además SL/TP como órdenes <i>reduce-only</i>. Si el setup se{" "}
+                      <b className="text-rose-400">INVALIDA</b>, no se envía nada.
+                    </span>
+                  ) : (
+                    <span>
+                      🤖 Al <b className="text-emerald-400">ACTIVARSE</b> el setup (precio en zona de
+                      entrada + condiciones cumplidas), la orden se envía automáticamente a{" "}
+                      <b className="text-slate-300">Kraken Spot</b>
+                      {orderType === "limit" ? " (límite + protecciones SL/TP)" : " (a mercado + protecciones SL/TP)"}.
+                      Si el setup se <b className="text-rose-400">INVALIDA</b>, no se envía nada.
+                      Con <code className="text-violet-300">KRAKEN_EXECUTION_ENABLED=false</code> la
+                      ejecución queda en pausa (no se envía nada). Todo aparece en{" "}
+                      <b className="text-slate-300">Portafolio</b>.
+                    </span>
+                  )
+                ) : (
+                  <span>
+                    Activa la auto-ejecución para enviar la orden a Kraken cuando el setup se active.
+                    Solo se ejecutan activos de la whitelist de la app.
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Constructor Dinámico de Condiciones Multi-Indicador */}
           <SetupConditionBuilder conditions={conditions} onChange={setConditions} />

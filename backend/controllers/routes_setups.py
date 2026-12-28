@@ -138,6 +138,11 @@ def create_setup():
             notes=data.get("notes"),
             auto_evaluate=True,
             fetch_fn=_get_cached_fn,
+            order_type=data.get("order_type") or "limit",
+            quantity=(float(data["quantity"]) if data.get("quantity") is not None else None),
+            execution_enabled=bool(data.get("execution_enabled", False)),
+            leverage=(float(data["leverage"]) if data.get("leverage") is not None else None),
+            margin_usd=(float(data["margin_usd"]) if data.get("margin_usd") is not None else None),
         )
         return jsonify({"setup": new_setup}), 201
     except ValueError as val_err:

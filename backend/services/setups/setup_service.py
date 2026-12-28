@@ -275,6 +275,11 @@ def create_trading_setup(
     slippage_bps: Optional[float] = None,
     taker_fee_pct: Optional[float] = None,
     maker_fee_pct: Optional[float] = None,
+    order_type: str = "limit",
+    quantity: Optional[float] = None,
+    execution_enabled: bool = False,
+    leverage: Optional[float] = None,
+    margin_usd: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Crea un nuevo setup, calcula métricas y ejecuta evaluación inmediata opcional.
 
@@ -335,6 +340,11 @@ def create_trading_setup(
         notes=notes,
         take_profit_2=take_profit_2,
         management_rules=normalize_management_rules(management_rules),
+        order_type=order_type,
+        quantity=quantity,
+        execution_enabled=execution_enabled,
+        leverage=leverage,
+        margin_usd=margin_usd,
     )
     # Las métricas enriquecidas (sizing + costo neto) viajan al caller sin
     # pisar las columnas persistidas del store.

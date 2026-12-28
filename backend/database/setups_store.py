@@ -30,6 +30,12 @@ def _ensure_setup_columns(conn):
             cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS take_profit_2 DOUBLE PRECISION")
             cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS management_rules JSONB NOT NULL DEFAULT '{}'::jsonb")
             cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS management_state JSONB NOT NULL DEFAULT '{}'::jsonb")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS order_type TEXT NOT NULL DEFAULT 'limit'")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS quantity DOUBLE PRECISION")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS execution_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS execution_state JSONB NOT NULL DEFAULT '{}'::jsonb")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS leverage DOUBLE PRECISION")
+            cur.execute("ALTER TABLE trading_setups ADD COLUMN IF NOT EXISTS margin_usd DOUBLE PRECISION")
         conn.commit()
         _columns_checked = True
     except Exception as exc:
@@ -102,7 +108,7 @@ def serialize_setup(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     elif not isinstance(data.get("post_mortem"), dict):
         data["post_mortem"] = {}
 
-    for json_field in ("management_rules", "management_state"):
+    for json_field in ("management_rules", "management_state", "execution_state"):
         if isinstance(data.get(json_field), str):
             try:
                 data[json_field] = json.loads(data[json_field])
@@ -133,12 +139,20 @@ def create_setup(
     notes: Optional[str] = None,
     take_profit_2: Optional[float] = None,
     management_rules: Optional[Dict[str, Any]] = None,
+    order_type: str = "limit",
+    quantity: Optional[float] = None,
+    execution_enabled: bool = False,
+    leverage: Optional[float] = None,
+    margin_usd: Optional[float] = None,
 ) -> Dict[str, Any]:
     owner_uuid = normalize_uuid(owner_id)
     setup_id = uuid4()
     conditions_json = json.dumps(conditions or [])
     management_json = json.dumps(management_rules or {})
     direction_normalized = direction.upper()
+    order_type_normalized = str(order_type or "limit").strip().lower()
+    if order_type_normalized not in ("limit", "market"):
+        order_type_normalized = "limit"
 
     with _get_connection() as connection, connection.cursor() as cursor:
         cursor.execute(
@@ -148,14 +162,18 @@ def create_setup(
                 entry_price, stop_loss, take_profit,
                 risk_amount, risk_percent, reward_amount, rr_ratio,
                 conditions, status, outcome, notes,
-                take_profit_2, management_rules
+                take_profit_2, management_rules,
+                order_type, quantity, execution_enabled,
+                leverage, margin_usd
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s,
                 %s, %s, %s, %s,
                 %s::jsonb, 'PENDING', 'PENDING', %s,
-                %s, %s::jsonb
+                %s, %s::jsonb,
+                %s, %s, %s,
+                %s, %s
             )
             RETURNING *
             """,
@@ -178,6 +196,11 @@ def create_setup(
                 notes,
                 float(take_profit_2) if take_profit_2 is not None else None,
                 management_json,
+                order_type_normalized,
+                float(quantity) if quantity is not None else None,
+                bool(execution_enabled),
+                float(leverage) if leverage is not None else None,
+                float(margin_usd) if margin_usd is not None else None,
             ),
         )
         row = cursor.fetchone()
@@ -273,19 +296,34 @@ def update_setup(
         "notes",
         "management_rules",
         "management_state",
+        "order_type",
+        "quantity",
+        "execution_enabled",
+        "execution_state",
+        "leverage",
+        "margin_usd",
     }
 
+    jsonb_fields = (
+        "conditions", "evaluation_details", "post_mortem",
+        "management_rules", "management_state", "execution_state",
+    )
     set_clauses = []
     params: List[Any] = []
 
     for key, value in updates.items():
         if key not in allowed_fields:
             continue
-        if key in ("conditions", "evaluation_details", "post_mortem", "management_rules", "management_state"):
+        if key == "order_type":
+            normalized = str(value or "limit").strip().lower()
+            value = normalized if normalized in ("limit", "market") else "limit"
+        if key == "execution_enabled":
+            value = bool(value)
+        if key in jsonb_fields:
             set_clauses.append(f"{key} = %s::jsonb")
             if value is not None:
                 serialized = value
-            elif key in ("evaluation_details", "post_mortem", "management_rules", "management_state"):
+            elif key in ("evaluation_details", "post_mortem", "management_rules", "management_state", "execution_state"):
                 serialized = {}
             else:
                 serialized = []
@@ -515,6 +553,27 @@ def get_setups_performance_summary(
         "top_failure_reasons": [{"reason": r[0], "count": r[1]} for r in top_failure_reasons],
         "recent_outcomes": recent_outcomes,
     }
+
+
+def update_setup_execution_state(
+    setup_id: Any,
+    state: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Actualiza exclusivamente el JSONB execution_state de un setup (capa de ejecución)."""
+    setup_uuid = normalize_uuid(setup_id)
+    with _get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE trading_setups
+            SET execution_state = %s::jsonb, updated_at = NOW()
+            WHERE id = %s
+            RETURNING *
+            """,
+            (json.dumps(state or {}), setup_uuid),
+        )
+        row = cursor.fetchone()
+        connection.commit()
+        return serialize_setup(row)
 
 
 def delete_setup(setup_id: Any, owner_id: Any) -> bool:

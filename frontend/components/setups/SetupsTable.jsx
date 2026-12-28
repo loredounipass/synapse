@@ -166,6 +166,26 @@ export function SetupsTable({
                     <span className={`w-1.5 h-1.5 rounded-full ${statusConfig.dotClass}`} />
                     <span>{statusConfig.label}</span>
                   </div>
+                  {setup.execution_enabled && (
+                    <div className="mt-1.5">
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-violet-500/15 text-violet-300 border border-violet-500/30"
+                        title={
+                          setup.execution_state?.status === "sent"
+                            ? `Orden enviada a Kraken${setup.execution_state?.kraken_txid ? ` (id ${setup.execution_state.kraken_txid})` : ""}`
+                            : setup.execution_state?.status === "error"
+                            ? `Error de ejecución: ${setup.execution_state?.error || ""}`
+                            : setup.execution_state?.status?.startsWith("skipped")
+                            ? `No ejecutado: ${setup.execution_state?.reason || ""}`
+                            : "Ejecución automática habilitada"
+                        }
+                      >
+                        🤖 AUTO-EXEC
+                        {setup.execution_state?.status === "sent" && " ✓"}
+                        {setup.execution_state?.status === "error" && " ⚠"}
+                      </span>
+                    </div>
+                  )}
                 </td>
 
                 {/* 6. Acciones */}

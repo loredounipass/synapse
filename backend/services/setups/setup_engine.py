@@ -424,12 +424,35 @@ def evaluate_setup_lifecycle(
         management_state=mgmt_state,
     )
 
-    return {
+    # 5. Hook de ejecución automática (Capa 3): SOLO en transición de estado.
+    #    ACTIVATED -> envía la orden a Kraken (o la simula) si execution_enabled.
+    #    INVALIDATED/CANCELLED -> NO se envía nada; solo se registra el motivo.
+    #    El import es perezoso para evitar dependencias circulares y para que
+    #    el motor siga siendo testeable sin la capa de ejecución.
+    execution_result = None
+    if state_changed:
+        final_setup = updated_setup or setup
+        try:
+            if new_status == "ACTIVATED":
+                from services.execution.execution_service import on_setup_activated
+                execution_result = on_setup_activated(final_setup)
+            elif new_status in ("INVALIDATED", "CANCELLED"):
+                from services.execution.execution_service import on_setup_not_executed
+                on_setup_not_executed(final_setup, new_status)
+        except Exception as exc:
+            logger.error(
+                f"[SetupEngine] Error en el hook de ejecución del setup {setup_id}: {exc}"
+            )
+
+    result = {
         "setup": updated_setup or setup,
         "state_changed": state_changed,
         "alert_triggered": alert_triggered,
         "evaluation": evaluation_details,
     }
+    if execution_result is not None:
+        result["execution"] = execution_result
+    return result
 
 
 def evaluate_all_setups(

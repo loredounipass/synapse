@@ -117,7 +117,7 @@ export function SidebarToolsNav({
           />
         </button>
 
-        {/* Portafolio Demo (Modal) */}
+        {/* Portafolio (Modal) */}
         <button
           type="button"
           onClick={onOpenPortfolio}
@@ -132,12 +132,12 @@ export function SidebarToolsNav({
                 : "opacity-100 max-w-[200px] translate-x-0 ml-1.5"
               }`}
           >
-            <span className="truncate whitespace-nowrap">Portafolio Demo</span>
+            <span className="truncate whitespace-nowrap">Portafolio</span>
             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap">
               +$1.2k
             </span>
           </div>
-          <SidebarTooltip isCollapsed={isCollapsed} label="Portafolio Demo" badge="+$1,230" />
+          <SidebarTooltip isCollapsed={isCollapsed} label="Portafolio" badge="+$1,230" />
         </button>
       </nav>
     </div>

@@ -7,7 +7,6 @@ import { toast } from "sonner"
 
 // Hooks de lógica desacoplada
 import { useWatchlistPrices } from "./hooks/useWatchlistPrices"
-import { useDemoPortfolio } from "./hooks/useDemoPortfolio"
 import { get24hChangeFromHistory } from "./utils"
 
 // Componentes modulares de interfaz
@@ -23,7 +22,7 @@ import { SidebarFooter } from "./components/SidebarFooter"
 import { SetupsModal } from "@/components/setups/SetupsModal"
 import { SetupActivationDialog } from "@/components/setups/SetupActivationDialog"
 import { useSetups } from "@/components/setups/useSetups"
-import { PortfolioModal } from "./modals/PortfolioModal"
+import { PortfolioModal } from "@/components/portfolio/PortfolioModal"
 import { ShortcutsModal } from "./modals/ShortcutsModal"
 
 /**
@@ -54,7 +53,6 @@ export default function DashboardSidebar({
   // Lógica desacoplada en hooks especializados
   const { livePrices } = useWatchlistPrices(moneda?.symbol)
   const setupsManager = useSetups({ activeSymbol: moneda?.symbol, enabled: isAuthenticated })
-  const { portfolioPositions } = useDemoPortfolio(datos, moneda)
 
   // Cálculo del cambio 24h real del activo actualmente seleccionado
   const active24hChange = useMemo(() => {
@@ -228,7 +226,6 @@ export default function DashboardSidebar({
       <PortfolioModal
         isOpen={showPortfolioModal}
         onClose={() => setShowPortfolioModal(false)}
-        positions={portfolioPositions}
       />
 
       <ShortcutsModal

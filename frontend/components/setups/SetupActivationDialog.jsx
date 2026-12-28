@@ -91,6 +91,44 @@ export function SetupActivationDialog({ isOpen, onClose, setup }) {
               )}
             </div>
           </div>
+
+          {/* Estado de la ejecución en Kraken (capa de ejecución) */}
+          {setup.execution_enabled && (() => {
+            const execState = setup.execution_state || {}
+            const status = execState.status
+            if (!status || status === "pending") return null
+            const config = {
+              sent: {
+                icon: "🚀",
+                title: "ORDEN ENVIADA A KRAKEN",
+                detail: execState.kraken_txid
+                  ? `ID: ${execState.kraken_txid}`
+                  : "La orden fue enviada al exchange.",
+                className: "bg-emerald-950/30 border-emerald-500/40 text-emerald-300",
+              },
+              error: {
+                icon: "⚠️",
+                title: "ERROR AL ENVIAR LA ORDEN",
+                detail: execState.error || "Kraken rechazó la orden. Revisa la vista Portafolio → Ejecuciones.",
+                className: "bg-rose-950/30 border-rose-500/40 text-rose-300",
+              },
+            }[status]
+            if (!config) return null
+            return (
+              <div className={`p-3.5 rounded-xl border flex items-start gap-2.5 ${config.className}`}>
+                <span className="text-base leading-none mt-0.5">{config.icon}</span>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider">{config.title}</div>
+                  <div className="text-[11px] opacity-90 mt-0.5 break-words">{config.detail}</div>
+                  {(execState.warnings || []).length > 0 && (
+                    <div className="text-[10px] opacity-70 mt-1">
+                      ⚠ {(execState.warnings || []).join(" · ")}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })()}
         </div>
 
         {/* Footer */}

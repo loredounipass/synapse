@@ -28,8 +28,10 @@ logger = logging.getLogger("TradingWorker")
 from common.cache import get_trading_cached
 from common.redis_client import redis_url
 from database.chat_store import initialize_database
+from services.kraken_execution.kraken_config import reconcile_interval_seconds
 from workers.sentinel_job import process_sentinel_cycle
 from workers.backtest_job import process_backtest_job
+from workers.reconcile_job import process_reconcile_cycle
 
 _running = True
 
@@ -47,7 +49,11 @@ def run_worker_loop():
     signal.signal(signal.SIGTERM, _signal_handler)
 
     poll_interval = float(os.getenv("SENTINEL_POLL_INTERVAL_SECONDS", "5.0"))
-    logger.info(f"[TradingWorker] Iniciado en Redis: {redis_url()} | Intervalo Sentinel: {poll_interval}s")
+    reconcile_interval = reconcile_interval_seconds()
+    logger.info(
+        f"[TradingWorker] Iniciado en Redis: {redis_url()} | "
+        f"Intervalo Sentinel: {poll_interval}s | Intervalo Reconciler Kraken: {reconcile_interval}s"
+    )
 
     # Inicializar esquema de base de datos si fuera necesario
     try:
@@ -56,6 +62,7 @@ def run_worker_loop():
         logger.warning(f"[TradingWorker] Warning inicializando DB: {e}")
 
     last_sentinel_run = 0.0
+    last_reconcile_run = 0.0
 
     while _running:
         now = time.time()
@@ -71,6 +78,14 @@ def run_worker_loop():
             except Exception as e:
                 logger.error(f"[TradingWorker:Sentinel] Error en ciclo: {e}")
             last_sentinel_run = now
+
+        # 2. Reconciliar órdenes ejecutadas contra Kraken (capa de ejecución)
+        if now - last_reconcile_run >= reconcile_interval:
+            try:
+                process_reconcile_cycle()
+            except Exception as e:
+                logger.error(f"[TradingWorker:Reconciler] Error en ciclo: {e}")
+            last_reconcile_run = now
 
         # Pequeño sleep para no saturar CPU
         time.sleep(1.0)

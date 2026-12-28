@@ -21,6 +21,7 @@ from services.chat.tools_setups import (
     handle_audit_past_performance,
 )
 from services.setups.parameters_service import get_sandbox_setup_parameters
+from services.chat.tools_kraken import KRAKEN_TOOL_HANDLERS
 from services.chat.tools_sandbox import (
     handle_control_sandbox_ui,
     handle_get_sandbox_state,
@@ -217,6 +218,9 @@ def run_tool_call(
         result, meta = handle_delete_trading_setup(args, owner_id=owner_id)
     elif fn_name == "audit_past_performance":
         result, meta = handle_audit_past_performance(args, owner_id=owner_id)
+    elif fn_name in KRAKEN_TOOL_HANDLERS:
+        # Capa de ejecución Kraken: dispatch por tabla (ver tools_kraken.py).
+        result, meta = KRAKEN_TOOL_HANDLERS[fn_name](args, owner_id=owner_id)
     elif fn_name == "control_sandbox_ui":
         result, meta = handle_control_sandbox_ui(args)
     elif fn_name == "get_sandbox_state":

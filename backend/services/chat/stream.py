@@ -607,6 +607,8 @@ def nvidia_chat_stream(
                     yield {"type": "thought", "chunk": "\n[🎛️ Consultando tu perfil y parámetros activos de setup]\n"}
                 elif fn_name == "update_user_setup_parameters":
                     yield {"type": "thought", "chunk": "\n[⚙️ Actualizando tus parámetros y toggles de indicadores de setup en la base de datos]\n"}
+                elif fn_name.startswith("kraken_"):
+                    yield {"type": "thought", "chunk": f"\n[🏦 Acceso MCP a la API privada de Kraken: '{fn_name}']\n"}
                 else:
                     yield {"type": "thought", "chunk": f"\n[Accediendo a memoria MCP: '{query}']\n"}
 
@@ -814,6 +816,14 @@ def nvidia_chat_stream(
                         "name": "audit_past_performance",
                         "total_setups": meta.get("total_setups"),
                         "win_rate": meta.get("win_rate"),
+                    }
+                elif fn_name.startswith("kraken_"):
+                    yield {
+                        "type": "tool",
+                        "tool": fn_name,
+                        "name": fn_name,
+                        "success": result.get("success", True),
+                        "error": result.get("error"),
                     }
                 else:
                     yield {

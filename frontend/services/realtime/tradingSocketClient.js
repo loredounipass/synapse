@@ -78,3 +78,44 @@ export function connectTradingRoom({
     socket.disconnect()
   }
 }
+
+/**
+ * Conexión GLOBAL de eventos de la capa de ejecución Kraken (sin salas).
+ *
+ * Escucha los eventos que el backend emite desde el bridge WebSocket privado
+ * de Kraken (tiempo real) y desde el emisor de ejecución:
+ *   - kr_ws_order_update    -> cambios en órdenes abiertas (canal openOrders)
+ *   - kr_ws_fill            -> fills ejecutados (canal ownTrades)
+ *   - kr_ws_balances_update -> saldos refrescados tras una ráfaga de eventos
+ *   - kr_order_created / kr_order_update -> ejecución automática de setups
+ *
+ * Devuelve la función de limpieza para cerrarla conexión.
+ */
+export function connectAccountEvents({
+  onOrderUpdate,
+  onFill,
+  onBalancesUpdate,
+  onStatusChange,
+} = {}) {
+  const socket = io(SOCKET_URL, {
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 15000,
+    randomizationFactor: 0.5,
+    timeout: 15000,
+  })
+
+  socket.on("connect", () => onStatusChange?.(true))
+  socket.on("disconnect", () => onStatusChange?.(false))
+
+  socket.on("kr_ws_order_update", (data) => onOrderUpdate?.(data))
+  socket.on("kr_ws_fill", (data) => onFill?.(data))
+  socket.on("kr_ws_balances_update", (data) => onBalancesUpdate?.(data))
+  socket.on("kr_order_created", (data) => onOrderUpdate?.({ ...data, source: "execution" }))
+  socket.on("kr_order_update", (data) => onOrderUpdate?.({ ...data, source: "execution" }))
+
+  return () => {
+    socket.disconnect()
+  }
+}

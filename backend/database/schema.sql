@@ -215,3 +215,125 @@ CREATE INDEX IF NOT EXISTS sandbox_files_workspace_path_idx
 CREATE INDEX IF NOT EXISTS sandbox_files_owner_idx
     ON sandbox_files (owner_id);
 
+-- ─── Capa de Ejecución Kraken (Portafolio + Alertas Setup) ────────────
+-- Órdenes enviadas a Kraken desde setups (activados) o manualmente.
+-- `market` distingue el venue: 'crypto' (spot) vs 'crypto_perp' (Kraken Futures).
+-- `leverage`/`margin_usd` aplican a perpetuos (el spot los ignora).
+CREATE TABLE IF NOT EXISTS execution_orders (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id UUID NOT NULL REFERENCES users(id),
+    setup_id UUID REFERENCES trading_setups(id) ON DELETE SET NULL,
+    bot_id UUID,
+    symbol TEXT NOT NULL,
+    market TEXT NOT NULL,
+    kraken_pair TEXT NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('LONG', 'SHORT')),
+    order_type TEXT NOT NULL CHECK (order_type IN ('limit', 'market')),
+    quantity DOUBLE PRECISION NOT NULL,
+    entry_price DOUBLE PRECISION,
+    stop_loss DOUBLE PRECISION,
+    take_profit DOUBLE PRECISION,
+    leverage DOUBLE PRECISION,
+    margin_usd DOUBLE PRECISION,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN (
+        'PENDING', 'OPEN', 'PARTIALLY_FILLED', 'FILLED',
+        'CANCELED', 'EXPIRED', 'ERROR'
+    )),
+    kraken_txid TEXT,
+    kraken_related_txids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    avg_fill_price DOUBLE PRECISION,
+    protections_closed BOOLEAN NOT NULL DEFAULT FALSE,
+    error TEXT,
+    sent_at TIMESTAMPTZ,
+    filled_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS execution_orders_owner_status_idx
+    ON execution_orders (owner_id, status);
+CREATE INDEX IF NOT EXISTS execution_orders_setup_idx
+    ON execution_orders (setup_id);
+-- Idempotencia: un setup activado nunca envía dos veces la misma orden.
+CREATE UNIQUE INDEX IF NOT EXISTS execution_orders_setup_unique
+    ON execution_orders (setup_id) WHERE setup_id IS NOT NULL;
+
+-- Registro de bots de ejecución automática (uno por setup con execution_enabled).
+CREATE TABLE IF NOT EXISTS execution_bots (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id UUID NOT NULL REFERENCES users(id),
+    setup_id UUID REFERENCES trading_setups(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    market TEXT NOT NULL CHECK (market IN ('crypto', 'crypto_perp', 'stock')),
+    strategy TEXT NOT NULL DEFAULT 'setup_auto_execution',
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN (
+        'ACTIVE', 'PAUSED', 'STOPPED', 'ERROR'
+    )),
+    config JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS execution_bots_owner_idx
+    ON execution_bots (owner_id, status);
+
+-- Auditoría best-effort de llamadas a la API privada de Kraken.
+CREATE TABLE IF NOT EXISTS kraken_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    owner_id UUID,
+    tool TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    symbol TEXT,
+    success BOOLEAN NOT NULL DEFAULT TRUE,
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS kraken_audit_log_owner_idx
+    ON kraken_audit_log (owner_id, created_at DESC);
+
+-- Migración segura de trading_setups para la capa de ejecución.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'order_type') THEN
+        ALTER TABLE trading_setups ADD COLUMN order_type TEXT NOT NULL DEFAULT 'limit';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'quantity') THEN
+        ALTER TABLE trading_setups ADD COLUMN quantity DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'execution_enabled') THEN
+        ALTER TABLE trading_setups ADD COLUMN execution_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'execution_state') THEN
+        ALTER TABLE trading_setups ADD COLUMN execution_state JSONB NOT NULL DEFAULT '{}'::jsonb;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'leverage') THEN
+        ALTER TABLE trading_setups ADD COLUMN leverage DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'trading_setups' AND column_name = 'margin_usd') THEN
+        ALTER TABLE trading_setups ADD COLUMN margin_usd DOUBLE PRECISION;
+    END IF;
+END $$;
+
+-- Migración segura de execution_orders: elimina el modo simulación (columna
+-- `simulated` + status 'SIMULATED') y añade apalancamiento/margen para perpetuos.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'execution_orders' AND column_name = 'simulated') THEN
+        ALTER TABLE execution_orders DROP COLUMN simulated;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'execution_orders_status_check') THEN
+        ALTER TABLE execution_orders DROP CONSTRAINT execution_orders_status_check;
+    END IF;
+    ALTER TABLE execution_orders ADD CONSTRAINT execution_orders_status_check CHECK (status IN (
+        'PENDING', 'OPEN', 'PARTIALLY_FILLED', 'FILLED', 'CANCELED', 'EXPIRED', 'ERROR'
+    ));
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'execution_orders' AND column_name = 'leverage') THEN
+        ALTER TABLE execution_orders ADD COLUMN leverage DOUBLE PRECISION;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'execution_orders' AND column_name = 'margin_usd') THEN
+        ALTER TABLE execution_orders ADD COLUMN margin_usd DOUBLE PRECISION;
+    END IF;
+END $$;
+

@@ -54,6 +54,23 @@ export const ENDPOINTS = {
   setupParameters: () => `/setups/parameters`,
   setupParametersReset: () => `/setups/parameters/reset`,
 
+  // ── Portfolio endpoints (capa de ejecución Kraken) ──
+  // GET /api/portfolio/balances  -> saldos por activo
+  // GET /api/portfolio/summary   -> cartera consolidada + ejecuciones
+  // GET /api/portfolio/positions -> posiciones con precio en vivo
+  portfolioBalances: () => `/portfolio/balances`,
+  portfolioSummary: () => `/portfolio/summary`,
+  portfolioPositions: () => `/portfolio/positions`,
+  portfolioOpenOrders: () => `/portfolio/orders/open`,
+  portfolioClosedOrders: () => `/portfolio/orders/closed`,
+  portfolioOrder: (txid) => `/portfolio/orders/${encodeURIComponent(txid)}`,
+  portfolioTrades: () => `/portfolio/trades`,
+  portfolioLedger: () => `/portfolio/ledger`,
+  portfolioExecutions: (status) =>
+    `/portfolio/executions${status && status !== "ALL" ? `?status=${encodeURIComponent(status)}` : ""}`,
+  portfolioBots: () => `/portfolio/bots`,
+  portfolioBot: (botId) => `/portfolio/bots/${encodeURIComponent(botId)}`,
+
   // ── Auth endpoints ──
   authRegister: () => `/auth/register`,
   authLogin:    () => `/auth/login`,

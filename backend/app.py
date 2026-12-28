@@ -30,6 +30,7 @@ from controllers.routes_chat_sessions import chat_sessions_bp
 from controllers.routes_tts import tts_bp
 from controllers.routes_setups import setups_bp, init_setups_routes
 from controllers.routes_setup_parameters import setup_parameters_bp
+from controllers.routes_portfolio import portfolio_bp, init_portfolio_routes
 from controllers.routes_sandbox import sandbox_bp, init_sandbox_routes
 from controllers.routes_backtest import backtest_bp, init_backtest_routes
 from services.setups import start_sentinel_daemon
@@ -216,6 +217,9 @@ init_setups_routes(_get_trading_cached)
 app.register_blueprint(setups_bp)
 app.register_blueprint(setup_parameters_bp)
 
+init_portfolio_routes(_get_trading_cached)
+app.register_blueprint(portfolio_bp)
+
 init_sandbox_routes(_get_trading_cached)
 app.register_blueprint(sandbox_bp)
 
@@ -243,6 +247,24 @@ else:
 # ─────────────────────────────────────────────────────────────────────
 if os.getenv("ENABLE_SENTINEL_DAEMON", "true").lower() == "true":
     start_sentinel_daemon(socketio=socketio, fetch_fn=_get_trading_cached)
+
+# ─────────────────────────────────────────────────────────────────────
+# CAPA DE EJECUCIÓN KRAKEN: emisor de eventos (kr_order_created /
+# kr_order_update) hacia los clientes conectados vía Socket.IO.
+# ─────────────────────────────────────────────────────────────────────
+from services.execution.execution_service import set_execution_emitter
+
+set_execution_emitter(lambda event, data: socketio.emit(event, data))
+
+# ─────────────────────────────────────────────────────────────────────
+# CAPA DE EJECUCIÓN KRAKEN — WEBSOCKET EN TIEMPO REAL:
+# bridge que retransmite los canales privados de Kraken (openOrders,
+# ownTrades) y los saldos refrescados hacia el Socket.IO del frontend.
+# Solo arranca si hay credenciales (KRAKENAPI / KRAKENAPI_SECRET).
+# ─────────────────────────────────────────────────────────────────────
+from services.kraken_execution.kraken_ws_bridge import start_kraken_ws_bridge
+
+start_kraken_ws_bridge(socketio=socketio)
 
 
 if __name__ == '__main__':
