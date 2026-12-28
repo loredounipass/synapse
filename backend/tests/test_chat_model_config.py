@@ -67,6 +67,24 @@ class TestNemotronSuperVLConfig(unittest.TestCase):
         self.assertFalse(context["stream"])
         self.assertNotIn("Accept", context["headers"])
 
+    @patch("services.chat.context.get_trading_system_prompt", return_value="system prompt")
+    @patch("services.chat.context.get_api_key", return_value="test-api-key")
+    def test_casual_intent_uses_model_max_tokens_without_512_cap(self, _get_api_key, _get_system_prompt):
+        context = resolve_request_context(
+            prompt="hola",
+            model_key="nvidia-nemotron-super-vl",
+            temperature=None,
+            max_tokens=None,
+            history=None,
+            global_context=None,
+            indicator_data=None,
+            intent="casual",
+            web_search_enabled=False,
+            streaming=True,
+        )
+
+        self.assertEqual(context["effective_max_tokens"], 49152)
+
 
 
 

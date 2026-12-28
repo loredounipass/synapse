@@ -15,10 +15,14 @@ import json
 import logging
 import queue
 import threading
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from services.chat.config import NvidiaChatError
 from services.chat.context import build_tool_request_options, resolve_request_context
+from services.chat.nvidia_http import (
+    NvidiaStreamInterruptedError,
+    iter_nvidia_sse_chunks,
+)
 from services.chat.tool_parsing import (
     StreamingSandboxToolTracker,
     StreamingXmlTagFilter,
@@ -30,9 +34,35 @@ from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
 logger = logging.getLogger(__name__)
 
+# Compatibilidad con tests unitarios que parchean `services.chat.stream.urlopen`.
+# En producción permanece en None y todo tráfico va por `requests.Session` (nvidia_http).
+urlopen = None
+
 # Maximo de rondas de tool-calling y de continuaciones por longitud.
 MAX_TOOL_ROUNDS = 14
 MAX_CONTINUATIONS = 6
+
+
+def _open_stream_chunks(url, payload_dict, headers, timeout, streaming):
+    """Abre el stream SSE usando `nvidia_http` (o `urlopen` si fue parcheado en tests)."""
+    if urlopen is not None:
+        req = Request(
+            url,
+            data=json.dumps(payload_dict).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urlopen(req, timeout=timeout) as resp:
+            yield from _iter_chunks(resp, streaming)
+        return
+
+    yield from iter_nvidia_sse_chunks(
+        url,
+        payload_dict,
+        headers,
+        timeout=timeout,
+        streaming=streaming,
+    )
 
 
 def _iter_chunks(resp, streaming=True):
@@ -253,16 +283,17 @@ def nvidia_chat_stream(
                 **build_tool_request_options(ctx["model_config"], request_tools, tool_choice),
                 "stream": stream_response,
             }
-            req = Request(url, data=json.dumps(payload_dict).encode("utf-8"), headers=headers, method="POST")
-
             tool_calls_acc = []
             round_content = []
             round_reasoning = []
             xml_filter = StreamingXmlTagFilter()
             sandbox_tracker = StreamingSandboxToolTracker()
             finish_reason = None
-            with urlopen(req, timeout=timeout) as resp:
-                for chunk_json in _iter_chunks(resp, stream_response):
+            stream_interrupted = False
+            try:
+                for chunk_json in _open_stream_chunks(
+                    url, payload_dict, headers, timeout, stream_response
+                ):
                     try:
                         choices = chunk_json.get("choices", [])
                         if not choices:
@@ -305,6 +336,9 @@ def nvidia_chat_stream(
                                         yield sb_ev
                     except Exception as chunk_err:
                         logger.debug(f"[NvidiaChatStream] Error procesando chunk SSE: {chunk_err}")
+            except NvidiaStreamInterruptedError as inter_err:
+                stream_interrupted = True
+                logger.warning(f"[NvidiaChatStream] Stream SSE interrumpido en ronda {round_index}: {inter_err}")
 
             tail_chunk = xml_filter.flush()
             if tail_chunk:
@@ -347,24 +381,53 @@ def nvidia_chat_stream(
             if not tool_calls_acc:
                 if round_index == 0 and required_initial_tool:
                     yield {"type": "agent_status", "agent": "prime", "status": "error"}
+                    if stream_interrupted:
+                        yield {
+                            "type": "error",
+                            "error": "La conexión con el modelo se interrumpió antes de completar la llamada de datos.",
+                            "error_code": "STREAM_TRUNCATED",
+                        }
+                    else:
+                        yield {
+                            "type": "error",
+                            "error": (
+                                "No se pudo verificar el proveedor de mercado seleccionado "
+                                "mediante la herramienta de datos."
+                            ),
+                            "error_code": "MARKET_DATA_TOOL_REQUIRED",
+                        }
+                    return
+                full_text = "".join(round_content)
+                is_incomplete = (
+                    finish_reason == "length"
+                    or finish_reason is None
+                    or stream_interrupted
+                )
+                if is_incomplete and not full_text.strip():
+                    logger.warning(
+                        "[NvidiaChatStream] Stream cerrado sin contenido útil (finish_reason=%s, interrupted=%s).",
+                        finish_reason, stream_interrupted,
+                    )
+                    yield {"type": "agent_status", "agent": "prime", "status": "error"}
                     yield {
                         "type": "error",
-                        "error": (
-                            "No se pudo verificar el proveedor de mercado seleccionado "
-                            "mediante la herramienta de datos."
-                        ),
-                        "error_code": "MARKET_DATA_TOOL_REQUIRED",
+                        "error": "La conexión con el modelo se cerró antes de generar una respuesta.",
+                        "error_code": "STREAM_TRUNCATED",
                     }
                     return
                 answered = True
-                # Si el modelo se corto por limite de tokens (finish_reason=='length'),
-                # continuar la generacion hasta completar el informe, sin repetir.
-                full_text = "".join(round_content)
+                # Si el modelo se cortó por límite de tokens (finish_reason=='length')
+                # o por truncamiento silencioso (finish_reason is None / corte de red),
+                # continuar la generación hasta completar el informe, sin repetir.
                 cont = 0
                 empty_rounds = 0
-                while finish_reason == "length" and cont < MAX_CONTINUATIONS:
+                while is_incomplete and cont < MAX_CONTINUATIONS:
                     cont += 1
-                    logger.info(f"[NvidiaChatStream] respuesta cortada por longitud; continuando {cont}/{MAX_CONTINUATIONS}")
+                    reason_label = "longitud" if finish_reason == "length" else "truncamiento silencioso"
+                    logger.info(
+                        f"[NvidiaChatStream] respuesta cortada por {reason_label}; "
+                        f"continuando {cont}/{MAX_CONTINUATIONS}"
+                    )
                     req_messages = messages + [
                         {"role": "assistant", "content": full_text},
                         {"role": "user", "content": "Continuá EXACTAMENTE desde donde quedaste, sin repetir lo ya escrito y sin títulos nuevos: completá la respuesta hasta el final."},
@@ -378,12 +441,14 @@ def nvidia_chat_stream(
                         **build_tool_request_options(ctx["model_config"], request_tools, "none"),
                         "stream": stream_response,
                     }
-                    req2 = Request(url, data=json.dumps(cont_payload).encode("utf-8"), headers=headers, method="POST")
                     more = []
                     cont_filter = StreamingXmlTagFilter()
                     finish_reason = None
-                    with urlopen(req2, timeout=timeout) as resp2:
-                        for cj in _iter_chunks(resp2, stream_response):
+                    cont_interrupted = False
+                    try:
+                        for cj in _open_stream_chunks(
+                            url, cont_payload, headers, timeout, stream_response
+                        ):
                             try:
                                 ch2 = cj.get("choices", [])
                                 if not ch2:
@@ -400,11 +465,19 @@ def nvidia_chat_stream(
                                         yield {"type": "content", "chunk": clean_more}
                             except Exception:
                                 pass
+                    except NvidiaStreamInterruptedError as inter_cont:
+                        cont_interrupted = True
+                        logger.warning(f"[NvidiaChatStream] Continuación {cont} interrumpida: {inter_cont}")
                     cont_tail = cont_filter.flush()
                     if cont_tail:
                         more.append(cont_tail)
                         yield {"type": "content", "chunk": cont_tail}
                     full_text += "".join(more)
+                    is_incomplete = (
+                        finish_reason == "length"
+                        or finish_reason is None
+                        or cont_interrupted
+                    )
                     if more:
                         empty_rounds = 0
                     else:
@@ -415,12 +488,15 @@ def nvidia_chat_stream(
                         empty_rounds += 1
                         if empty_rounds >= 2:
                             break  # sin progreso real: evitar bucle inoperante
-                if finish_reason == "length" and full_text.strip():
-                    # Solo avisar del corte si hubo respuesta real que continuar. Si el
-                    # contenido utile quedo vacio (el 'thinking' se comio el presupuesto),
-                    # NO emitir nada: el frontend muestra un fallback honesto en lugar de
-                    # un mensaje que seria unicamente el aviso de truncamiento.
-                    yield {"type": "content", "chunk": "\n\n> \u26a0\ufe0f La respuesta se cort\u00f3 por el l\u00edmite de tokens del modelo."}
+                if is_incomplete and full_text.strip():
+                    if finish_reason == "length":
+                        yield {"type": "content", "chunk": "\n\n> \u26a0\ufe0f La respuesta se cort\u00f3 por el l\u00edmite de tokens del modelo."}
+                    else:
+                        logger.warning(
+                            "[NvidiaChatStream] Respuesta truncada silenciosamente (finish_reason=%s).",
+                            finish_reason,
+                        )
+                        yield {"type": "content", "chunk": "\n\n> \u26a0\ufe0f La conexi\u00f3n con el modelo se interrumpi\u00f3 antes de completar la respuesta."}
                 break
 
             assistant_tool_msg = {"role": "assistant", "content": "", "tool_calls": []}
@@ -776,26 +852,56 @@ def nvidia_chat_stream(
                 **build_tool_request_options(ctx["model_config"], request_tools, "none"),
                 "stream": stream_response,
             }
-            req = Request(url, data=json.dumps(final_payload).encode("utf-8"), headers=headers, method="POST")
             final_filter = StreamingXmlTagFilter()
-            with urlopen(req, timeout=timeout) as resp:
-                for chunk_json in _iter_chunks(resp, stream_response):
+            final_chunks = []
+            final_finish_reason = None
+            final_interrupted = False
+            try:
+                for chunk_json in _open_stream_chunks(
+                    url, final_payload, headers, timeout, stream_response
+                ):
                     try:
                         choices = chunk_json.get("choices", [])
                         if not choices:
                             continue
+                        if choices[0].get("finish_reason"):
+                            final_finish_reason = choices[0]["finish_reason"]
                         delta = choices[0].get("delta", {})
                         if delta.get("reasoning_content"):
                             yield {"type": "thought", "chunk": delta["reasoning_content"]}
                         if delta.get("content"):
                             clean_final = final_filter.feed(delta["content"])
                             if clean_final:
+                                final_chunks.append(clean_final)
                                 yield {"type": "content", "chunk": clean_final}
                     except Exception:
                         pass
+            except NvidiaStreamInterruptedError as inter_final:
+                final_interrupted = True
+                logger.warning(f"[NvidiaChatStream] Síntesis final interrumpida: {inter_final}")
             final_tail = final_filter.flush()
             if final_tail:
+                final_chunks.append(final_tail)
                 yield {"type": "content", "chunk": final_tail}
+
+            final_text = "".join(final_chunks)
+            if final_finish_reason == "length" and final_text.strip():
+                yield {"type": "content", "chunk": "\n\n> \u26a0\ufe0f La respuesta se cort\u00f3 por el l\u00edmite de tokens del modelo."}
+            elif final_finish_reason is None or final_interrupted:
+                if final_text.strip():
+                    logger.warning(
+                        "[NvidiaChatStream] Síntesis final truncada silenciosamente (finish_reason=%s).",
+                        final_finish_reason,
+                    )
+                    yield {"type": "content", "chunk": "\n\n> \u26a0\ufe0f La conexi\u00f3n con el modelo se interrumpi\u00f3 antes de completar la respuesta."}
+                else:
+                    yield {"type": "agent_status", "agent": "prime", "status": "error"}
+                    yield {
+                        "type": "error",
+                        "error": "La conexión con el modelo se cerró antes de completar la respuesta.",
+                        "error_code": "STREAM_TRUNCATED",
+                    }
+                    return
 
         yield {"type": "agent_status", "agent": "prime", "status": "done"}
         yield {"type": "done", "model": model_key, "memory_accessed": tools_used}

@@ -33,8 +33,6 @@ logger = logging.getLogger(__name__)
 # Valores por defecto de inferencia cuando el modelo no los especifica.
 DEFAULT_TEMPERATURE = 0.6
 DEFAULT_MAX_TOKENS = 8192
-# Tope de salida para respuestas casuales (charla breve, sin analisis).
-CASUAL_MAX_TOKENS = 512
 
 
 def build_tool_request_options(model_config: dict, request_tools: list, tool_choice) -> dict:
@@ -182,10 +180,7 @@ def resolve_request_context(
     if temperature is None:
         temperature = float(model_config.get("temperature", DEFAULT_TEMPERATURE))
     cfg_max = int(model_config.get("max_tokens", DEFAULT_MAX_TOKENS))
-    if intent == "casual" and not is_setup_or_sandbox_prompt:
-        effective_max_tokens = int(model_config.get("casual_max_tokens", CASUAL_MAX_TOKENS))
-    else:
-        effective_max_tokens = int(max_tokens) if max_tokens else cfg_max
+    effective_max_tokens = int(max_tokens) if max_tokens else cfg_max
     sampling = {"temperature": temperature}
     if model_config.get("top_p") is not None:
         sampling["top_p"] = float(model_config["top_p"])

@@ -9,19 +9,38 @@ llamadas y el manejo de errores HTTP/URL/JSON, lanzando NvidiaChatError.
 
 import json
 import logging
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from urllib.error import URLError, HTTPError
 
 from services.chat.config import NvidiaChatError
 from services.chat.context import build_tool_request_options, resolve_request_context
+from services.chat.nvidia_http import NvidiaHttpError, post_chat_json
 from services.chat.tool_parsing import extract_xml_tool_calls, parse_tool_arguments
 from services.chat.tools import run_tool_call
 from services.chat.tools_sandbox import merge_sandbox_state_from_action
 
 logger = logging.getLogger(__name__)
 
+# Compatibilidad con tests unitarios que parchean `services.chat.completion.urlopen`.
+# En producción permanece en None y todo tráfico va por `requests.Session` (nvidia_http).
+urlopen = None
+
 # Maximo de rondas de tool-calling antes de forzar una sintesis final sin tools.
 MAX_TOOL_ROUNDS = 8
+
+
+def _post_chat(url, payload_dict, headers, timeout):
+    """Envía POST JSON usando `nvidia_http` (o `urlopen` si fue parcheado en tests)."""
+    if urlopen is not None:
+        req = Request(
+            url,
+            data=json.dumps(payload_dict).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    return post_chat_json(url, payload_dict, headers, timeout=timeout)
 
 
 def nvidia_chat(
@@ -81,9 +100,7 @@ def nvidia_chat(
                 # emite el tool_call como texto (XML) y se filtra al usuario.
                 **build_tool_request_options(ctx["model_config"], request_tools, tool_choice),
             }
-            req = Request(url, data=json.dumps(payload_dict).encode("utf-8"), headers=headers, method="POST")
-            with urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            data = _post_chat(url, payload_dict, headers, timeout)
             choices = data.get("choices", [])
             if not choices:
                 logger.error(f"NVIDIA API returned no choices: {data}")
@@ -164,46 +181,46 @@ def nvidia_chat(
                 "etiquetas XML; sintetiza ahora la respuesta final para el usuario."
             ),
         }]
-        payload_final = json.dumps({
+        payload_final = {
             "model": model_id,
             "messages": final_messages,
             **sampling,
             "max_tokens": effective_max_tokens,
             **request_options,
             **build_tool_request_options(ctx["model_config"], request_tools, "none"),
-        }).encode("utf-8")
-        req_final = Request(url, data=payload_final, headers=headers, method="POST")
-        with urlopen(req_final, timeout=timeout) as resp_final:
-            data_final = json.loads(resp_final.read().decode("utf-8"))
+        }
+        data_final = _post_chat(url, payload_final, headers, timeout)
         final_content = data_final.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
         final_xml = extract_xml_tool_calls(final_content)
         clean_final = final_xml["cleaned_text"] if final_xml["has_leaked_xml"] else final_content
         return (clean_final.strip() if clean_final else ""), tools_used
 
-    except HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        logger.error(f"NVIDIA API HTTP {e.code} for model {model_id}: {body}")
+    except (HTTPError, NvidiaHttpError) as e:
+        if isinstance(e, NvidiaHttpError) and e.status_code is None:
+            logger.error(f"NVIDIA API request failed for {model_id}: {e}")
+            raise NvidiaChatError(f"No se pudo conectar al API de NVIDIA: {e}", code="URL_ERROR")
+        status_code = e.status_code if isinstance(e, NvidiaHttpError) else e.code
+        body = e.body if isinstance(e, NvidiaHttpError) else e.read().decode("utf-8", errors="replace")
+        logger.error(f"NVIDIA API HTTP {status_code} for model {model_id}: {body}")
 
         # Si el modelo no soporta el parametro tools (HTTP 400), reintentar sin tools
         if (
             not required_initial_tool
-            and e.code == 400
+            and status_code == 400
             and ("tool" in body.lower() or "schema" in body.lower() or "not supported" in body.lower())
         ):
             logger.warning(f"[NvidiaChat] Retrying without tools for {model_name}...")
-            payload_no_tools = json.dumps({
+            payload_no_tools = {
                 "model": model_id,
                 "messages": initial_messages,
                 **sampling,
                 "max_tokens": effective_max_tokens,
                 **request_options,
-            }).encode("utf-8")
-            req_retry = Request(url, data=payload_no_tools, headers=headers, method="POST")
+            }
             try:
-                with urlopen(req_retry, timeout=timeout) as resp_retry:
-                    data_retry = json.loads(resp_retry.read().decode("utf-8"))
-                    content_retry = data_retry.get("choices", [{}])[0].get("message", {}).get("content", "")
-                    return content_retry.strip(), []
+                data_retry = _post_chat(url, payload_no_tools, headers, timeout)
+                content_retry = data_retry.get("choices", [{}])[0].get("message", {}).get("content", "")
+                return content_retry.strip(), []
             except Exception as retry_err:
                 logger.error(f"[NvidiaChat] Retry without tools also failed: {retry_err}")
 
@@ -216,8 +233,8 @@ def nvidia_chat(
         except Exception:
             detail = body[:200] if body else ""
         raise NvidiaChatError(
-            f"Error del modelo {model_name} (HTTP {e.code}): {detail or 'Error desconocido del API'}",
-            code=f"HTTP_{e.code}"
+            f"Error del modelo {model_name} (HTTP {status_code}): {detail or 'Error desconocido del API'}",
+            code=f"HTTP_{status_code}"
         )
     except URLError as e:
         logger.error(f"NVIDIA API request failed for {model_id}: {e.reason}")

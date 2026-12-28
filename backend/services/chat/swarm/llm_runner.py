@@ -1,16 +1,14 @@
 """Cliente ligero non-streaming para invocar modelos LLM por agente del Enjambre."""
 
-import json
 import logging
 from typing import Any, Dict
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 from services.chat.config import (
     AVAILABLE_MODELS,
     NVIDIA_API_BASE,
     get_api_key,
 )
+from services.chat.nvidia_http import NvidiaHttpError, post_chat_json
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +69,12 @@ def run_agent_llm_step(
         payload.update(model_cfg["request_options"])
 
     try:
-        req = Request(
+        raw = post_chat_json(
             url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
+            payload,
+            headers,
+            timeout=float(timeout),
         )
-        with urlopen(req, timeout=float(timeout)) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
         choices = raw.get("choices") or []
         msg = choices[0].get("message", {}) if choices else {}
         content = (msg.get("content") or "").strip()
@@ -102,7 +98,7 @@ def run_agent_llm_step(
             "mode": "llm",
             "reason": None,
         }
-    except (HTTPError, URLError, TimeoutError, Exception) as exc:
+    except (NvidiaHttpError, TimeoutError, Exception) as exc:
         logger.warning("[SwarmLLM] Fallback para %s (%s): %s", resolved_key, model_id, exc)
         return {
             "ok": False,
