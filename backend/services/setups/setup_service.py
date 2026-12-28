@@ -398,13 +398,6 @@ def modify_trading_setup(
     if not tp2_valid:
         raise ValueError(tp2_error)
 
-    market, provider, timeframe = resolve_setup_market_context(
-        symbol=symbol,
-        market=market,
-        provider=provider,
-        timeframe=timeframe,
-    )
-
     risk_amt = updates.get("risk_amount", current.get("risk_amount"))
     risk_pct = updates.get("risk_percent", current.get("risk_percent"))
 
@@ -437,10 +430,41 @@ def modify_trading_setup(
         k: v for k, v in metrics.items()
         if k in ("risk_amount", "risk_percent", "reward_amount", "rr_ratio")
     })
+    # El modelo envía 'management'; el store lo persiste como 'management_rules'.
+    if "management" in merged_updates:
+        _mgmt = merged_updates.pop("management")
+        if _mgmt is not None and "management_rules" not in merged_updates:
+            merged_updates["management_rules"] = _mgmt
     if "management_rules" in merged_updates:
         merged_updates["management_rules"] = normalize_management_rules(merged_updates["management_rules"])
 
     updated = setups_store.update_setup(setup_id, owner_id, merged_updates)
+
+    # Si el setup está ACTIVATED con orden viva en Kraken y cambió el stop_loss,
+    # sincronizar el SL en el exchange (moverlo para proteger la ganancia).
+    # Best-effort: un fallo de sincronización no revierte la edición del setup.
+    if (
+        updated
+        and str(updated.get("status") or "").upper() == "ACTIVATED"
+        and "stop_loss" in updates
+    ):
+        _old_stop = current.get("stop_loss")
+        try:
+            _sl_changed = _old_stop is None or abs(float(_old_stop) - stop_loss) > 1e-9
+        except (TypeError, ValueError):
+            _sl_changed = True
+        if _sl_changed:
+            try:
+                from services.execution import sync_stop_loss
+                sync_res = sync_stop_loss(updated, stop_loss)
+                if not sync_res.get("synced"):
+                    logger.info(
+                        f"[SetupService] SL no sincronizado en Kraken: {sync_res.get('reason')}"
+                    )
+                updated = {**(updated or {}), "stop_loss_sync": sync_res}
+            except Exception as exc:
+                logger.warning(f"[SetupService] sync_stop_loss falló: {exc}")
+
     if updated and updated.get("status") == "PENDING":
         try:
             eval_res = evaluate_setup_lifecycle(updated, fetch_fn=fetch_fn)

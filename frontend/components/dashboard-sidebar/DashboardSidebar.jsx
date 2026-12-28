@@ -7,6 +7,7 @@ import { toast } from "sonner"
 
 // Hooks de lógica desacoplada
 import { useWatchlistPrices } from "./hooks/useWatchlistPrices"
+import { usePortfolioBadge } from "./hooks/usePortfolioBadge"
 import { get24hChangeFromHistory } from "./utils"
 
 // Componentes modulares de interfaz
@@ -53,6 +54,8 @@ export default function DashboardSidebar({
   // Lógica desacoplada en hooks especializados
   const { livePrices } = useWatchlistPrices(moneda?.symbol)
   const setupsManager = useSetups({ activeSymbol: moneda?.symbol, enabled: isAuthenticated })
+  // Equity real de la cuenta Kraken para el badge del Portafolio (ligero: 1 endpoint).
+  const portfolioBadge = usePortfolioBadge({ enabled: isAuthenticated })
 
   // Cálculo del cambio 24h real del activo actualmente seleccionado
   const active24hChange = useMemo(() => {
@@ -145,7 +148,8 @@ export default function DashboardSidebar({
             onScrollTo={scrollTo}
             onOpenAlerts={() => setShowAlertsModal(true)}
             onOpenPortfolio={() => setShowPortfolioModal(true)}
-            activeAlertsCount={setupsManager.activeCount}
+            activeAlertsCount={setupsManager.totalCount}
+            portfolioEquity={portfolioBadge.equity}
           />
 
           {/* Separador entre Herramientas & IA y Top Mercados */}

@@ -43,6 +43,10 @@ def _ensure_columns(conn):
                 "ALTER TABLE execution_orders ADD COLUMN IF NOT EXISTS "
                 "margin_usd DOUBLE PRECISION"
             )
+            cur.execute(
+                "ALTER TABLE execution_orders ADD COLUMN IF NOT EXISTS "
+                "sl_txid TEXT"
+            )
         conn.commit()
         _COLUMNS_CHECKED = True
     except Exception as exc:
@@ -114,6 +118,7 @@ def record_order(
     status: str = "PENDING",
     kraken_txid: Optional[str] = None,
     kraken_related_txids: Optional[List[str]] = None,
+    sl_txid: Optional[str] = None,
     error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Registra una orden ejecutada. Lanza si ya existe una para el setup."""
@@ -128,12 +133,12 @@ def record_order(
                 id, owner_id, setup_id, bot_id, symbol, market, kraken_pair,
                 direction, order_type, quantity, entry_price, stop_loss,
                 take_profit, leverage, margin_usd, status, kraken_txid,
-                kraken_related_txids, error, sent_at
+                kraken_related_txids, sl_txid, error, sent_at
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s,
                 %s, %s, %s, %s, %s,
-                %s::jsonb, %s, NOW()
+                %s::jsonb, %s, %s, NOW()
             )
             RETURNING *
             """,
@@ -156,6 +161,7 @@ def record_order(
                 str(status).upper(),
                 kraken_txid,
                 related_json,
+                sl_txid,
                 error,
             ),
         )
@@ -228,6 +234,59 @@ def link_related_txids(order_id: Any, txids: List[str]) -> Optional[Dict[str, An
             "UPDATE execution_orders SET kraken_related_txids = %s::jsonb, "
             "updated_at = NOW() WHERE id = %s RETURNING *",
             (json.dumps(txids or []), order_uuid),
+        )
+        row = cur.fetchone()
+        conn.commit()
+        return serialize_order(row)
+
+
+def update_order_stop_loss(
+    order_id: Any,
+    new_stop_loss: float,
+    new_sl_txid: Optional[str] = None,
+    drop_old_sl: bool = True,
+) -> Optional[Dict[str, Any]]:
+    """Actualiza el stop-loss de una orden ya ejecutada (movimiento de SL).
+
+    Además de `stop_loss`/`sl_txid`, gestiona `kraken_related_txids` para que el
+    reconciler siga limpiando las protecciones correctas cuando el setup termine:
+      - `drop_old_sl=True` (cancelación del SL anterior exitosa): sustituye el
+        txid viejo por el nuevo en la lista.
+      - `drop_old_sl=False` (la cancelación del SL viejo falló): conserva el viejo
+        en la lista para que el reconciler reintente cerrarlo (no huérfanos).
+    """
+    order_uuid = normalize_uuid(order_id)
+    with _get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT kraken_related_txids, sl_txid FROM execution_orders WHERE id = %s",
+            (order_uuid,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+
+        related = row.get("kraken_related_txids")
+        if isinstance(related, str):
+            try:
+                related = json.loads(related)
+            except Exception:
+                related = []
+        if not isinstance(related, list):
+            related = []
+
+        old_sl = row.get("sl_txid")
+        if new_sl_txid:
+            if old_sl:
+                related = [new_sl_txid if t == old_sl else t for t in related]
+            if new_sl_txid not in related:
+                # Fila legacy sin sl_txid: no perder el rastro del nuevo SL.
+                related = [new_sl_txid] + related
+
+        cur.execute(
+            "UPDATE execution_orders SET stop_loss = %s, sl_txid = %s, "
+            "kraken_related_txids = %s::jsonb, updated_at = NOW() "
+            "WHERE id = %s RETURNING *",
+            (float(new_stop_loss), new_sl_txid, json.dumps(related), order_uuid),
         )
         row = cur.fetchone()
         conn.commit()

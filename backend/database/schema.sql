@@ -241,6 +241,8 @@ CREATE TABLE IF NOT EXISTS execution_orders (
     )),
     kraken_txid TEXT,
     kraken_related_txids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    -- txid de la orden de protección stop-loss viva (para poder moverla/re-colocarla).
+    sl_txid TEXT,
     avg_fill_price DOUBLE PRECISION,
     protections_closed BOOLEAN NOT NULL DEFAULT FALSE,
     error TEXT,

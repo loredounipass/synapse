@@ -22,6 +22,7 @@ from services.kraken_execution import (
     edit_order,
     get_balances,
     get_closed_orders,
+    get_fees,
     get_ledger_entries,
     get_open_orders,
     get_portfolio_summary,
@@ -147,6 +148,24 @@ def handle_kraken_get_executions(args, owner_id):
         return _fail("kraken_get_executions", exc)
 
 
+def handle_kraken_get_fees(args, owner_id):
+    """Comisiones maker (limit) / taker (market) de Kraken vía TradeVolume.
+
+    Kraken centralizó las comisiones: este endpoint (clave spot, permiso Query
+    Funds) es la fuente autoritativa para spot y futuros. Devuelve la tasa
+    actual del usuario según su volumen de 30 días y la tabla de niveles.
+    """
+    symbol = str(args.get("symbol") or "").strip().upper() or None
+    include_schedule = args.get("include_schedule", True)
+    market = "crypto_perp" if (symbol and symbol.endswith("-PERP")) else "crypto"
+    try:
+        data = get_fees(symbol=symbol, market=market, fee_schedule=bool(include_schedule))
+        _audit(owner_id, "kraken_get_fees", "TradeVolume", symbol=symbol)
+        return _ok("kraken_get_fees", data)
+    except KrakenExecutionError as exc:
+        return _fail("kraken_get_fees", exc)
+
+
 # ─────────────────────── Escritura (confirmada) ────────────────────────
 
 def handle_kraken_cancel_order(args, owner_id):
@@ -264,6 +283,7 @@ KRAKEN_TOOL_HANDLERS = {
     "kraken_get_ledger": handle_kraken_get_ledger,
     "kraken_get_bots": handle_kraken_get_bots,
     "kraken_get_executions": handle_kraken_get_executions,
+    "kraken_get_fees": handle_kraken_get_fees,
     "kraken_cancel_order": handle_kraken_cancel_order,
     "kraken_edit_order": handle_kraken_edit_order,
     "kraken_place_order": handle_kraken_place_order,

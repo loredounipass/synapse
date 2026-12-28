@@ -19,6 +19,7 @@ from services.execution.execution_service import (
     on_setup_activated,
     on_setup_not_executed,
     set_execution_emitter,
+    sync_stop_loss,
 )
 from services.execution.execution_reconciler import (
     cleanup_orphan_protections,
@@ -35,6 +36,7 @@ __all__ = [
     "build_futures_entry_order", "build_futures_protection_orders",
     "build_futures_leverage", "compute_futures_size", "protection_expiretm",
     "on_setup_activated", "on_setup_not_executed", "set_execution_emitter",
+    "sync_stop_loss",
     "reconcile_once", "cleanup_orphan_protections",
     "ensure_bot_for_setup", "stop_bot_for_setup",
 ]

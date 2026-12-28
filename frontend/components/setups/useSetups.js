@@ -153,6 +153,8 @@ export function useSetups({ activeSymbol = null, enabled = true } = {}) {
 
   const activeCount = setups.filter((s) => s.status === "PENDING").length
   const activatedCount = setups.filter((s) => s.status === "ACTIVATED").length
+  // Total de setups del usuario (el badge del sidebar cuenta "cuántos setups tengo").
+  const totalCount = setups.length
 
   return {
     setups,
@@ -161,6 +163,7 @@ export function useSetups({ activeSymbol = null, enabled = true } = {}) {
     evaluatingId,
     activeCount,
     activatedCount,
+    totalCount,
     newlyActivatedSetup,
     dismissActivationAlert: () => setNewlyActivatedSetup(null),
     handleCreate,

@@ -64,6 +64,10 @@ from services.kraken_execution.kraken_trades import (
     get_ledger_entries,
     get_trades_history,
 )
+from services.kraken_execution.kraken_fees import (
+    get_fees,
+    get_trade_volume,
+)
 from services.kraken_execution.kraken_ws_client import (
     KrakenWsClient,
     KrakenWsTokenManager,
@@ -99,6 +103,7 @@ __all__ = [
     "add_order", "cancel_all_orders", "cancel_order", "edit_order",
     "get_closed_orders", "get_open_orders", "map_kraken_status",
     "get_ledger_entries", "get_trades_history",
+    "get_fees", "get_trade_volume",
     "KrakenWsClient", "KrakenWsTokenManager", "WS_AUTH_URL",
     "WS_TRANSPORT_ERROR_CODES", "get_default_ws_client",
     "cancel_order_router", "submit_order", "ws_pair_from_symbol",

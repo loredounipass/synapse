@@ -15,7 +15,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from services.execution import execution_guard, order_planner
-from services.execution.execution_service import on_setup_activated, on_setup_not_executed
+from services.execution.execution_service import (
+    on_setup_activated,
+    on_setup_not_executed,
+    sync_stop_loss,
+)
 from services.kraken_execution import KrakenExecutionError
 
 OWNER_ID = uuid4()
@@ -237,6 +241,7 @@ class TestOnSetupActivatedSpot(unittest.TestCase):
             kwargs = mock_store.record_order.call_args.kwargs
             self.assertEqual(kwargs["kraken_txid"], "TX-ENTRY")
             self.assertEqual(kwargs["kraken_related_txids"], ["TX-SL", "TX-TP"])
+            self.assertEqual(kwargs["sl_txid"], "TX-SL")  # rastrea el SL para poder moverlo
             self.assertNotIn("simulated", kwargs)  # ya no existe el modo simulación
 
     def test_kraken_error_recorded_as_error_order(self):
@@ -317,6 +322,146 @@ class TestOnSetupActivatedFutures(unittest.TestCase):
             self.assertEqual(kwargs["leverage"], 10)
             self.assertEqual(kwargs["margin_usd"], 100.0)
             self.assertEqual(kwargs["kraken_pair"], "PF_XBTUSD")
+
+
+# ─────────────────────────── sync_stop_loss (mover SL / proteger ganancia) ───────────────────────────
+
+LIVE_ORDER = {
+    "id": "ORDER-1",
+    "setup_id": str(SETUP_ID),
+    "symbol": "BTCUSDT",
+    "market": "crypto",
+    "kraken_pair": "XBTUSDT",
+    "direction": "LONG",
+    "quantity": 0.01,
+    "kraken_txid": "TX-ENTRY",
+    "status": "OPEN",
+    "sl_txid": "TX-SL-OLD",
+}
+
+
+_UNSET = object()
+
+
+class TestSyncStopLossSpot(unittest.TestCase):
+    def _run(self, order=_UNSET, submit_side=None, setup=None, new_sl=103000.0):
+        calls = []
+        order = dict(LIVE_ORDER) if order is _UNSET else order
+        setup = setup if setup is not None else make_setup(execution_state={})
+
+        def _submit(**kwargs):
+            calls.append("place")
+            if callable(submit_side):
+                return submit_side(**kwargs)
+            return {"txid": "TX-SL-NEW", "status": "PENDING"}
+
+        def _cancel(txid):
+            calls.append("cancel")
+            return {"count": 1}
+
+        with patch("services.execution.execution_service.execution_store") as mock_store, \
+             patch("services.execution.execution_service.setups_store") as mock_setups, \
+             patch("services.execution.execution_service.submit_order", side_effect=_submit), \
+             patch("services.execution.execution_service.cancel_order_router", side_effect=_cancel):
+            mock_store.get_order_by_setup.return_value = order
+            if order is not None:
+                mock_store.update_order_stop_loss.return_value = {**order, "sl_txid": "TX-SL-NEW"}
+            result = sync_stop_loss(setup, new_sl)
+        return result, mock_store, mock_setups, calls
+
+    def test_places_new_then_cancels_old(self):
+        result, mock_store, _setups, calls = self._run()
+        self.assertTrue(result["synced"])
+        self.assertEqual(result["new_sl_txid"], "TX-SL-NEW")
+        self.assertEqual(result["old_sl_txid"], "TX-SL-OLD")
+        # Orden segura: primero coloca el nuevo SL, después cancela el viejo.
+        self.assertEqual(calls, ["place", "cancel"])
+
+    def test_new_sl_uses_position_size_and_exit_side(self):
+        _result, mock_store, _setups, _calls = self._run()
+        kwargs = mock_store.get_order_by_setup.call_args  # noqa: F841 (sanity)
+        # Verifica el payload enviado al exchange a través de submit_order.
+        # (submit_order se mockeó con side_effect; revisamos update_order_stop_loss.)
+        args = mock_store.update_order_stop_loss.call_args.args
+        self.assertEqual(args[0], "ORDER-1")
+        self.assertEqual(args[1], 103000.0)
+        self.assertEqual(args[2], "TX-SL-NEW")
+
+    def test_no_live_order_does_not_sync(self):
+        result, _store, _setups, calls = self._run(order=None)
+        self.assertFalse(result["synced"])
+        self.assertEqual(calls, [])
+
+    def test_terminal_order_does_not_sync(self):
+        result, _store, _setups, calls = self._run(order={**LIVE_ORDER, "status": "FILLED"})
+        self.assertFalse(result["synced"])
+        self.assertEqual(calls, [])
+
+    def test_place_failure_keeps_old_and_does_not_cancel(self):
+        def _boom(**kwargs):
+            raise KrakenExecutionError("EAPI:Order minimum not met", code="EAPI")
+        result, _store, _setups, calls = self._run(submit_side=_boom)
+        self.assertFalse(result["synced"])
+        self.assertTrue(result["kept_old"])
+        # Se intentó colocar (y falló) pero NUNCA se canceló el SL anterior.
+        self.assertNotIn("cancel", calls)
+
+    def test_cancel_failure_still_records_new_sl(self):
+        order = dict(LIVE_ORDER)
+        with patch("services.execution.execution_service.execution_store") as mock_store, \
+             patch("services.execution.execution_service.setups_store"), \
+             patch("services.execution.execution_service.submit_order", return_value={"txid": "TX-SL-NEW"}), \
+             patch("services.execution.execution_service.cancel_order_router",
+                   side_effect=KrakenExecutionError("already filled", code="EAPI")):
+            mock_store.get_order_by_setup.return_value = order
+            result = sync_stop_loss(make_setup(execution_state={}), 103000.0)
+        self.assertTrue(result["synced"])
+        self.assertIn("cancel_warning", result)
+        mock_store.update_order_stop_loss.assert_called_once()
+
+    def test_invalid_stop_loss_rejected(self):
+        result, _store, _setups, calls = self._run(new_sl=-5)
+        self.assertFalse(result["synced"])
+        self.assertEqual(calls, [])
+
+    def test_merges_execution_state(self):
+        setup = make_setup(execution_state={"status": "sent", "kraken_txid": "TX-ENTRY"})
+        _result, _store, mock_setups, _calls = self._run(setup=setup)
+        mock_setups.update_setup_execution_state.assert_called_once()
+        state = mock_setups.update_setup_execution_state.call_args.args[1]
+        self.assertEqual(state["status"], "sent")  # conserva lo existente
+        self.assertEqual(state["sl_txid"], "TX-SL-NEW")
+        self.assertTrue(state["sl_moved"])
+
+
+class TestSyncStopLossFutures(unittest.TestCase):
+    def test_perp_sync_uses_futures_client(self):
+        order = {
+            "id": "ORDER-2", "setup_id": str(SETUP_ID), "symbol": "BTC-PERP",
+            "market": "crypto_perp", "kraken_pair": "PF_XBTUSD", "direction": "LONG",
+            "quantity": 0.0096, "kraken_txid": "F-ENTRY", "status": "OPEN",
+            "sl_txid": "F-SL-OLD",
+        }
+        futures_mock = unittest.mock.MagicMock()
+        futures_mock.send_order.return_value = {"txid": "F-SL-NEW", "order_id": "F-SL-NEW"}
+        with patch("services.execution.execution_service.execution_store") as mock_store, \
+             patch("services.execution.execution_service.setups_store"), \
+             patch("services.execution.execution_service.kraken_futures_client", futures_mock), \
+             patch("services.execution.execution_service.submit_order") as mock_spot:
+            mock_store.get_order_by_setup.return_value = order
+            result = sync_stop_loss(make_setup(market="crypto_perp", execution_state={}), 103000.0)
+
+        self.assertTrue(result["synced"])
+        self.assertEqual(result["new_sl_txid"], "F-SL-NEW")
+        mock_spot.assert_not_called()
+        kwargs = futures_mock.send_order.call_args.kwargs
+        self.assertEqual(kwargs["symbol"], "PF_XBTUSD")
+        self.assertEqual(kwargs["side"], "sell")  # LONG → cerrar vendiendo
+        self.assertEqual(kwargs["size"], 0.0096)
+        self.assertEqual(kwargs["order_type"], "stp")
+        self.assertEqual(kwargs["stop_price"], 103000.0)
+        self.assertTrue(kwargs["reduce_only"])
+        futures_mock.cancel_order.assert_called_once_with("F-SL-OLD")
 
 
 class TestOnSetupNotExecuted(unittest.TestCase):

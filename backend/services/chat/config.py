@@ -376,19 +376,40 @@ BASE_CHAT_TOOLS = [
         "type": "function",
         "function": {
             "name": "update_trading_setup",
-            "description": "Modifica los niveles o condiciones de un setup existente.",
+            "description": "REEDITA un setup ya creado (cualquier campo). Úsala para ajustar niveles, condiciones o parámetros de ejecución de un setup existente — p.ej. MOVER EL STOP LOSS PARA PROTEGER LA GANENCIA (trailing/break-even) cuando el precio va a favor, cambiar el take-profit, la cantidad, el apalancamiento, etc. Solo `setup_id` es obligatorio; envía únicamente los campos a cambiar. Si el setup ya está ACTIVATED con orden viva en Kraken y cambias el stop_loss, el stop en el exchange se sincroniza automáticamente.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "setup_id": {
                         "type": "string",
-                        "description": "UUID del setup a modificar"
+                        "description": "UUID del setup a reeditar"
                     },
-                    "entry_price": {"type": "number"},
-                    "stop_loss": {"type": "number"},
-                    "take_profit": {"type": "number"},
-                    "conditions": {"type": "array"},
-                    "notes": {"type": "string"}
+                    "entry_price": {"type": "number", "description": "Nuevo precio de entrada"},
+                    "stop_loss": {"type": "number", "description": "Nuevo stop loss (muévelo a favor para proteger la ganancia)"},
+                    "take_profit": {"type": "number", "description": "Nuevo take profit"},
+                    "take_profit_2": {"type": "number", "description": "Nuevo objetivo extendido TP2"},
+                    "direction": {"type": "string", "enum": ["LONG", "SHORT"], "description": "Dirección del setup"},
+                    "conditions": {"type": "array", "description": "Nueva lista de condiciones técnicas (reemplaza la anterior)"},
+                    "notes": {"type": "string", "description": "Nueva tesis/notas"},
+                    "risk_amount": {"type": "number", "description": "Riesgo en $ del trade"},
+                    "risk_percent": {"type": "number", "description": "Riesgo % de la cuenta"},
+                    "order_type": {"type": "string", "enum": ["limit", "market"], "description": "Tipo de orden de ejecución"},
+                    "quantity": {"type": "number", "description": "Cantidad del trade (unidades base / contratos)"},
+                    "execution_enabled": {"type": "boolean", "description": "Activar/desactivar la auto-ejecución en Kraken"},
+                    "leverage": {"type": "number", "description": "Apalancamiento (perpetuos)"},
+                    "margin_usd": {"type": "number", "description": "Margen en USD (perpetuos)"},
+                    "management": {
+                        "type": "object",
+                        "description": "Reglas de gestión activa: {be_enabled, be_trigger_r, partial_enabled, partial_pct, trailing_enabled, trailing_atr_mult}",
+                        "properties": {
+                            "be_enabled": {"type": "boolean"},
+                            "be_trigger_r": {"type": "number"},
+                            "partial_enabled": {"type": "boolean"},
+                            "partial_pct": {"type": "number"},
+                            "trailing_enabled": {"type": "boolean"},
+                            "trailing_atr_mult": {"type": "number"}
+                        }
+                    }
                 },
                 "required": ["setup_id"]
             }
@@ -814,6 +835,21 @@ KRAKEN_TOOLS = [
                 "type": "object",
                 "properties": {
                     "status": {"type": "string", "description": "Opcional. Filtrar por estado (PENDING, OPEN, PARTIALLY_FILLED, FILLED, CANCELED, EXPIRED, ERROR)."},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "kraken_get_fees",
+            "description": "Consulta las COMISIONES (tasas maker/taker) de Kraken para órdenes limit y market. En Kraken: la tasa MAKER aplica a órdenes limit que descansan en el libro (añaden liquidez) y la tasa TAKER a órdenes market (retiran liquidez). Devuelve las comisiones actuales del usuario según su volumen de 30 días, la tabla de niveles y el volumen. Usa el endpoint centralizado TradeVolume (fuente autoritativa para spot y futuros; los endpoints de comisiones de Futures fueron deprecados). Úsala cuando el usuario pregunte por comisiones, tarifas, fees o costos de operar en Kraken.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Opcional. Símbolo para consultar su par (ej: 'BTCUSDT' o 'BTC-PERP'). Si se omite, devuelve el volumen de 30 días sin comisiones por par."},
+                    "include_schedule": {"type": "boolean", "description": "Opcional (default true). Incluir la tabla completa de niveles de comisiones por volumen."},
                 },
                 "additionalProperties": False,
             },

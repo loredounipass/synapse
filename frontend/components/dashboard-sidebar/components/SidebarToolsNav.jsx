@@ -4,6 +4,23 @@ import React from "react"
 import { Bot, Sparkles, BarChart3, Sliders, Bell, Briefcase } from "lucide-react"
 import { SidebarTooltip } from "./SidebarTooltip"
 
+// Formateadores del valor del portafolio (equity real de la cuenta Kraken).
+function fmtCompactUsd(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return "—"
+  const abs = Math.abs(num)
+  if (abs >= 1e9) return `$${(num / 1e9).toFixed(1)}B`
+  if (abs >= 1e6) return `$${(num / 1e6).toFixed(1)}M`
+  if (abs >= 1e3) return `$${(num / 1e3).toFixed(1)}k`
+  return `$${num.toFixed(0)}`
+}
+
+function fmtUsdFull(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return "—"
+  return `$${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
 /**
  * Navegación secundaria: Herramientas de análisis, Woody AI, Velas, Osciladores y Modales
  * Transiciones suaves de ancho y opacidad para evitar distorsión o saltos de iconos.
@@ -15,7 +32,9 @@ export function SidebarToolsNav({
   onOpenAlerts,
   onOpenPortfolio,
   activeAlertsCount = 0,
+  portfolioEquity = null,
 }) {
+  const hasEquity = portfolioEquity != null && Number.isFinite(Number(portfolioEquity))
   return (
     <div className="overflow-hidden">
       {/* Etiqueta de sección con plegado suave */}
@@ -113,7 +132,7 @@ export function SidebarToolsNav({
           <SidebarTooltip
             isCollapsed={isCollapsed}
             label="Alertas Setup"
-            badge={`${activeAlertsCount} activas`}
+            badge={`${activeAlertsCount} setups`}
           />
         </button>
 
@@ -134,10 +153,14 @@ export function SidebarToolsNav({
           >
             <span className="truncate whitespace-nowrap">Portafolio</span>
             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap">
-              +$1.2k
+              {hasEquity ? fmtCompactUsd(portfolioEquity) : "—"}
             </span>
           </div>
-          <SidebarTooltip isCollapsed={isCollapsed} label="Portafolio" badge="+$1,230" />
+          <SidebarTooltip
+            isCollapsed={isCollapsed}
+            label="Portafolio"
+            badge={hasEquity ? fmtUsdFull(portfolioEquity) : "Equity no disponible"}
+          />
         </button>
       </nav>
     </div>
