@@ -106,3 +106,22 @@ def kraken_private_post(endpoint: str, form_fields: dict) -> dict:
         f"Kraken inaccesible tras {MAX_RETRIES} reintentos: {last_error}",
         code="NETWORK",
     )
+
+
+def normalize_keyed_dict(raw, key: str, id_field: str = "txid") -> list:
+    """Aplansa la forma `{id: obj}` (o `[obj]`) que Kraken usa en sus respuestas.
+
+    Kraken devuelve `trades`, `ledger`, `closed` y `open` como DICT indexado por
+    txid/refid (NO como lista). Esto los convierte en LISTA inyectando `id_field`
+    desde la clave del dict, para que el frontend y las tools MCP puedan iterarlos
+    con `.map()` sin crashear. Si el nodo ya es una lista, se devuelve tal cual;
+    si falta o no es ni dict ni lista, devuelve [].
+    """
+    node = (raw or {}).get(key)
+    if isinstance(node, dict):
+        out = []
+        for obj_id, obj in node.items():
+            if isinstance(obj, dict):
+                out.append({**obj, id_field: obj.get(id_field) or obj_id})
+        return out
+    return node if isinstance(node, list) else []

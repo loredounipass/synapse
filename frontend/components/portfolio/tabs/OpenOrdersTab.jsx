@@ -34,7 +34,7 @@ export function OpenOrdersTab({ orders, error, loading, onCancel, onEdit }) {
           {orders.map((order) => {
             const descr = order.descr || {}
             const txid = order.txid
-            const status = (descr.status || "open").toLowerCase()
+            const status = (order.status || descr.status || "open").toLowerCase()
             return (
               <tr key={txid} className="hover:bg-[#0c1420]/60 transition-colors">
                 <td className="px-3.5 py-3 whitespace-nowrap">
@@ -46,7 +46,7 @@ export function OpenOrdersTab({ orders, error, loading, onCancel, onEdit }) {
                     {String(descr.type || "").toUpperCase() || "—"}
                   </span>
                 </td>
-                <td className="px-3.5 py-3 whitespace-nowrap">{fmtNum(descr.volume, 8)}</td>
+                <td className="px-3.5 py-3 whitespace-nowrap">{fmtNum(order.vol ?? descr.volume, 8)}</td>
                 <td className="px-3.5 py-3 whitespace-nowrap">
                   {descr.price ? fmtNum(descr.price) : "Mercado"}
                 </td>

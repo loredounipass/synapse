@@ -31,33 +31,30 @@ export function ClosedOrdersTab({ orders, error, loading }) {
         </thead>
         <tbody className="divide-y divide-[#142335]">
           {orders.map((order, idx) => {
-            const executed = order.executed || {}
             const status = (order.status || "").toLowerCase()
+            const quantity = order.vol_exec ?? order.vol
+            const price = order.price ?? order.descr?.price
             return (
               <tr key={order.txid || idx} className="hover:bg-[#0c1420]/60 transition-colors">
                 <td className="px-3.5 py-3 whitespace-nowrap">
                   <div className="font-bold text-slate-100">{order.descr?.pair || "—"}</div>
-                  <div className="text-[10px] text-slate-500 uppercase">{order.descr?.type || "—"}</div>
+                  <div className="text-[10px] text-slate-500 uppercase">{order.descr?.ordertype || "—"}</div>
                 </td>
                 <td className="px-3.5 py-3 whitespace-nowrap">
                   <span className={`font-bold ${order.descr?.type === "buy" ? "text-emerald-400" : "text-rose-400"}`}>
                     {String(order.descr?.type || "").toUpperCase() || "—"}
                   </span>
                 </td>
+                <td className="px-3.5 py-3 whitespace-nowrap">{fmtNum(quantity, 8)}</td>
                 <td className="px-3.5 py-3 whitespace-nowrap">
-                  {fmtNum(executed.volume ?? order.descr?.volume, 8)}
+                  {price != null && Number(price) !== 0 ? fmtNum(price) : "—"}
                 </td>
-                <td className="px-3.5 py-3 whitespace-nowrap">
-                  {executed.price != null ? fmtNum(executed.price) : order.descr?.price ? fmtNum(order.descr.price) : "—"}
-                </td>
-                <td className="px-3.5 py-3 whitespace-nowrap">
-                  {executed.cost != null ? fmtNum(executed.cost, 2) : "—"}
-                </td>
+                <td className="px-3.5 py-3 whitespace-nowrap">{order.cost != null ? fmtNum(order.cost, 2) : "—"}</td>
                 <td className="px-3.5 py-3 whitespace-nowrap">
                   <StatusBadge status={status.toUpperCase() || "—"} />
                 </td>
                 <td className="px-3.5 py-3 whitespace-nowrap text-slate-500">
-                  {fmtTime(order.closedtm ? order.closedtm * 1000 : null)}
+                  {fmtTime(order.closetm ? order.closetm * 1000 : null)}
                 </td>
               </tr>
             )

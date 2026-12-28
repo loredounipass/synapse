@@ -40,7 +40,7 @@ export function LedgerTab({ ledger, error, loading }) {
         </thead>
         <tbody className="divide-y divide-[#142335]">
           {ledger.map((entry, idx) => {
-            const change = Number(entry.change ?? 0)
+            const change = Number(entry.amount ?? 0)
             const isPositive = change >= 0
             return (
               <tr key={entry.id || idx} className="hover:bg-[#0c1420]/60 transition-colors">

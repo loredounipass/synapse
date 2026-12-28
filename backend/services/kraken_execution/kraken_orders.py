@@ -8,7 +8,10 @@ Create & Modify Orders, Cancel & Close Orders.
   - la tool MCP kraken_place_order bajo confirmación explícita del usuario.
 """
 
-from services.kraken_execution.kraken_client import kraken_private_post
+from services.kraken_execution.kraken_client import (
+    kraken_private_post,
+    normalize_keyed_dict,
+)
 
 # Estados canónicos internos -> valor Kraken de descr.status
 STATUS_MAP = {
@@ -34,22 +37,32 @@ def map_kraken_status(raw_status) -> str:
 
 
 def get_open_orders(txid=None) -> dict:
-    """Órdenes abiertas (endpoint OpenOrders)."""
+    """Órdenes abiertas (endpoint OpenOrders).
+
+    Kraken devuelve `open` como DICT indexado por txid; se aplana a LISTA
+    (inyectando txid) para que el frontend pueda iterarlo con `.map()`.
+    """
     fields = {"txid": txid} if txid else {}
     result = kraken_private_post("OpenOrders", fields) or {}
-    open_orders = result.get("open") or []
+    open_orders = normalize_keyed_dict(result, "open", "txid")
     return {"open": open_orders, "count": len(open_orders)}
 
 
 def get_closed_orders(txid=None, trade_token=None) -> dict:
-    """Órdenes cerradas/históricas (endpoint OrdersInfo)."""
+    """Órdenes cerradas/históricas (endpoint ClosedOrders).
+
+    Kraken devuelve `closed` como DICT indexado por txid; se aplana a LISTA
+    (inyectando txid). `ClosedOrders` es el endpoint de historial y no filtra
+    por txid en el API, así que el filtro por `txid` se aplica en Python.
+    """
     fields = {}
-    if txid:
-        fields["txid"] = txid if isinstance(txid, list) else [txid]
     if trade_token:
         fields["trade_token"] = trade_token
-    result = kraken_private_post("OrdersInfo", fields) or {}
-    closed = result.get("closed") or []
+    result = kraken_private_post("ClosedOrders", fields) or {}
+    closed = normalize_keyed_dict(result, "closed", "txid")
+    if txid:
+        wanted = txid if isinstance(txid, list) else [txid]
+        closed = [o for o in closed if o.get("txid") in wanted]
     return {"closed": closed, "count": len(closed)}
 
 
