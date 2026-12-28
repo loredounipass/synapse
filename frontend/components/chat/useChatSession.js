@@ -85,6 +85,50 @@ export function isDeepAnalysisPrompt(prompt, meta = null) {
   return MARKET_ANALYSIS_RE.test(cleaned)
 }
 
+const STREAM_TRUNCATION_WARNING_RE =
+  /(l[ií]mite de tokens del modelo|interrumpi[oó] antes de completar la respuesta|cerr[oó] antes de completar la respuesta)/i
+
+/**
+ * Extrae eventos SSE `data: {...}` de un buffer acumulado.
+ * Con `flush: true` procesa también el bloque residual al cerrarse el stream.
+ */
+export function extractSseEventsFromBuffer(buffer, { flush = false } = {}) {
+  const raw = typeof buffer === "string" ? buffer : ""
+  const blocks = raw.split("\n\n")
+  const remainder = flush ? "" : (blocks.pop() || "")
+  const events = []
+
+  for (const block of blocks) {
+    if (!block) continue
+    const lines = block.split("\n")
+    for (const line of lines) {
+      const trimmedLine = line.trim()
+      if (!trimmedLine.startsWith("data: ")) continue
+      const jsonStr = trimmedLine.slice(6).trim()
+      if (!jsonStr || jsonStr === "[DONE]") continue
+      try {
+        events.push(JSON.parse(jsonStr))
+      } catch {
+        // Ignorar JSON parcial o malformado
+      }
+    }
+  }
+
+  return { events, remainder }
+}
+
+/**
+ * Si el stream SSE terminó sin evento `done`, añade un aviso explícito al
+ * contenido parcial salvo que el backend ya haya emitido una advertencia de corte.
+ */
+export function finalizeStreamContent(content, sawDone) {
+  const text = typeof content === "string" ? content : ""
+  if (!text || sawDone || STREAM_TRUNCATION_WARNING_RE.test(text)) {
+    return text
+  }
+  return `${text}\n\n> ⚠️ La conexión con el servidor se cerró antes de completar la respuesta.`
+}
+
 /**
  * Custom hook que centraliza toda la lógica de estado, sesiones,
  * streaming, telemetría y llamadas al backend para el agente Woody.
@@ -699,23 +743,35 @@ export function useChatSession({
     const controller = new AbortController()
     abortRef.current = controller
 
-    // Watchdog de estancamiento: si el stream SSE deja de emitir bytes durante
-    // STALL_MS (backend colgado o busqueda muy lenta), abortamos y avisamos en
-    // lugar de dejar el spinner girando indefinidamente.
+    // Watchdog de dos niveles:
+    // 1) STALL_MS (90s): aborta si no llega ni un byte (red/servidor congelado).
+    // 2) DATA_PROGRESS_STALL_MS (180s): aborta si solo llegan `: keepalive` sin
+    //    ningún evento `data:` real (evita giro infinito si NVIDIA agota reintentos).
     let stalled = false
     let stallTimer = null
+    let dataProgressTimer = null
     const STALL_MS = 90000
-    const resetStall = () => {
+    const DATA_PROGRESS_STALL_MS = 180000
+    const triggerStallAbort = () => {
+      stalled = true
+      controller.abort()
+    }
+    const resetStall = ({ hasDataEvent = false } = {}) => {
       if (stallTimer) clearTimeout(stallTimer)
-      stallTimer = setTimeout(() => {
-        stalled = true
-        controller.abort()
-      }, STALL_MS)
+      stallTimer = setTimeout(triggerStallAbort, STALL_MS)
+      if (hasDataEvent || !dataProgressTimer) {
+        if (dataProgressTimer) clearTimeout(dataProgressTimer)
+        dataProgressTimer = setTimeout(triggerStallAbort, DATA_PROGRESS_STALL_MS)
+      }
     }
     const clearStall = () => {
       if (stallTimer) {
         clearTimeout(stallTimer)
         stallTimer = null
+      }
+      if (dataProgressTimer) {
+        clearTimeout(dataProgressTimer)
+        dataProgressTimer = null
       }
     }
     let pacerActive = false
@@ -791,6 +847,7 @@ export function useChatSession({
       let accumulatedContent = ""
       let memoryMeta = []
       let clearedThinking = false
+      let sawDone = false
 
       // Smooth Token Delivery Pacer:
       // Dosifica la revelación del texto a velocidad natural de lectura (estilo Claude / ChatGPT).
@@ -847,131 +904,129 @@ export function useChatSession({
       // Arranca el loop del pacer de streaming suave
       streamRafRef.current = requestAnimationFrame(pacerTick)
 
+      const processParsedEvent = (parsed) => {
+        if (!parsed || typeof parsed !== "object") return false
+        if (parsed.type === "thought" && parsed.chunk) {
+          accumulatedThought += parsed.chunk
+          setStreamingThought(accumulatedThought)
+        } else if (parsed.type === "content" && parsed.chunk) {
+          if (!clearedThinking) {
+            clearedThinking = true
+            setIsThinking(false)
+          }
+          setSubagentsRunning(false)
+          setIsTyping(true)
+          targetContent += parsed.chunk
+          accumulatedContent += parsed.chunk
+        } else if (parsed.type === "agent_status" && parsed.agent && parsed.status) {
+          const key = String(parsed.agent).toLowerCase()
+          setAgentStatuses((prev) => ({
+            ...prev,
+            [key]: parsed.status,
+          }))
+          if (parsed.detail) {
+            setAgentDetails((prev) => ({ ...prev, [key]: String(parsed.detail) }))
+          } else {
+            setAgentDetails((prev) => {
+              if (!(key in prev)) return prev
+              const next = { ...prev }
+              delete next[key]
+              return next
+            })
+          }
+        } else if (parsed.type === "swarm_handoff") {
+          memoryMeta.push({ ...parsed, tool: "swarm_handoff", name: "swarm_handoff" })
+          setAgentStatuses((prev) => {
+            const next = { ...prev }
+            ;(parsed.specialists_failed || []).forEach((tf) => {
+              const k = String(tf).toLowerCase()
+              if (k in next) next[k] = "error"
+            })
+            ;(parsed.specialists_completed || []).forEach((tf) => {
+              const k = String(tf).toLowerCase()
+              if (k in next && next[k] !== "error") next[k] = "done"
+            })
+            if (parsed.web_enabled) {
+              if (parsed.web_error) next.web = "error"
+              else if (parsed.web_completed) next.web = "done"
+            }
+            return next
+          })
+          if (parsed.web_error) {
+            setAgentDetails((prev) => ({ ...prev, web: String(parsed.web_error) }))
+          }
+        } else if (parsed.type === "swarm_confirmation_required") {
+          streamFinished = true
+          sawDone = true
+          setPendingSwarmPrompt(trimmed)
+          setPendingSwarmMeta(meta)
+          setMessages((prev) => [
+            ...prev.filter((m) => m.type !== "swarm_confirmation"),
+            {
+              role: "assistant",
+              type: "swarm_confirmation",
+              content: "",
+              timestamp: Date.now(),
+            },
+          ])
+          setLoading(false)
+          setIsThinking(false)
+          setSubagentsRunning(false)
+          setAgentStatuses(DEFAULT_AGENT_STATUSES)
+          setAgentDetails({})
+          return true
+        } else if (parsed.type === "tool") {
+          memoryMeta.push(parsed)
+        } else if (
+          parsed.type === "sandbox_action" ||
+          parsed.type === "sandbox_agent_start" ||
+          parsed.type === "sandbox_focus_file" ||
+          parsed.type === "sandbox_code_delta" ||
+          parsed.type === "sandbox_exec_start" ||
+          parsed.type === "sandbox_output_delta"
+        ) {
+          onSandboxAction?.(parsed)
+        } else if (parsed.type === "setup_params_updated") {
+          if (parsed.profile) {
+            onSetupParamsUpdated?.(parsed.profile)
+          }
+        } else if (parsed.type === "session_renamed") {
+          setSessions((prev) => prev.map((session) =>
+            session.id === parsed.session_id
+              ? { ...session, title: parsed.title }
+              : session
+          ))
+        } else if (parsed.type === "done") {
+          sawDone = true
+          setSubagentsRunning(false)
+          if (parsed.memory_accessed) {
+            memoryMeta = parsed.memory_accessed
+          }
+        } else if (parsed.type === "error") {
+          setSubagentsRunning(false)
+          throw new Error(parsed.error || "Error en streaming")
+        }
+        return false
+      }
+
       resetStall()
       while (true) {
         const { done, value } = await reader.read()
-        if (done) break
-        resetStall()
-        buffer += decoder.decode(value, { stream: true })
-        const events = buffer.split("\n\n")
-        buffer = events.pop() || ""
-
-        for (const evt of events) {
-          const lines = evt.split("\n")
-          for (const line of lines) {
-            const trimmedLine = line.trim()
-            if (!trimmedLine.startsWith("data: ")) continue
-            const jsonStr = trimmedLine.slice(6).trim()
-            if (!jsonStr || jsonStr === "[DONE]") continue
-            let parsed
-            try {
-              parsed = JSON.parse(jsonStr)
-            } catch {
-              continue
-            }
-            if (parsed.type === "thought" && parsed.chunk) {
-              accumulatedThought += parsed.chunk
-              setStreamingThought(accumulatedThought)
-            } else if (parsed.type === "content" && parsed.chunk) {
-              if (!clearedThinking) {
-                clearedThinking = true
-                setIsThinking(false)
-              }
-              setSubagentsRunning(false)
-              setIsTyping(true)
-              targetContent += parsed.chunk
-              accumulatedContent += parsed.chunk
-            } else if (parsed.type === "agent_status" && parsed.agent && parsed.status) {
-              const key = String(parsed.agent).toLowerCase()
-              setAgentStatuses((prev) => ({
-                ...prev,
-                [key]: parsed.status,
-              }))
-              // Conserva el motivo del fallo (si viene) para el tooltip; si el
-              // agente vuelve a un estado sano, limpia el detalle obsoleto.
-              if (parsed.detail) {
-                setAgentDetails((prev) => ({ ...prev, [key]: String(parsed.detail) }))
-              } else {
-                setAgentDetails((prev) => {
-                  if (!(key in prev)) return prev
-                  const next = { ...prev }
-                  delete next[key]
-                  return next
-                })
-              }
-            } else if (parsed.type === "swarm_handoff") {
-              memoryMeta.push({ ...parsed, tool: "swarm_handoff", name: "swarm_handoff" })
-              // Backstop: garantiza que los agentes que fallaron queden en ROJO
-              // aunque algún evento agent_status individual se haya perdido.
-              setAgentStatuses((prev) => {
-                const next = { ...prev }
-                ;(parsed.specialists_failed || []).forEach((tf) => {
-                  const k = String(tf).toLowerCase()
-                  if (k in next) next[k] = "error"
-                })
-                ;(parsed.specialists_completed || []).forEach((tf) => {
-                  const k = String(tf).toLowerCase()
-                  if (k in next && next[k] !== "error") next[k] = "done"
-                })
-                if (parsed.web_enabled) {
-                  if (parsed.web_error) next.web = "error"
-                  else if (parsed.web_completed) next.web = "done"
-                }
-                return next
-              })
-              if (parsed.web_error) {
-                setAgentDetails((prev) => ({ ...prev, web: String(parsed.web_error) }))
-              }
-            } else if (parsed.type === "swarm_confirmation_required") {
-              streamFinished = true
-              setPendingSwarmPrompt(trimmed)
-              setPendingSwarmMeta(meta)
-              setMessages((prev) => [
-                ...prev.filter((m) => m.type !== "swarm_confirmation"),
-                {
-                  role: "assistant",
-                  type: "swarm_confirmation",
-                  content: "",
-                  timestamp: Date.now(),
-                },
-              ])
-              setLoading(false)
-              setIsThinking(false)
-              setSubagentsRunning(false)
-              setAgentStatuses(DEFAULT_AGENT_STATUSES)
-              setAgentDetails({})
-              return
-            } else if (parsed.type === "tool") {
-              memoryMeta.push(parsed)
-            } else if (
-              parsed.type === "sandbox_action" ||
-              parsed.type === "sandbox_agent_start" ||
-              parsed.type === "sandbox_focus_file" ||
-              parsed.type === "sandbox_code_delta" ||
-              parsed.type === "sandbox_exec_start" ||
-              parsed.type === "sandbox_output_delta"
-            ) {
-              onSandboxAction?.(parsed)
-            } else if (parsed.type === "setup_params_updated") {
-              if (parsed.profile) {
-                onSetupParamsUpdated?.(parsed.profile)
-              }
-            } else if (parsed.type === "session_renamed") {
-              setSessions((prev) => prev.map((session) =>
-                session.id === parsed.session_id
-                  ? { ...session, title: parsed.title }
-                  : session
-              ))
-            } else if (parsed.type === "done") {
-              setSubagentsRunning(false)
-              if (parsed.memory_accessed) {
-                memoryMeta = parsed.memory_accessed
-              }
-            } else if (parsed.type === "error") {
-              setSubagentsRunning(false)
-              throw new Error(parsed.error || "Error en streaming")
-            }
+        if (done) {
+          buffer += decoder.decode()
+          const flushed = extractSseEventsFromBuffer(buffer, { flush: true })
+          buffer = flushed.remainder
+          for (const parsed of flushed.events) {
+            if (processParsedEvent(parsed)) return
           }
+          break
+        }
+        buffer += decoder.decode(value, { stream: true })
+        const extracted = extractSseEventsFromBuffer(buffer, { flush: false })
+        buffer = extracted.remainder
+        resetStall({ hasDataEvent: extracted.events.length > 0 })
+        for (const parsed of extracted.events) {
+          if (processParsedEvent(parsed)) return
         }
       }
 
@@ -987,9 +1042,10 @@ export function useChatSession({
       // Finalizar mensaje con el pensamiento y respuesta completas
       const hasMeta = Array.isArray(memoryMeta) && memoryMeta.length > 0
       if (accumulatedContent) {
+        const finalContent = finalizeStreamContent(accumulatedContent, sawDone)
         const responseMessage = {
           role: "assistant",
-          content: accumulatedContent,
+          content: finalContent,
           thought: accumulatedThought || null,
           timestamp: Date.now(),
           model: selectedModel,
@@ -1001,7 +1057,17 @@ export function useChatSession({
           ...prev,
           responseMessage,
         ])
-        playResponse(accumulatedContent)
+        playResponse(finalContent)
+      } else if (!sawDone) {
+        const errorMessage = {
+          role: "assistant",
+          content: "! ERROR DE CONEXIÓN: La conexión SSE se cerró antes de completar la respuesta.",
+          thought: accumulatedThought || null,
+          timestamp: Date.now(),
+          isError: true,
+        }
+        await saveChatMessage(activeSessionId, errorMessage)
+        setMessages((prev) => [...prev, errorMessage])
       } else if (hasMeta || accumulatedThought) {
         // El stream termino sin una respuesta final (p. ej. se agotaron las
         // rondas de herramientas o la busqueda no devolvio nada). Mostramos un
@@ -1029,7 +1095,7 @@ export function useChatSession({
       setIsTyping(false)
       setStreamingThought("")
       setIsThinking(false)
-      transitionRunningAgents("done", { forcePrime: true })
+      transitionRunningAgents(sawDone ? "done" : "error", { forcePrime: true })
     } catch (err) {
       pacerActive = false
       if (streamRafRef.current != null) {

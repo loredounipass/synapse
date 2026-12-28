@@ -11,7 +11,12 @@ import {
   updateChatPreferences,
   openChatStream,
 } from "@/services/api/chatApi"
-import { INTERVAL_LABELS, isDeepAnalysisPrompt } from "@/components/chat/useChatSession"
+import {
+  INTERVAL_LABELS,
+  isDeepAnalysisPrompt,
+  extractSseEventsFromBuffer,
+  finalizeStreamContent,
+} from "@/components/chat/useChatSession"
 import { fetchSandboxTemplates, fetchSandboxLibraries, runSandboxCode } from "@/services/api/sandboxApi"
 import { useCodeSandbox } from "@/hooks/useCodeSandbox"
 import ChatCommandBar from "@/components/chat/ChatCommandBar"
@@ -539,6 +544,27 @@ describe("AI Chat Agent Services & Telemetry", () => {
       container.remove()
       actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment
     }
+  })
+
+  it("extractSseEventsFromBuffer ignores keepalive comments and flushes trailing event at EOF", () => {
+    const chunk1 = ': keepalive\n\ndata: {"type":"content","chunk":"Hola"}\n\ndata: {"type":"done"}'
+    const firstPass = extractSseEventsFromBuffer(chunk1, { flush: false })
+    expect(firstPass.events).toEqual([{ type: "content", chunk: "Hola" }])
+    expect(firstPass.remainder).toBe('data: {"type":"done"}')
+
+    const flushed = extractSseEventsFromBuffer(firstPass.remainder, { flush: true })
+    expect(flushed.events).toEqual([{ type: "done" }])
+    expect(flushed.remainder).toBe("")
+  })
+
+  it("finalizeStreamContent warns on silent close without done without duplicating backend warning", () => {
+    expect(finalizeStreamContent("Respuesta completa", true)).toBe("Respuesta completa")
+    expect(finalizeStreamContent("Respuesta parcial", false)).toContain(
+      "La conexión con el servidor se cerró antes de completar la respuesta.",
+    )
+    const alreadyWarned =
+      "Parcial\n\n> ⚠️ La conexión con el modelo se interrumpió antes de completar la respuesta."
+    expect(finalizeStreamContent(alreadyWarned, false)).toBe(alreadyWarned)
   })
 })
 
