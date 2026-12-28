@@ -42,6 +42,7 @@ SNAPSHOT_PREFIX = 'ta:snap'
 HISTORY_PREFIX = 'ta:hist'
 TAPE_PREFIX = 'ta:tape'
 ROOMS_KEY = 'ta:rooms'
+FEEDER_HEARTBEAT_KEY = 'ta:feeder:heartbeat'
 CHANNEL_UPDATES = 'ta:updates'
 CHANNEL_COMMANDS = 'ta:commands'
 
@@ -83,6 +84,7 @@ __all__ = [
     'snapshot_key', 'history_key', 'tape_key', 'normalize_provider_symbol',
     'write_payload',
     'read_snapshot', 'read_payload', 'snapshot_age', 'feed_health',
+    'write_feeder_heartbeat', 'read_feeder_heartbeat',
     'strip_internal',
     'tape_append', 'tape_read', 'tape_last_time',
     'room_register', 'room_release', 'room_heartbeat', 'rooms_prune',
@@ -253,6 +255,51 @@ def feed_health():
     except Exception as e:
         logger.warning(f"[Redis] health fallo: {e}")
         return {'backend': 'redis', 'snapshots': 0, 'rooms': 0, 'error': str(e)}
+
+
+def write_feeder_heartbeat(meta=None, ttl_seconds=180):
+    """Registra el latido del feeder worker en Redis para /api/health/ready."""
+    client = get_redis()
+    if client is None:
+        return False
+    payload = {
+        'node': NODE_ID,
+        'ts': time.time(),
+        **(meta if isinstance(meta, dict) else {}),
+    }
+    try:
+        client.set(FEEDER_HEARTBEAT_KEY, json.dumps(payload), ex=max(60, int(ttl_seconds)))
+        return True
+    except Exception as e:
+        logger.warning(f"[Redis] write_feeder_heartbeat fallo: {e}")
+        return False
+
+
+def read_feeder_heartbeat(max_age_seconds=180.0):
+    """Lee el último latido del feeder y determina si está fresco."""
+    client = get_redis()
+    if client is None:
+        return {'available': False, 'reason': 'redis_inactive'}
+    try:
+        raw = client.get(FEEDER_HEARTBEAT_KEY)
+        if not raw:
+            return {'available': False, 'alive': False, 'age_seconds': None}
+        if isinstance(raw, (bytes, bytearray)):
+            raw = raw.decode('utf-8', 'replace')
+        data = json.loads(raw)
+        ts = float(data.get('ts') or 0.0)
+        age = max(0.0, time.time() - ts) if ts > 0 else None
+        return {
+            'available': True,
+            'alive': age is not None and age <= float(max_age_seconds),
+            'age_seconds': round(age, 1) if age is not None else None,
+            'node': data.get('node'),
+            'snapshots': data.get('snapshots'),
+            'rooms': data.get('rooms'),
+        }
+    except Exception as e:
+        logger.warning(f"[Redis] read_feeder_heartbeat fallo: {e}")
+        return {'available': False, 'alive': False, 'error': str(e)}
 
 
 # ─────────────────────────────────────────────────────────────────────

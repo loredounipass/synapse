@@ -17,6 +17,7 @@ from common import market_store
 from services.data_fetchers.coinbase_client import (
     coinbase_product_id, COINBASE_BASE, COINBASE_HEADERS,
 )
+from services.data_fetchers.http_client import market_http_get
 
 logger = logging.getLogger(__name__)
 
@@ -144,13 +145,14 @@ def _fetch_recent_trades_rest(symbol, provider):
     try:
         if provider == 'coinbase':
             product = coinbase_product_id(symbol)
-            resp = requests.get(
+            resp = market_http_get(
+                'coinbase',
                 f'{COINBASE_BASE}/products/{product}/trades',
                 params={'limit': 500},
                 headers=COINBASE_HEADERS,
                 timeout=10,
+                requests_module=requests,
             )
-            resp.raise_for_status()
             rows = resp.json()
             normalizer = _normalize_order_flow_trade
         elif provider == 'kraken':
@@ -160,12 +162,13 @@ def _fetch_recent_trades_rest(symbol, provider):
             from services.data_fetchers.kraken import fetch_kraken_trades
             return fetch_kraken_trades(symbol, limit=200)
         else:
-            resp = requests.get(
+            resp = market_http_get(
+                'binance',
                 'https://data-api.binance.vision/api/v3/trades',
                 params={'symbol': symbol, 'limit': 500},
                 timeout=10,
+                requests_module=requests,
             )
-            resp.raise_for_status()
             rows = resp.json()
             normalizer = _normalize_binance_trade
 

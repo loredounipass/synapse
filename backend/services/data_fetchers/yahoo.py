@@ -2,6 +2,8 @@
 
 import requests
 
+from services.data_fetchers.http_client import market_http_get
+
 
 # OBTIENE VELAS OHLCV DE STOCKS DESDE YAHOO FINANCE (gratis, sin API key).
 # Devuelve el mismo formato que las klines de Binance:
@@ -21,8 +23,14 @@ def fetch_yahoo_chart(symbol, interval_str='15m'):
     url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + symbol
     params = {'interval': y_interval, 'range': y_range, 'includePrePost': 'false'}
     headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'}
-    resp = requests.get(url, params=params, headers=headers, timeout=10)
-    resp.raise_for_status()
+    resp = market_http_get(
+        'yahoo',
+        url,
+        params=params,
+        headers=headers,
+        timeout=10,
+        requests_module=requests,
+    )
     payload = resp.json()
     result = payload['chart']['result'][0]
     timestamps = result.get('timestamp') or []

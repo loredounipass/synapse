@@ -12,6 +12,7 @@ import requests
 from services.data_fetchers.coinbase_client import (
     coinbase_product_id, COINBASE_BASE, COINBASE_HEADERS,
 )
+from services.data_fetchers.http_client import market_http_get
 from services.data_fetchers.yahoo import fetch_yahoo_chart
 from services.data_fetchers.alpaca import (
     fetch_alpaca_chart,
@@ -39,8 +40,14 @@ def fetch_yahoo_meta_price(symbol):
     url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + symbol
     params = {'interval': '1d', 'range': '1d'}
     headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'}
-    resp = requests.get(url, params=params, headers=headers, timeout=8)
-    resp.raise_for_status()
+    resp = market_http_get(
+        'yahoo',
+        url,
+        params=params,
+        headers=headers,
+        timeout=8,
+        requests_module=requests,
+    )
     meta = resp.json()['chart']['result'][0]['meta']
     price = meta.get('regularMarketPrice')
     return float(price) if price is not None else None
@@ -75,16 +82,23 @@ def fetch_last_price(symbol, market, provider='coinbase'):
         raise ValueError(f'Yahoo Finance sin datos para {symbol}')
     if provider == 'coinbase':
         product = coinbase_product_id(symbol)
-        r = requests.get(
+        r = market_http_get(
+            'coinbase',
             f'{COINBASE_BASE}/products/{product}/ticker',
-            headers=COINBASE_HEADERS, timeout=8,
+            headers=COINBASE_HEADERS,
+            timeout=8,
+            requests_module=requests,
         )
-        r.raise_for_status()
         return float(r.json()['price'])
     if provider == 'binance':
         url = 'https://data-api.binance.vision/api/v3/ticker/price'
-        resp = requests.get(url, params={'symbol': symbol}, timeout=8)
-        resp.raise_for_status()
+        resp = market_http_get(
+            'binance',
+            url,
+            params={'symbol': symbol},
+            timeout=8,
+            requests_module=requests,
+        )
         return float(resp.json()['price'])
     if provider == 'kraken':
         return fetch_kraken_ticker_price(symbol)

@@ -8,6 +8,8 @@ import logging
 import threading
 import requests
 
+from services.data_fetchers.http_client import market_http_get
+
 logger = logging.getLogger(__name__)
 
 KRAKEN_BASE = "https://api.kraken.com/0/public"
@@ -90,12 +92,13 @@ def fetch_kraken_klines(symbol: str, interval_str: str = '15m') -> list:
     interval = KRAKEN_INTERVALS.get(interval_str, 15)
     gran_ms = interval * 60 * 1000
 
-    resp = requests.get(
+    resp = market_http_get(
+        'kraken',
         f"{KRAKEN_BASE}/OHLC",
         params={'pair': pair, 'interval': interval},
         timeout=10,
+        requests_module=requests,
     )
-    resp.raise_for_status()
     data = resp.json()
     errors = data.get('error') or []
     if errors:
@@ -143,12 +146,13 @@ def fetch_kraken_klines(symbol: str, interval_str: str = '15m') -> list:
 def fetch_kraken_ticker_price(symbol: str) -> float:
     """Obtiene el último precio operado desde el ticker de Kraken."""
     pair = kraken_pair(symbol)
-    resp = requests.get(
+    resp = market_http_get(
+        'kraken',
         f"{KRAKEN_BASE}/Ticker",
         params={'pair': pair},
         timeout=8,
+        requests_module=requests,
     )
-    resp.raise_for_status()
     data = resp.json()
     errors = data.get('error') or []
     if errors:
@@ -169,12 +173,13 @@ def fetch_kraken_order_book(symbol: str, limit: int = 100) -> dict:
     {'bids': [[price, qty], ...], 'asks': [[price, qty], ...]}.
     """
     pair = kraken_pair(symbol)
-    resp = requests.get(
+    resp = market_http_get(
+        'kraken',
         f"{KRAKEN_BASE}/Depth",
         params={'pair': pair, 'count': limit},
         timeout=8,
+        requests_module=requests,
     )
-    resp.raise_for_status()
     data = resp.json()
     errors = data.get('error') or []
     if errors:
@@ -199,12 +204,13 @@ def fetch_kraken_order_book(symbol: str, limit: int = 100) -> dict:
 def fetch_kraken_trades(symbol: str, limit: int = 200) -> list:
     """Obtiene los últimos trades ejecutados de Kraken normalizados."""
     pair = kraken_pair(symbol)
-    resp = requests.get(
+    resp = market_http_get(
+        'kraken',
         f"{KRAKEN_BASE}/Trades",
         params={'pair': pair, 'count': limit},
         timeout=8,
+        requests_module=requests,
     )
-    resp.raise_for_status()
     data = resp.json()
     errors = data.get('error') or []
     if errors:

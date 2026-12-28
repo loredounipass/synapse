@@ -187,19 +187,28 @@ def _enqueue_command(command):
 
 def _heartbeat():
     from common import market_store
+    hb_ttl = max(180, HEARTBEAT_SECONDS * 3)
     while True:
-        time.sleep(HEARTBEAT_SECONDS)
         try:
             # El registro de salas es un lease: si un nodo API murio sin soltar
             # sus salas, aqui se podan y el feeder deja de trabajar de mas.
             market_store.rooms_prune()
             health = market_store.feed_health()
+            market_store.write_feeder_heartbeat(
+                {
+                    'snapshots': health.get('snapshots', 0),
+                    'rooms': health.get('rooms', 0),
+                    'queue_size': _COMMAND_QUEUE.qsize(),
+                },
+                ttl_seconds=hb_ttl,
+            )
             logger.info(
                 f"[Feeder] heartbeat: snapshots_vivos={health.get('snapshots')} "
                 f"salas_activas={health.get('rooms')} comandos_en_cola={_COMMAND_QUEUE.qsize()}"
             )
         except Exception as e:
             logger.warning(f"[Feeder] heartbeat fallo: {e}")
+        time.sleep(HEARTBEAT_SECONDS)
 
 
 def main():
@@ -221,6 +230,7 @@ def main():
         return 3
 
     os.environ['MARKET_ROLE'] = 'feeder'
+    market_store.write_feeder_heartbeat({'snapshots': 0, 'rooms': 0, 'queue_size': 0}, ttl_seconds=max(180, HEARTBEAT_SECONDS * 3))
     logger.info(f"[Feeder] conectado a {redis_url()} — unico cliente de los exchanges")
 
     threading.Thread(target=_command_consumer, daemon=True).start()

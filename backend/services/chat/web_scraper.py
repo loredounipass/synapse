@@ -5,17 +5,17 @@ legible estructurado en Markdown (descartando scripts, navegación, estilos y ba
 navegar entre subpáginas / rutas internas del mismo sitio y paginar contenidos extensos.
 """
 
-import gzip
 import html
-import io
 import logging
 import re
-import ssl
-from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlparse, urlsplit
-from urllib.request import Request, build_opener, HTTPSHandler, HTTPHandler
+import threading
+import time
+from urllib.parse import urljoin, urlparse
 
-from services.chat.search_config import _TIMEOUT, _UA_POOL
+import requests
+from requests.adapters import HTTPAdapter
+
+from services.chat.search_config import _TIMEOUT
 from services.chat.search_ddg import _rotate_ua
 from services.chat.search_html import _clean, _is_junk
 
@@ -25,6 +25,8 @@ __all__ = ["fetch_web_page"]
 
 # Límite máximo de descarga para no saturar memoria (2.5 MB)
 _MAX_DOWNLOAD_BYTES = 2_500_000
+_SCRAPER_MAX_REDIRECTS = 5
+_SCRAPER_RETRYABLE_STATUS = frozenset({502, 503, 504})
 # Extensiones no navegables que se filtran al extraer enlaces internos
 _IGNORED_EXTENSIONS = (
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico",
@@ -32,20 +34,26 @@ _IGNORED_EXTENSIONS = (
     ".mp3", ".mp4", ".wav", ".avi", ".mov", ".woff", ".woff2", ".ttf",
 )
 
+_SCRAPER_SESSION_LOCK = threading.Lock()
+_SCRAPER_SESSION = None
 
-def _build_resilient_opener():
-    """Crea un opener de urllib con fallback de SSL resiliente para Windows."""
-    try:
-        ctx = ssl.create_default_context()
-        try:
-            import certifi
-            ctx.load_verify_locations(certifi.where())
-        except Exception:
-            pass
-        return build_opener(HTTPSHandler(context=ctx), HTTPHandler())
-    except Exception:
-        unverified_ctx = ssl._create_unverified_context()
-        return build_opener(HTTPSHandler(context=unverified_ctx), HTTPHandler())
+
+def _get_scraper_session() -> requests.Session:
+    """Devuelve una sesión HTTP con keep-alive y verificación TLS estricta."""
+    global _SCRAPER_SESSION
+    if _SCRAPER_SESSION is not None:
+        return _SCRAPER_SESSION
+    with _SCRAPER_SESSION_LOCK:
+        if _SCRAPER_SESSION is None:
+            sess = requests.Session()
+            sess.verify = True
+            sess.max_redirects = _SCRAPER_MAX_REDIRECTS
+            sess.headers.update({"Connection": "keep-alive"})
+            adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16, max_retries=0)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            _SCRAPER_SESSION = sess
+    return _SCRAPER_SESSION
 
 
 def _extract_title(html_raw: str) -> str:
@@ -200,65 +208,89 @@ def fetch_web_page(url: str, subpath: str = None, chunk_index: int = 0, max_char
     _rotate_ua()
     from services.chat.search_ddg import _ACTIVE_UA
 
-    req = Request(
-        target_url,
-        headers={
-            "User-Agent": _ACTIVE_UA,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
-            "Accept-Encoding": "gzip, deflate",
-            "Sec-Fetch-Dest": "document",
-            "Sec-Fetch-Mode": "navigate",
-        },
-    )
+    headers = {
+        "User-Agent": _ACTIVE_UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,es;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+    }
 
-    opener = _build_resilient_opener()
-    try:
+    session = _get_scraper_session()
+    req_timeout = (5.0, float(_TIMEOUT + 4))
+    html_text = ""
+
+    for attempt in range(2):
         try:
-            resp_ctx = opener.open(req, timeout=_TIMEOUT + 2)
-        except URLError as ue:
-            # Fallback en caso de fallo de verificación SSL local
-            if "CERTIFICATE_VERIFY_FAILED" in str(ue):
-                unverified_opener = build_opener(HTTPSHandler(context=ssl._create_unverified_context()), HTTPHandler())
-                resp_ctx = unverified_opener.open(req, timeout=_TIMEOUT + 2)
-            else:
-                raise ue
+            with session.get(
+                target_url,
+                headers=headers,
+                timeout=req_timeout,
+                stream=True,
+                verify=True,
+                allow_redirects=True,
+            ) as resp:
+                if resp.status_code in _SCRAPER_RETRYABLE_STATUS and attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                if resp.status_code >= 400:
+                    logger.warning(f"[WebScraper] HTTP {resp.status_code} en {target_url[:50]}")
+                    return {
+                        "error": f"HTTP {resp.status_code}: No se pudo acceder a la página",
+                        "url": target_url,
+                        "content": "",
+                    }
 
-        with resp_ctx as resp:
-            content_type = resp.headers.get("Content-Type", "").lower()
-            if "text/html" not in content_type and "application/xhtml" not in content_type and "text/plain" not in content_type:
-                return {
-                    "error": f"El tipo de contenido no es HTML o texto ({content_type})",
-                    "url": target_url,
-                    "content": "",
-                }
+                content_type = (resp.headers.get("Content-Type") or "").lower()
+                if (
+                    "text/html" not in content_type
+                    and "application/xhtml" not in content_type
+                    and "text/plain" not in content_type
+                ):
+                    return {
+                        "error": f"El tipo de contenido no es HTML o texto ({content_type})",
+                        "url": target_url,
+                        "content": "",
+                    }
 
-            raw_bytes = resp.read(_MAX_DOWNLOAD_BYTES)
-            encoding = resp.headers.get("Content-Encoding", "").lower()
-            if "gzip" in encoding:
+                chunks_raw = []
+                total_read = 0
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if not chunk:
+                        continue
+                    remaining = _MAX_DOWNLOAD_BYTES - total_read
+                    if remaining <= 0:
+                        break
+                    chunks_raw.append(chunk[:remaining])
+                    total_read += min(len(chunk), remaining)
+                    if total_read >= _MAX_DOWNLOAD_BYTES:
+                        break
+
+                raw_bytes = b"".join(chunks_raw)
+                charset = "utf-8"
+                if "charset=" in content_type:
+                    charset = content_type.split("charset=")[-1].split(";")[0].strip() or "utf-8"
+                elif getattr(resp, "encoding", None):
+                    charset = resp.encoding
+
                 try:
-                    raw_bytes = gzip.decompress(raw_bytes)
+                    html_text = raw_bytes.decode(charset, errors="replace")
                 except Exception:
-                    pass
-
-            charset = "utf-8"
-            if "charset=" in content_type:
-                charset = content_type.split("charset=")[-1].split(";")[0].strip() or "utf-8"
-
-            try:
-                html_text = raw_bytes.decode(charset, errors="replace")
-            except Exception:
-                html_text = raw_bytes.decode("utf-8", errors="replace")
-
-    except HTTPError as e:
-        logger.warning(f"[WebScraper] HTTP {e.code} en {target_url[:50]}")
-        return {"error": f"HTTP {e.code}: No se pudo acceder a la página", "url": target_url, "content": ""}
-    except URLError as e:
-        logger.warning(f"[WebScraper] Error de red en {target_url[:50]}: {e.reason}")
-        return {"error": f"Error de conexión: {e.reason}", "url": target_url, "content": ""}
-    except Exception as e:
-        logger.warning(f"[WebScraper] Excepción en {target_url[:50]}: {e}")
-        return {"error": f"Fallo al leer la página: {str(e)}", "url": target_url, "content": ""}
+                    html_text = raw_bytes.decode("utf-8", errors="replace")
+                break
+        except requests.exceptions.SSLError as ssl_err:
+            logger.warning(f"[WebScraper] Error TLS estricto en {target_url[:50]}: {ssl_err}")
+            return {"error": f"Error de verificación TLS/SSL: {ssl_err}", "url": target_url, "content": ""}
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as net_err:
+            if attempt == 0:
+                time.sleep(0.5)
+                continue
+            logger.warning(f"[WebScraper] Error de red en {target_url[:50]}: {net_err}")
+            return {"error": f"Error de conexión: {net_err}", "url": target_url, "content": ""}
+        except Exception as e:
+            logger.warning(f"[WebScraper] Excepción en {target_url[:50]}: {e}")
+            return {"error": f"Fallo al leer la página: {str(e)}", "url": target_url, "content": ""}
 
     title = _extract_title(html_text)
     internal_links = _extract_internal_links(html_text, target_url)

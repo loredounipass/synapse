@@ -135,47 +135,49 @@ def run_asymmetric_swarm(
     for tf in SWARM_TIMEFRAMES:
         _emit(tf, "running")
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(SWARM_TIMEFRAMES)) as executor:
-        future_map = {executor.submit(_worker, tf): tf for tf in SWARM_TIMEFRAMES}
-        completed_futures = set()
-        try:
-            for fut in concurrent.futures.as_completed(future_map.keys(), timeout=timeout_seconds):
-                completed_futures.add(fut)
-                tf = future_map[fut]
-                try:
-                    rep = fut.result()
-                    timeframe_reports[rep.timeframe] = rep
-                    # Un especialista que no pudo completar su auditoría (sin datos
-                    # del proveedor, error interno o timeout) se reporta como FALLO
-                    # para que la UI lo marque en rojo, aunque el worker no haya
-                    # lanzado una excepción.
-                    if rep.execution_mode in ("error", "timeout", "no_data"):
-                        specialists_failed.append(tf)
-                        _emit(tf, "error", rep.notes or f"execution_mode={rep.execution_mode}")
-                    else:
-                        specialists_completed.append(rep.timeframe)
-                        _emit(rep.timeframe, "done")
-                except Exception as e:
-                    logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(SWARM_TIMEFRAMES))
+    future_map = {executor.submit(_worker, tf): tf for tf in SWARM_TIMEFRAMES}
+    completed_futures = set()
+    timed_out = False
+    try:
+        for fut in concurrent.futures.as_completed(future_map.keys(), timeout=timeout_seconds):
+            completed_futures.add(fut)
+            tf = future_map[fut]
+            try:
+                rep = fut.result()
+                timeframe_reports[rep.timeframe] = rep
+                # Un especialista que no pudo completar su auditoría (sin datos
+                # del proveedor, error interno o timeout) se reporta como FALLO
+                # para que la UI lo marque en rojo, aunque el worker no haya
+                # lanzado una excepción.
+                if rep.execution_mode in ("error", "timeout", "no_data"):
                     specialists_failed.append(tf)
-                    timeframe_reports[tf] = TimeframeReport(
-                        timeframe=tf,
-                        bias="NEUTRAL",
-                        score=0.0,
-                        symbol=symbol,
-                        provider=provider,
-                        market=market,
-                        notes=f"Error en worker: {e}",
-                        model_used=resolved_models.get(tf, DEFAULT_AGENT_MODELS.get(tf, "nvidia-nemotron")),
-                        execution_mode="error",
-                    )
-                    _emit(tf, "error", str(e))
-        except concurrent.futures.TimeoutError:
-            pass
-
+                    _emit(tf, "error", rep.notes or f"execution_mode={rep.execution_mode}")
+                else:
+                    specialists_completed.append(rep.timeframe)
+                    _emit(rep.timeframe, "done")
+            except Exception as e:
+                logger.warning(f"[WoodySwarm] Error en especialista {tf}: {e}")
+                specialists_failed.append(tf)
+                timeframe_reports[tf] = TimeframeReport(
+                    timeframe=tf,
+                    bias="NEUTRAL",
+                    score=0.0,
+                    symbol=symbol,
+                    provider=provider,
+                    market=market,
+                    notes=f"Error en worker: {e}",
+                    model_used=resolved_models.get(tf, DEFAULT_AGENT_MODELS.get(tf, "nvidia-nemotron")),
+                    execution_mode="error",
+                )
+                _emit(tf, "error", str(e))
+    except concurrent.futures.TimeoutError:
+        timed_out = True
+    finally:
         for fut, tf in future_map.items():
             if fut not in completed_futures:
                 fut.cancel()
+                timed_out = True
                 logger.warning(f"[WoodySwarm] Timeout ({timeout_seconds}s) en especialista {tf}")
                 specialists_failed.append(tf)
                 timeframe_reports[tf] = TimeframeReport(
@@ -190,6 +192,7 @@ def run_asymmetric_swarm(
                     execution_mode="timeout",
                 )
                 _emit(tf, "error", "timeout")
+        executor.shutdown(wait=not timed_out, cancel_futures=True)
 
     # ─────────────────────────────────────────────────────────────────
     # 2. Síntesis Técnica Asimétrica (Asymmetric Hypothesis)

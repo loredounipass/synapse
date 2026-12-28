@@ -8,6 +8,7 @@ from services.data_fetchers.coinbase_client import (
     coinbase_product_id, COINBASE_BASE, COINBASE_HEADERS,
     COINBASE_GRANULARITY, COINBASE_AGGREGATION, COINBASE_PAGE,
 )
+from services.data_fetchers.http_client import market_http_get
 
 
 def _resolve_granularity(interval_str):
@@ -68,13 +69,14 @@ def fetch_coinbase_klines(symbol, interval_str='15m'):
     candles = []
     for _ in range(pages):
         start = end - COINBASE_PAGE * base_gran
-        resp = requests.get(
+        resp = market_http_get(
+            'coinbase',
             f'{COINBASE_BASE}/products/{product}/candles',
             params={'granularity': base_gran, 'start': start, 'end': end},
             headers=COINBASE_HEADERS,
             timeout=15,
+            requests_module=requests,
         )
-        resp.raise_for_status()
         rows = resp.json()
         if not isinstance(rows, list) or not rows:
             break

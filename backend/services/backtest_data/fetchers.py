@@ -8,11 +8,14 @@ Soporta todos los proveedores crypto y contratos perpetuos del sistema:
   declarando explícitamente cobertura parcial cuando el rango excede el límite del API.
 """
 
+from http.client import IncompleteRead
 import logging
 import time
 from typing import Any, Dict, List, Optional
 
 import requests
+
+from services.data_fetchers.http_client import market_http_get
 
 from services.data_fetchers.coinbase_client import (
     COINBASE_BASE,
@@ -46,8 +49,23 @@ def _request_with_retry(
     timeout: float = 12.0,
     attempts: int = 3,
 ) -> requests.Response:
+    connect_t = min(5.0, max(1.0, float(timeout)))
+    req_timeout = (connect_t, float(timeout))
+    last_exc: Optional[BaseException] = None
     for idx in range(attempts):
-        resp = session.get(url, params=params, headers=headers, timeout=timeout)
+        try:
+            resp = session.get(url, params=params, headers=headers, timeout=req_timeout)
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+            IncompleteRead,
+        ) as net_err:
+            last_exc = net_err
+            if idx < attempts - 1:
+                time.sleep(0.5 * (idx + 1))
+                continue
+            raise
         if resp.status_code == 429 and idx < attempts - 1:
             retry_after = float(resp.headers.get("Retry-After") or (1.0 * (idx + 1)))
             time.sleep(min(5.0, retry_after))
@@ -57,6 +75,8 @@ def _request_with_retry(
             continue
         resp.raise_for_status()
         return resp
+    if last_exc is not None:
+        raise last_exc
     raise RuntimeError(f"Error HTTP persistente consultando {url}")
 
 
@@ -289,12 +309,13 @@ def _kraken_spot_backtest_candles(
     pair = kraken_pair(symbol)
     iv_mins = KRAKEN_INTERVALS.get(interval, 15)
 
-    resp = requests.get(
+    resp = market_http_get(
+        "kraken",
         f"{KRAKEN_BASE}/OHLC",
         params={"pair": pair, "interval": iv_mins, "since": int(start_sec)},
         timeout=12.0,
+        requests_module=requests,
     )
-    resp.raise_for_status()
     data = resp.json()
     errors = data.get("error") or []
     if errors:

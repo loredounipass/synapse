@@ -9,15 +9,38 @@
 import { rawRequest } from "./httpClient"
 import { ENDPOINTS } from "./endpoints"
 
-export async function fetchTtsAudioBlob(text) {
-  const resp = await rawRequest(ENDPOINTS.tts(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-  })
-  if (!resp.ok) {
-    console.warn("[VoiceTTS] TTS API error:", resp.status)
-    return null
+const TTS_TIMEOUT_MS = 15000
+const RETRYABLE_TTS_STATUS = new Set([502, 503, 504])
+
+export async function fetchTtsAudioBlob(text, { timeoutMs = TTS_TIMEOUT_MS, retries = 1 } = {}) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const resp = await rawRequest(ENDPOINTS.tts(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ text }),
+      })
+      if (!resp.ok) {
+        if (RETRYABLE_TTS_STATUS.has(resp.status) && attempt < retries) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
+          continue
+        }
+        console.warn("[VoiceTTS] TTS API error:", resp.status)
+        return null
+      }
+      return await resp.blob()
+    } catch (err) {
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
+        continue
+      }
+      throw err
+    } finally {
+      clearTimeout(timer)
+    }
   }
-  return resp.blob()
+  return null
 }

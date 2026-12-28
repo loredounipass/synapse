@@ -24,6 +24,8 @@ export default function useTradingSocket(
 ) {
   const [liveData, setLiveData] = useState(null)
   const [isConnected, setIsConnected] = useState(false)
+  const [isReconnecting, setIsReconnecting] = useState(false)
+  const [lastOutageMs, setLastOutageMs] = useState(0)
   const [error, setError] = useState(null)
 
   useEffect(() => {
@@ -36,24 +38,40 @@ export default function useTradingSocket(
     if (!symbol || !interval || !resolvedProvider) return
     setLiveData(null)
     setIsConnected(false)
+    setIsReconnecting(false)
+    setLastOutageMs(0)
 
     return connectTradingRoom({
       symbol,
       interval,
       market,
       provider: resolvedProvider,
-      onConnected: () => {
+      onConnected: (meta = {}) => {
         setIsConnected(true)
+        setIsReconnecting(false)
         setError(null)
+        if (meta.reconnected && meta.outageMs > 0) {
+          setLastOutageMs(meta.outageMs)
+        }
+      },
+      onReconnecting: () => {
+        setIsConnected(false)
+        setIsReconnecting(true)
       },
       onConnectError: (msg) => {
         setError(msg)
         setIsConnected(false)
+        setIsReconnecting(true)
       },
       onDataUpdate: (data) => setLiveData(data),
-      onDisconnected: () => setIsConnected(false),
+      onDisconnected: (reason) => {
+        setIsConnected(false)
+        if (reason !== "io client disconnect") {
+          setIsReconnecting(true)
+        }
+      },
     })
   }, [symbol, interval, market, provider])
 
-  return { liveData, isConnected, error }
+  return { liveData, isConnected, isReconnecting, lastOutageMs, error }
 }

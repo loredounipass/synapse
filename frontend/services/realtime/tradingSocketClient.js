@@ -17,25 +17,45 @@ export function connectTradingRoom({
   market,
   provider,
   onConnected,
+  onReconnecting,
   onDataUpdate,
   onConnectError,
   onDisconnected,
 }) {
   const socket = io(SOCKET_URL, {
-    reconnectionAttempts: 5,
-    timeout: 10000,
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 15000,
+    randomizationFactor: 0.5,
+    timeout: 15000,
   })
 
   const room = `${market}:${provider}:${symbol}:${interval}`
+  let hasConnectedOnce = false
+  let disconnectedAt = null
 
   socket.on("connect", () => {
-    console.log(`[Socket] Connected. Joining room: ${room}`)
-    onConnected?.()
+    const reconnected = hasConnectedOnce
+    const outageMs = reconnected && disconnectedAt ? Date.now() - disconnectedAt : 0
+    hasConnectedOnce = true
+    disconnectedAt = null
+    console.log(`[Socket] Connected${reconnected ? " (reconnected)" : ""}. Joining room: ${room}`)
+    onConnected?.({ reconnected, outageMs })
     socket.emit("join", { room })
   })
 
+  if (socket.io && typeof socket.io.on === "function") {
+    socket.io.on("reconnect_attempt", (attempt) => {
+      onReconnecting?.(attempt)
+    })
+  }
+
   socket.on("connect_error", (err) => {
-    console.error("[Socket] Connection Error:", err.message)
+    console.error("[Socket] Connection Error:", err?.message || err)
+    if (disconnectedAt === null && hasConnectedOnce) {
+      disconnectedAt = Date.now()
+    }
     onConnectError?.("Fallo de conexión en tiempo real")
   })
 
@@ -46,7 +66,10 @@ export function connectTradingRoom({
 
   socket.on("disconnect", (reason) => {
     console.log("[Socket] Disconnected:", reason)
-    onDisconnected?.()
+    if (disconnectedAt === null) {
+      disconnectedAt = Date.now()
+    }
+    onDisconnected?.(reason)
   })
 
   return () => {

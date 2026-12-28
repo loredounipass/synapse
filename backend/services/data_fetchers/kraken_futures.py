@@ -10,6 +10,8 @@ import logging
 from typing import Any, Dict, List, Optional
 import requests
 
+from services.data_fetchers.http_client import market_http_get
+
 logger = logging.getLogger(__name__)
 
 KRAKEN_FUTURES_CHARTS_BASE = "https://futures.kraken.com/api/charts/v1/trade"
@@ -130,8 +132,12 @@ def fetch_kraken_futures_klines(symbol: str, interval_str: str = '15m') -> list:
     gran_ms = mins * 60 * 1000
 
     url = f"{KRAKEN_FUTURES_CHARTS_BASE}/{instrument_id}/{res}"
-    resp = requests.get(url, timeout=10)
-    resp.raise_for_status()
+    resp = market_http_get(
+        'kraken',
+        url,
+        timeout=10,
+        requests_module=requests,
+    )
     data = resp.json()
 
     raw_candles = data.get('candles', [])
@@ -179,8 +185,12 @@ def fetch_kraken_futures_ticker(symbol: str) -> Dict[str, Any]:
     """Obtiene datos de ticker, precio actual (mark / last / index), funding rate y volumen 24h."""
     instrument_id = to_kraken_futures_symbol(symbol)
     url = f"{KRAKEN_FUTURES_DERIVATIVES_BASE}/tickers"
-    resp = requests.get(url, timeout=10)
-    resp.raise_for_status()
+    resp = market_http_get(
+        'kraken',
+        url,
+        timeout=10,
+        requests_module=requests,
+    )
     data = resp.json()
 
     tickers = data.get('tickers', [])
@@ -262,8 +272,13 @@ def fetch_kraken_futures_order_book(symbol: str, limit: int = 100) -> Dict[str, 
     """Obtiene el libro de órdenes (depth) de Kraken Futures normalizado a {bids: [...], asks: [...]}."""
     instrument_id = to_kraken_futures_symbol(symbol)
     url = f"{KRAKEN_FUTURES_DERIVATIVES_BASE}/orderbook"
-    resp = requests.get(url, params={'symbol': instrument_id}, timeout=10)
-    resp.raise_for_status()
+    resp = market_http_get(
+        'kraken',
+        url,
+        params={'symbol': instrument_id},
+        timeout=10,
+        requests_module=requests,
+    )
     data = resp.json()
 
     book = data.get('orderBook', {})
@@ -299,8 +314,13 @@ def fetch_kraken_futures_trades(symbol: str, limit: int = 100) -> List[Dict[str,
     """
     instrument_id = to_kraken_futures_symbol(symbol)
     url = f"{KRAKEN_FUTURES_DERIVATIVES_BASE}/history"
-    resp = requests.get(url, params={'symbol': instrument_id}, timeout=10)
-    resp.raise_for_status()
+    resp = market_http_get(
+        'kraken',
+        url,
+        params={'symbol': instrument_id},
+        timeout=10,
+        requests_module=requests,
+    )
     data = resp.json()
 
     history = data.get('history', [])

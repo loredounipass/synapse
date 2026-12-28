@@ -31,8 +31,9 @@ USER appuser
 ENV PORT=5000
 EXPOSE 5000
 
-# Gunicorn con eventlet worker para Flask-SocketIO en producción.
-# - workers=1: Flask-SocketIO requiere un solo worker con async
-# - timeout=120: evita que Render mate requests largos (SSE de chat)
+# Gunicorn con gthread alineado con async_mode='threading' en Flask-SocketIO (app.py).
+# - workers=1 + threads=32: evita conflictos de eventlet con threads nativos/psycopg/requests
+#   y soporta múltiples streams SSE y salas Socket.IO concurrentes.
+# - timeout=240: evita que Gunicorn mate streams SSE largos mientras mantienen keepalive.
 # - PORT dinámico: Render inyecta $PORT (por defecto 10000); si no está definido usa 5000.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --worker-class eventlet --workers 1 --timeout 120 --access-logfile - app:app"]
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --worker-class gthread --workers 1 --threads 32 --timeout 240 --graceful-timeout 30 --access-logfile - app:app"]

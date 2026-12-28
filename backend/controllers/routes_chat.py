@@ -8,6 +8,10 @@ import queue
 import threading
 
 import json
+import logging
+import os
+import queue
+import threading
 from uuid import UUID
 from flask import Blueprint, jsonify, request, Response, stream_with_context, g
 from services.chat import nvidia_chat, nvidia_chat_stream, NvidiaChatError, AVAILABLE_MODELS, classify_intent
@@ -28,6 +32,7 @@ chat_bp = Blueprint('chat', __name__)
 # Timeframes disponibles para el contexto multi-temporalidad del agente
 MTF_TIMEFRAMES = ('1m', '5m', '15m', '1h', '4h', '6h', '1d')
 _SSE_KEEPALIVE_SECONDS = 8.0
+_SWARM_TIMEOUT_SECONDS = float(os.getenv("SWARM_TIMEOUT_SECONDS", "95.0"))
 
 # Se inyecta desde app.py al registrar el blueprint
 _get_cached_fn = None
@@ -281,6 +286,7 @@ def chat_endpoint():
                     include_web=bool(swarm_include_web),
                     orchestrator_model=effective_model_key,
                     agent_models=user_agent_models,
+                    timeout_seconds=_SWARM_TIMEOUT_SECONDS,
                     setup_policy=setup_policy,
                 )
                 indicator_data['swarm_synthesis'] = swarm_syn.to_dict()
@@ -337,6 +343,7 @@ def chat_endpoint():
                                 include_web=bool(swarm_include_web_stream),
                                 orchestrator_model=effective_model_key,
                                 agent_models=user_agent_models,
+                                timeout_seconds=_SWARM_TIMEOUT_SECONDS,
                                 progress_cb=evt_queue.put,
                                 setup_policy=setup_policy,
                             )

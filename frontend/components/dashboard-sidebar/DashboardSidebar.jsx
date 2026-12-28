@@ -34,6 +34,8 @@ export default function DashboardSidebar({
   market = "crypto",
   timeframe = "15m",
   provider = "coinbase",
+  socketConnected = true,
+  socketReconnecting = false,
   onCambiarMoneda = () => { },
   isOpenMobile = false,
   setIsOpenMobile,
@@ -124,6 +126,8 @@ export default function DashboardSidebar({
           isCollapsed={collapsed}
           market={market}
           provider={provider}
+          isConnected={socketConnected}
+          isReconnecting={socketReconnecting}
         />
 
         {/* 3. Contenedor con scroll de navegación */}

@@ -9,6 +9,7 @@ import requests
 from services.data_fetchers.coinbase_client import (
     coinbase_product_id, COINBASE_ADV_BASE, COINBASE_HEADERS,
 )
+from services.data_fetchers.http_client import market_http_get
 
 logger = logging.getLogger(__name__)
 
@@ -49,13 +50,14 @@ def fetch_order_book_depth(symbol, provider='coinbase'):
     if provider == 'coinbase':
         try:
             product = coinbase_product_id(symbol)
-            resp = requests.get(
+            resp = market_http_get(
+                'coinbase',
                 f'{COINBASE_ADV_BASE}/product_book',
                 params={'product_id': product, 'limit': DEPTH_LIMIT['coinbase']},
                 headers=COINBASE_HEADERS,
                 timeout=10,
+                requests_module=requests,
             )
-            resp.raise_for_status()
             book = resp.json().get('pricebook', {})
             bids = [[b['price'], b['size']] for b in book.get('bids', [])]
             asks = [[a['price'], a['size']] for a in book.get('asks', [])]
@@ -82,12 +84,13 @@ def fetch_order_book_depth(symbol, provider='coinbase'):
                 return None
     else:
         try:
-            resp = requests.get(
+            resp = market_http_get(
+                'binance',
                 'https://data-api.binance.vision/api/v3/depth',
                 params={'symbol': symbol, 'limit': DEPTH_LIMIT['binance']},
                 timeout=8,
+                requests_module=requests,
             )
-            resp.raise_for_status()
             data = resp.json()
         except Exception as e:
             logger.warning(f"[TradingData] Binance depth fallo para {symbol}: {e}")

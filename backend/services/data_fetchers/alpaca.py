@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from services.data_fetchers.http_client import market_http_get
+
 ALPACA_DATA_API_URL = os.getenv(
     "ALPACA_DATA_API_URL", "https://data.alpaca.markets/v2"
 ).rstrip("/")
@@ -75,13 +77,14 @@ def _headers():
 
 
 def _request(path, params):
-    response = requests.get(
+    response = market_http_get(
+        "alpaca",
         f"{ALPACA_DATA_API_URL}/{path.lstrip('/')}",
         params=params,
         headers=_headers(),
         timeout=15,
+        requests_module=requests,
     )
-    response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("Alpaca returned a malformed market-data response.")

@@ -80,4 +80,48 @@ describe("Stock market data sources in the frontend", () => {
     expect(mockSocket.disconnect).toHaveBeenCalledOnce()
   })
 
+  it("configures continuous Socket.IO reconnection and rejoins room on reconnect", () => {
+    const onConnected = vi.fn()
+    const onReconnecting = vi.fn()
+    const ioSocketHandlers = new Map<string, (payload?: unknown) => void>()
+    const socketWithIo = {
+      ...mockSocket,
+      io: {
+        on: vi.fn((event: string, handler: (payload?: unknown) => void) => {
+          ioSocketHandlers.set(event, handler)
+        }),
+      },
+    }
+    mockIo.mockReturnValueOnce(socketWithIo as never)
+
+    connectTradingRoom({
+      symbol: "BTCUSDT",
+      interval: "15m",
+      market: "crypto",
+      provider: "coinbase",
+      onConnected,
+      onReconnecting,
+      onDataUpdate: vi.fn(),
+      onConnectError: vi.fn(),
+      onDisconnected: vi.fn(),
+    })
+
+    const ioOptions = mockIo.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(ioOptions.reconnectionAttempts).toBe(Infinity)
+    expect(ioOptions.reconnectionDelay).toBe(1000)
+    expect(ioOptions.reconnectionDelayMax).toBe(15000)
+
+    socketHandlers.get("connect")?.()
+    expect(onConnected).toHaveBeenCalledWith({ reconnected: false, outageMs: 0 })
+
+    socketHandlers.get("disconnect")?.("transport close")
+    ioSocketHandlers.get("reconnect_attempt")?.(1)
+    expect(onReconnecting).toHaveBeenCalledWith(1)
+
+    socketHandlers.get("connect")?.()
+    expect(onConnected).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reconnected: true }),
+    )
+    expect(mockSocket.emit).toHaveBeenCalledTimes(2)
+  })
 })

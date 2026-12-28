@@ -154,6 +154,7 @@ def post_chat_json(
 
     last_error: Optional[NvidiaHttpError] = None
     for attempt in range(max_retries + 1):
+        started = time.monotonic()
         try:
             with session.post(
                 url,
@@ -163,6 +164,7 @@ def post_chat_json(
                 stream=False,
             ) as resp:
                 status = resp.status_code
+                latency_ms = round((time.monotonic() - started) * 1000.0, 1)
                 if status in RETRYABLE_STATUS_CODES:
                     err_body = resp.text or ""
                     retry_after = resp.headers.get("Retry-After")
@@ -175,14 +177,18 @@ def post_chat_json(
                     if attempt < max_retries:
                         delay = _sleep_backoff(attempt, retry_after=retry_after)
                         logger.warning(
-                            "[NvidiaHTTP] HTTP %s en attempt %d/%d; reintentando en %.2fs",
-                            status, attempt + 1, max_retries + 1, delay,
+                            "[NvidiaHTTP] mode=sync model=%s status=%s attempt=%d/%d latency_ms=%.1f retry_in=%.2fs",
+                            payload.get("model"), status, attempt + 1, max_retries + 1, latency_ms, delay,
                         )
                         continue
                     raise last_error
 
                 if status >= 400:
                     err_body = resp.text or ""
+                    logger.warning(
+                        "[NvidiaHTTP] mode=sync model=%s status=%s attempt=%d/%d latency_ms=%.1f",
+                        payload.get("model"), status, attempt + 1, max_retries + 1, latency_ms,
+                    )
                     raise NvidiaHttpError(
                         f"NVIDIA API HTTP {status}",
                         status_code=status,
@@ -190,6 +196,10 @@ def post_chat_json(
                         retryable=False,
                     )
 
+                logger.debug(
+                    "[NvidiaHTTP] mode=sync model=%s status=%s attempt=%d/%d latency_ms=%.1f",
+                    payload.get("model"), status, attempt + 1, max_retries + 1, latency_ms,
+                )
                 try:
                     return resp.json()
                 except ValueError as json_err:
@@ -253,6 +263,7 @@ def iter_nvidia_sse_chunks(
 
     for attempt in range(max_retries + 1):
         received_any_chunk = False
+        started = time.monotonic()
         try:
             with session.post(
                 url,
@@ -262,14 +273,15 @@ def iter_nvidia_sse_chunks(
                 stream=True,
             ) as resp:
                 status = resp.status_code
+                latency_ms = round((time.monotonic() - started) * 1000.0, 1)
                 if status in RETRYABLE_STATUS_CODES:
                     err_body = (resp.text or "")[:500]
                     retry_after = resp.headers.get("Retry-After")
                     if attempt < max_retries:
                         delay = _sleep_backoff(attempt, retry_after=retry_after)
                         logger.warning(
-                            "[NvidiaHTTP] Stream HTTP %s en attempt %d/%d; reintentando en %.2fs",
-                            status, attempt + 1, max_retries + 1, delay,
+                            "[NvidiaHTTP] mode=stream model=%s status=%s attempt=%d/%d latency_ms=%.1f retry_in=%.2fs",
+                            payload.get("model"), status, attempt + 1, max_retries + 1, latency_ms, delay,
                         )
                         continue
                     raise NvidiaHttpError(

@@ -80,7 +80,12 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
       : market === "stock" || providerReady
       ? resolvedProvider
       : null
-  const { liveData } = useTradingSocket(
+  const {
+    liveData,
+    isConnected: socketConnected,
+    isReconnecting: socketReconnecting,
+    lastOutageMs,
+  } = useTradingSocket(
     moneda.symbol,
     timeframe,
     market,
@@ -202,6 +207,11 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
   }, [moneda.symbol, market, provider, providerReady])
 
   useEffect(() => {
+    if (!providerReady || lastOutageMs < 30000) return
+    fetchData(timeframe, provider)
+  }, [lastOutageMs])
+
+  useEffect(() => {
     if (
       providerReady
       && liveData
@@ -317,6 +327,8 @@ export default function Dashboard({ moneda, market = "crypto", onCambiarMoneda, 
         market={market}
         timeframe={timeframe}
         provider={resolvedProvider}
+        socketConnected={socketConnected}
+        socketReconnecting={socketReconnecting}
         onCambiarMoneda={onCambiarMoneda}
         isOpenMobile={sidebarOpenMobile}
         setIsOpenMobile={setSidebarOpenMobile}

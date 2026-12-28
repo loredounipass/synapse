@@ -242,5 +242,40 @@ describe("Auth Resilience & Deduplication", () => {
 
     window.removeEventListener(tokenManager.AUTH_REQUIRED_EVENT, authRequiredSpy)
   })
+
+  it("aborts stalled performTokenRefresh without clearing session and releases singleton lock", async () => {
+    tokenManager.setSession({
+      access_token: "stale-token",
+      refresh_token: "valid-refresh-token",
+      expires_in: 900,
+      user: { id: "user-timeout" },
+    })
+
+    globalThis.fetch = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new Error("Aborted")
+          err.name = "AbortError"
+          reject(err)
+        })
+      })
+    })
+
+    await expect(performTokenRefresh({ timeout: 20 })).rejects.toThrow("Aborted")
+    expect(tokenManager.getRefreshToken()).toBe("valid-refresh-token")
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: "recovered-token",
+        refresh_token: "recovered-refresh",
+        expires_in: 900,
+      }),
+    } as unknown as Response)
+
+    const recovered = await performTokenRefresh({ timeout: 200 })
+    expect(recovered.access_token).toBe("recovered-token")
+  })
 })
 

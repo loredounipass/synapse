@@ -41,8 +41,9 @@ function notifyAuthRequired(detail = "Session required") {
 
 // Promesa compartida para deduplicar peticiones simultáneas de refresh token
 let refreshPromise = null
+const TOKEN_REFRESH_TIMEOUT_MS = 10000
 
-export async function performTokenRefresh() {
+export async function performTokenRefresh({ timeout = TOKEN_REFRESH_TIMEOUT_MS } = {}) {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       const refreshToken = getRefreshToken()
@@ -52,6 +53,8 @@ export async function performTokenRefresh() {
         throw new Error("No refresh token available")
       }
 
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeout)
       try {
         const res = await fetch(buildUrl("/auth/refresh"), {
           method: "POST",
@@ -60,6 +63,7 @@ export async function performTokenRefresh() {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ refresh_token: refreshToken }),
+          signal: controller.signal,
         })
 
         const data = await res.json().catch(() => null)
@@ -78,13 +82,14 @@ export async function performTokenRefresh() {
         return data
       } catch (err) {
         // No destruir la sesión si fue solo un corte transitorio de red o timeout
-        const isNetworkErr = err.name === "AbortError" || /fetch|network|failed/i.test(err.message || "")
+        const isNetworkErr = err?.name === "AbortError" || /fetch|network|failed/i.test(err?.message || "")
         if (!isNetworkErr && !getRefreshToken()) {
           clearSession()
-          notifyAuthRequired(err.message || "Session expired")
+          notifyAuthRequired(err?.message || "Session expired")
         }
         throw err
       } finally {
+        clearTimeout(timer)
         refreshPromise = null
       }
     })()

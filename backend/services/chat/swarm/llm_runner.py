@@ -1,6 +1,9 @@
 """Cliente ligero non-streaming para invocar modelos LLM por agente del Enjambre."""
 
 import logging
+import os
+import random
+import threading
 from typing import Any, Dict
 
 from services.chat.config import (
@@ -11,6 +14,11 @@ from services.chat.config import (
 from services.chat.nvidia_http import NvidiaHttpError, post_chat_json
 
 logger = logging.getLogger(__name__)
+
+# Limita llamadas LLM concurrentes del enjambre contra el tier gratuito de NVIDIA
+# para evitar ráfagas simultáneas de HTTP 429.
+MAX_CONCURRENT_SWARM_LLM_CALLS = max(1, int(os.getenv("SWARM_MAX_CONCURRENT_LLM", "3")))
+_LLM_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_SWARM_LLM_CALLS)
 
 
 def run_agent_llm_step(
@@ -69,12 +77,16 @@ def run_agent_llm_step(
         payload.update(model_cfg["request_options"])
 
     try:
-        raw = post_chat_json(
-            url,
-            payload,
-            headers,
-            timeout=float(timeout),
-        )
+        with _LLM_SEMAPHORE:
+            if float(timeout) > 5.0:
+                import time as _time
+                _time.sleep(random.uniform(0.03, 0.18))
+            raw = post_chat_json(
+                url,
+                payload,
+                headers,
+                timeout=float(timeout),
+            )
         choices = raw.get("choices") or []
         msg = choices[0].get("message", {}) if choices else {}
         content = (msg.get("content") or "").strip()

@@ -9,6 +9,7 @@ import requests
 from services.data_fetchers.coinbase_client import (
     coinbase_product_id, COINBASE_BASE, COINBASE_HEADERS,
 )
+from services.data_fetchers.http_client import market_http_get
 
 logger = logging.getLogger(__name__)
 
@@ -22,17 +23,14 @@ def fetch_klines(symbol, interval='15m', limit=100, end_time=None):
     params = {'symbol': symbol, 'interval': interval, 'limit': limit}
     if end_time:
         params['endTime'] = end_time
-    attempts = 3
-    for attempt in range(attempts):
-        try:
-            resp = requests.get(url, params=params, timeout=8)
-            resp.raise_for_status()
-            return resp.json()
-        except Exception as e:
-            if attempt < attempts - 1:
-                time.sleep(0.5 * (attempt + 1))
-                continue
-            raise
+    resp = market_http_get(
+        'binance',
+        url,
+        params=params,
+        timeout=8,
+        requests_module=requests,
+    )
+    return resp.json()
 
 
 # Cache independiente por proveedor para el volumen 24h.
@@ -50,20 +48,23 @@ def fetch_quote_volume_24h(symbol, provider='coinbase'):
             return cached[1]
     if provider == 'coinbase':
         product = coinbase_product_id(symbol)
-        resp = requests.get(
+        resp = market_http_get(
+            'coinbase',
             f'{COINBASE_BASE}/products/{product}/ticker',
-            headers=COINBASE_HEADERS, timeout=8,
+            headers=COINBASE_HEADERS,
+            timeout=8,
+            requests_module=requests,
         )
-        resp.raise_for_status()
         td = resp.json()
         quote_volume = float(td['volume']) * float(td['price'])
     elif provider == 'binance':
-        resp = requests.get(
+        resp = market_http_get(
+            'binance',
             'https://data-api.binance.vision/api/v3/ticker/24hr',
             params={'symbol': symbol},
             timeout=8,
+            requests_module=requests,
         )
-        resp.raise_for_status()
         quote_volume = float(resp.json()['quoteVolume'])
     elif provider == 'kraken':
         from services.data_fetchers.kraken_futures import is_kraken_futures_symbol, fetch_kraken_futures_ticker
@@ -73,12 +74,13 @@ def fetch_quote_volume_24h(symbol, provider='coinbase'):
         else:
             from services.data_fetchers.kraken import kraken_pair, KRAKEN_BASE
             pair = kraken_pair(symbol)
-            resp = requests.get(
+            resp = market_http_get(
+                'kraken',
                 f'{KRAKEN_BASE}/Ticker',
                 params={'pair': pair},
                 timeout=8,
+                requests_module=requests,
             )
-            resp.raise_for_status()
             data = resp.json().get('result', {})
             first_key = list(data.keys())[0]
             ticker = data[first_key]
